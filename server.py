@@ -56,7 +56,9 @@ DEFAULTS = {
     "poll_seconds": 2,
     "work_start": "09:00",
     "repeat_gap_seconds": 60,
-    "max_shift_hours": 20,   # tungi smena: kirishdan keyin shu soat ichidagi chiqish — kirish kuniga yoziladi
+    "max_shift_hours": 20,
+    "weekly_off": [],          # haftalik dam olish kunlari: 0=Dushanba … 6=Yakshanba
+    "absence_reasons": ["Kasal", "Otpusk", "Korxona ishi bo'yicha"],   # tungi smena: kirishdan keyin shu soat ichidagi chiqish — kirish kuniga yoziladi
     "backfill_days": 31,
 }
 
@@ -235,6 +237,10 @@ class DB:
             CREATE TABLE IF NOT EXISTS expenses(id INTEGER PRIMARY KEY, date TEXT, fund TEXT, article TEXT,
                 cashbox TEXT, amount REAL, currency TEXT, comment TEXT, created TEXT, author TEXT, fetched REAL);
             CREATE INDEX IF NOT EXISTS exp_date ON expenses(date);
+            CREATE TABLE IF NOT EXISTS calendar(date TEXT PRIMARY KEY, kind TEXT, name TEXT, by TEXT, at TEXT);
+            CREATE TABLE IF NOT EXISTS absences(pkey TEXT, date TEXT, kind TEXT, reason TEXT, by TEXT, at TEXT,
+                PRIMARY KEY(pkey, date));
+            CREATE INDEX IF NOT EXISTS abs_date ON absences(date);
             CREATE TABLE IF NOT EXISTS term_log(id INTEGER PRIMARY KEY AUTOINCREMENT, terminal_id INTEGER,
                 serial INTEGER, time TEXT, date TEXT, major INTEGER, minor INTEGER, picture_url TEXT, note TEXT,
                 UNIQUE(terminal_id, major, serial));
@@ -1104,11 +1110,124 @@ def unlinked_count(ctx):
                and ctx["links"].get((t, emp)) not in ctx["staff"])
 
 
+# ----------------------------------------------------------------- kalendar: dam olish / bayram, kelmaslik sabablari
+CAL_KINDS = {"holiday": "Bayram", "off": "Dam olish"}
+ABS_KINDS = ("excused", "unexcused")
+
+
+def cal_days(d1, d2):
+    """[d1, d2] oralig'idagi har bir dam olish/bayram kuni: {sana: {"kind", "name"}}."""
+    out = {}
+    try:
+        a, b = datetime.strptime(d1, "%Y-%m-%d"), datetime.strptime(d2, "%Y-%m-%d")
+    except (TypeError, ValueError):
+        return out
+    week = set(CFG.get("weekly_off") or [])
+    x = a
+    while x <= b and len(out) < 400:
+        if x.weekday() in week:
+            out[x.strftime("%Y-%m-%d")] = {"kind": "off", "name": ""}
+        x += timedelta(days=1)
+    for r in db.q("SELECT date, kind, name FROM calendar WHERE date BETWEEN ? AND ?", (d1, d2)):
+        if r["kind"] in CAL_KINDS:
+            out[r["date"]] = {"kind": r["kind"], "name": r["name"] or ""}
+    return out
+
+
+def absences_in(d1, d2):
+    return {(r["pkey"], r["date"]): {"kind": r["kind"], "reason": r["reason"] or "", "by": r["by"]}
+            for r in db.q("SELECT pkey, date, kind, reason, by FROM absences WHERE date BETWEEN ? AND ?", (d1, d2))}
+
+
+def calendar_info():
+    days = db.q("SELECT date, kind, name, by FROM calendar ORDER BY date")
+    return {"weekly_off": CFG.get("weekly_off") or [], "reasons": CFG.get("absence_reasons") or [],
+            "days": [d for d in days if d["kind"] in CAL_KINDS]}
+
+
+def calendar_save_day(b, me):
+    d, kind, name = str(b.get("date") or ""), str(b.get("kind") or ""), str(b.get("name") or "").strip()[:60]
+    try:
+        datetime.strptime(d, "%Y-%m-%d")
+    except ValueError:
+        return 400, {"error": "Sanani tanlang"}
+    if not kind:
+        db.x("DELETE FROM calendar WHERE date=?", (d,))
+        return 200, {"ok": True, **calendar_info()}
+    if kind not in CAL_KINDS:
+        return 400, {"error": "Bayram yoki Dam olish ni tanlang"}
+    db.x("INSERT OR REPLACE INTO calendar(date, kind, name, by, at) VALUES(?,?,?,?,?)",
+         (d, kind, name, me, fmt_time(now_local())))
+    return 200, {"ok": True, **calendar_info()}
+
+
+def calendar_save_settings(b):
+    if "weekly_off" in b:
+        try:
+            wk = sorted({int(x) for x in b.get("weekly_off") or []})
+        except (TypeError, ValueError):
+            return 400, {"error": "Hafta kunlari noto'g'ri"}
+        if any(not 0 <= x <= 6 for x in wk) or len(wk) > 6:
+            return 400, {"error": "Hafta kunlari noto'g'ri"}
+        CFG["weekly_off"] = wk
+    if "reasons" in b:
+        rs, seen = [], set()
+        for x in b.get("reasons") or []:
+            x = re.sub(r"\s+", " ", str(x)).strip()[:40]
+            if x and x.lower() not in seen:
+                seen.add(x.lower())
+                rs.append(x)
+        if len(rs) > 30:
+            return 400, {"error": "Sabablar juda ko'p"}
+        CFG["absence_reasons"] = rs
+    save_config(CFG)
+    return 200, {"ok": True, **calendar_info()}
+
+
+def set_absence(b, me):
+    """Xodimga bir yoki bir necha kun (masalan otpusk) uchun sababli/sababsiz belgilash yoki olib tashlash.
+    Dam olish va bayram kunlari o'tkazib yuboriladi."""
+    key, kind, reason = str(b.get("key") or ""), str(b.get("kind") or ""), str(b.get("reason") or "").strip()
+    d1, d2 = str(b.get("from") or ""), str(b.get("to") or b.get("from") or "")
+    if not re.fullmatch(r"s\d+|t\d+-[\w-]{1,32}", key):
+        return 400, {"error": "Xodim noto'g'ri"}
+    try:
+        a, z = datetime.strptime(d1, "%Y-%m-%d"), datetime.strptime(d2, "%Y-%m-%d")
+    except ValueError:
+        return 400, {"error": "Sanani tanlang"}
+    if z < a:
+        return 400, {"error": "Tugash sanasi boshlanishidan oldin bo'lmasin"}
+    if (z - a).days > 92:
+        return 400, {"error": "Bir martada ko'pi bilan 3 oy belgilash mumkin"}
+    if kind and kind not in ABS_KINDS:
+        return 400, {"error": "Sababli yoki Sababsiz ni tanlang"}
+    if kind == "excused" and reason not in (CFG.get("absence_reasons") or []):
+        return 400, {"error": "Sababni ro'yxatdan tanlang"}
+    if kind != "excused":
+        reason = ""
+    rest = cal_days(d1, d2)
+    n, x, nowt = 0, a, fmt_time(now_local())
+    while x <= z:
+        ds = x.strftime("%Y-%m-%d")
+        x += timedelta(days=1)
+        if not kind:
+            db.x("DELETE FROM absences WHERE pkey=? AND date=?", (key, ds))
+            n += 1
+        elif ds not in rest:
+            db.x("INSERT OR REPLACE INTO absences(pkey, date, kind, reason, by, at) VALUES(?,?,?,?,?,?)",
+                 (key, ds, kind, reason, me, nowt))
+            n += 1
+    return 200, {"ok": True, "days": n, "skipped": 0 if not kind else len(rest)}
+
+
 # ----------------------------------------------------------------- hisobotlar
-def day_summary(d, tid=None, ctx=None, groups=None):
+def day_summary(d, tid=None, ctx=None, groups=None, cal=None, absn=None):
     ctx = ctx or make_ctx()
     if groups is None:
         groups = day_groups(d, ctx, tid)
+    dtype = (cal if cal is not None else cal_days(d, d)).get(d)
+    if absn is None:
+        absn = absences_in(d, d)
     now = now_local()
     is_today = d == now.strftime("%Y-%m-%d")
     is_yday = d == (now - timedelta(days=1)).strftime("%Y-%m-%d")
@@ -1136,7 +1255,7 @@ def day_summary(d, tid=None, ctx=None, groups=None):
         first = ins[0] if ins else (real[0] if real else lst[0])
         last_out = outs[-1] if outs else None
         hh, mm = map(int, first["time"][11:16].split(":"))
-        late = max(0, hh * 60 + mm - (wh * 60 + wm))
+        late = 0 if dtype else max(0, hh * 60 + mm - (wh * 60 + wm))   # dam olish/bayramda kechikish yo'q
         p = g["p"]
         rows.append({**p, "first_in": first["time"], "first_id": first["id"], "first_term": first["terminal"],
                      "last_out": last_out["time"] if last_out else None,
@@ -1147,12 +1266,16 @@ def day_summary(d, tid=None, ctx=None, groups=None):
     rows.sort(key=lambda r: r["first_in"])
     present = {r["key"] for r in rows}
     ros = roster(ctx, tid)
-    absent = sorted([p for k, p in ros.items() if k not in present],
+    absent = sorted([{**p, "absence": absn.get((k, d))} for k, p in ros.items() if k not in present],
                     key=lambda p: (not p["linked"], (p["name"] or "").lower(), p["key"]))
-    return {"date": d, "work_start": ws, "rows": rows, "absent": absent,
+    exc = sum(1 for p in absent if (p["absence"] or {}).get("kind") == "excused")
+    unx = sum(1 for p in absent if (p["absence"] or {}).get("kind") == "unexcused")
+    return {"date": d, "work_start": ws, "rows": rows, "absent": absent, "day_type": dtype,
             "stats": {"total": len(present | set(ros)), "came": len(rows),
                       "inside": sum(r["inside"] for r in rows),
-                      "late": sum(1 for r in rows if r["late_min"] > 0), "absent": len(absent)}}
+                      "late": sum(1 for r in rows if r["late_min"] > 0),
+                      "absent": 0 if dtype else len(absent),
+                      "excused": 0 if dtype else exc, "unexcused": 0 if dtype else unx}}
 
 
 def month_summary(m, tid=None):
@@ -1161,24 +1284,35 @@ def month_summary(m, tid=None):
     today = now_local().strftime("%Y-%m-%d")
     ctx = make_ctx()
     people = {}
-    wg = work_groups(f"{y:04d}-{mo:02d}-01", f"{y:04d}-{mo:02d}-{ndays:02d}", ctx, tid)
+    m1, m2 = f"{y:04d}-{mo:02d}-01", f"{y:04d}-{mo:02d}-{ndays:02d}"
+    wg = work_groups(m1, m2, ctx, tid)
+    cal, absn = cal_days(m1, m2), absences_in(m1, m2)
     for d in range(1, ndays + 1):
         ds = f"{y:04d}-{mo:02d}-{d:02d}"
         if ds > today:
             break
-        for r in day_summary(ds, tid, ctx, wg.get(ds, {}))["rows"]:
+        for r in day_summary(ds, tid, ctx, wg.get(ds, {}), cal, {})["rows"]:
             p = people.setdefault(r["key"], {k: r[k] for k in ("key", "name", "code", "dept", "linked")} | {"days": {}})
             p["days"][str(d)] = {"w": r["worked_min"], "late": r["late_min"], "in": r["first_in"][11:16],
                                  "out": r["last_out"][11:16] if r["last_out"] else None,
                                  "terms": r["terminals"]}
     for k, p in roster(ctx, tid).items():
         people.setdefault(k, {**p, "days": {}})
+    for p in people.values():
+        p["abs"] = {}
+    for (k, ds), a in absn.items():   # kelgan kuni yoki kelajak kunlar uchun belgi ko'rsatilmaydi
+        dd = str(int(ds[8:10]))
+        if k in people and dd not in people[k]["days"] and ds <= today:
+            people[k]["abs"][dd] = {"kind": a["kind"], "reason": a["reason"]}
     rows = sorted(people.values(), key=lambda p: (not p["linked"], (p["name"] or "").lower(), p["key"]))
     for p in rows:
+        p["excused_days"] = sum(1 for v in p["abs"].values() if v["kind"] == "excused")
+        p["unexcused_days"] = sum(1 for v in p["abs"].values() if v["kind"] == "unexcused")
         p["total_days"] = len(p["days"])
         p["total_min"] = sum(v["w"] for v in p["days"].values())
         p["late_days"] = sum(1 for v in p["days"].values() if v["late"] > 0)
-    return {"month": m, "days": ndays, "today": today, "work_start": CFG.get("work_start"), "rows": rows}
+    return {"month": m, "days": ndays, "today": today, "work_start": CFG.get("work_start"), "rows": rows,
+            "day_types": {str(int(k[8:10])): v for k, v in cal.items()}}
 
 
 def export_csv(d1, d2, tid=None):
@@ -1186,21 +1320,32 @@ def export_csv(d1, d2, tid=None):
     out.write("﻿")  # Excel UTF-8 ni to'g'ri o'qishi uchun
     w = csv.writer(out, delimiter=";")
     w.writerow(["Sana", "Xodim", "Tabel / ID", "Departament", "Keldi", "Keldi (terminal)", "Ketdi", "Ketdi (terminal)",
-                "Ishlagan (soat)", "Kechikish (soat:daq)", "Terminallar"])
+                "Ishlagan (soat)", "Kechikish (soat:daq)", "Terminallar", "Holat"])
     dt = datetime.strptime(d1, "%Y-%m-%d")
     end = datetime.strptime(d2, "%Y-%m-%d")
     ctx = make_ctx()
     wg = work_groups(d1, d2, ctx, tid)
+    cal, absn = cal_days(d1, d2), absences_in(d1, d2)
+
+    def abs_txt(a):
+        return ("Sababli: " + a["reason"]) if a["kind"] == "excused" else "Sababsiz"
     while dt <= end:
         ds = dt.strftime("%Y-%m-%d")
-        s = day_summary(ds, tid, ctx, wg.get(ds, {}))
+        s = day_summary(ds, tid, ctx, wg.get(ds, {}), cal, absn)
+        dtxt = (CAL_KINDS[s["day_type"]["kind"]] + (": " + s["day_type"]["name"] if s["day_type"]["name"] else "")) \
+            if s["day_type"] else ""
         for r in s["rows"]:
             out_t = (r["last_out"][11:16] + (" (+1)" if r["out_next_day"] else "")) if r["last_out"] else ""
             w.writerow([s["date"], r["name"], r["code"], r["dept"], r["first_in"][11:16], r["first_term"],
                         out_t, r["last_out_term"] or "",
                         f"{r['worked_min'] // 60}:{r['worked_min'] % 60:02d}",
                         f"{r['late_min'] // 60}:{r['late_min'] % 60:02d}" if r["late_min"] else "",
-                        ", ".join(r["terminals"])])
+                        ", ".join(r["terminals"]), dtxt])
+        if not s["day_type"]:
+            for p in s["absent"]:
+                if p["absence"]:
+                    w.writerow([s["date"], p["name"], p["code"], p["dept"], "", "", "", "", "", "", "",
+                                abs_txt(p["absence"])])
         dt += timedelta(days=1)
     return out.getvalue().encode("utf-8")
 
@@ -1959,10 +2104,11 @@ def sales_report(d1, d2, shop=None):
     staff_by_norm = {_norm_name(s["name"]): sid for sid, s in ctx["staff"].items()}
     att = {}
     wg = work_groups(days[0], days[-1], ctx) if days else {}
+    cal = cal_days(days[0], days[-1]) if days else {}
     for d in days:
         if d > now_local().strftime("%Y-%m-%d"):
             break
-        for r in day_summary(d, None, ctx, wg.get(d, {}))["rows"]:
+        for r in day_summary(d, None, ctx, wg.get(d, {}), cal, {})["rows"]:
             a = att.setdefault(r["key"], {"days": 0, "worked": 0, "late_days": 0})
             a["days"] += 1
             a["worked"] += r["worked_min"]
@@ -5075,6 +5221,8 @@ class Handler(BaseHTTPRequestHandler):
                 if (datetime.strptime(d2, "%Y-%m-%d") - datetime.strptime(d1, "%Y-%m-%d")).days > 400:
                     return self.send(400, {"error": "Davr juda uzun (ko'pi bilan 1 yil)"})
                 return self.send(200, expenses_report(d1, d2, fresh=qs.get("fresh") == "1"))
+            if p == "/api/calendar":
+                return self.send(200, calendar_info())
             if p == "/api/users":
                 return self.send(200, {"users": db.q("SELECT username, created FROM accounts ORDER BY username"),
                                        "me": user})
@@ -5085,12 +5233,15 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/month":
                 return self.send(200, month_summary(qs.get("month") or today[:7], tid))
             if p == "/api/person":
-                g = day_groups(qs.get("date", ""), make_ctx(), tid).get(qs.get("key", ""))
+                pd, pk = qs.get("date", ""), qs.get("key", "")
+                g = day_groups(pd, make_ctx(), tid).get(pk)
                 evs = [{"id": e["id"], "time": e["time"], "kind": e["kind"], "terminal": e["terminal"],
                         "manual": e["manual_kind"] in MANUAL_KINDS, "manual_by": e["manual_by"],
                         "manual_at": e["manual_at"], "added": bool(e["added_by"])}
                        for e in (g["evs"] if g else [])]
-                return self.send(200, {"events": evs})
+                ab = db.q("SELECT kind, reason, by, at FROM absences WHERE pkey=? AND date=?", (pk, pd))
+                return self.send(200, {"events": evs, "absence": ab[0] if ab else None,
+                                       "day_type": cal_days(pd, pd).get(pd), "reasons": CFG.get("absence_reasons") or []})
             m = re.fullmatch(r"/api/jobs/(\d+)", p)
             if m:
                 return self.send(*job_info(int(m.group(1))))
@@ -5245,6 +5396,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(*add_term_user_manual(body))
             if p == "/api/events/kind":
                 return self.send(*set_event_kind(body, me))
+            if p == "/api/calendar/day":
+                return self.send(*calendar_save_day(body, me))
+            if p == "/api/calendar/settings":
+                return self.send(*calendar_save_settings(body))
+            if p == "/api/absence":
+                return self.send(*set_absence(body, me))
             if p == "/api/events/add":
                 return self.send(*add_manual_event(body, me))
             if p == "/api/events/delete":
