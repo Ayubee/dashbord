@@ -1114,6 +1114,9 @@ const $ = id => document.getElementById(id);
 const $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const hm = t => t ? t.slice(11,16) : "";
+// kechikish: 40 daq · 1 soat · 1 soat 20 daq
+const lateTxt = m => { m = Math.round(m || 0); const h = Math.floor(m / 60), r = m % 60;
+  return h ? `${h} soat${r ? ` ${r} daq` : ""}` : `${r} daq`; };
 const hms = t => t ? t.slice(11,19) : "";
 const hmm = m => `${Math.floor(m/60)}:${String(m%60).padStart(2,"0")}`;
 const DAYS = ["yakshanba","dushanba","seshanba","chorshanba","payshanba","juma","shanba"];
@@ -1283,7 +1286,7 @@ const eyeBtn = `<button class="eye" title="O'tishlar rasmlari"><svg width="15" h
 const who = r => `<div class="who"><div class="av">${av(r.key, r.name)}</div><div><b>${esc(r.name || "Nomsiz")}</b><small>${esc(r.code || "")}${r.linked ? "" : ' · <span style="color:var(--orange)">bog\'lanmagan</span>'}</small></div></div>`;
 function statusPills(r){
   let h = "";
-  if (r.late_min > 0) h += `<span class="pill p-late">⏰ Kechikdi ${r.late_min} daq</span>`;
+  if (r.late_min > 0) h += `<span class="pill p-late">⏰ Kechikdi ${lateTxt(r.late_min)}</span>`;
   if (r.inside) h += `<span class="pill p-in">● Ishda</span>`;
   else if (r.last_out) h += `<span class="pill p-out">Ketgan</span>`;
   else if (!r.late_min) h += `<span class="pill p-in">Keldi</span>`;
@@ -1328,7 +1331,7 @@ function renderMonth(){
     dayInfo.forEach((di, k) => {
       const v = r.days[String(k + 1)];
       tds += !v ? `<td class="${di.cls} c-none">${di.future ? "" : "·"}</td>`
-        : `<td class="${di.cls} ${v.late > 0 ? "c-late" : ""}" data-day="${di.ds}" title="Keldi ${v.in}${v.out ? " · Ketdi " + v.out : ""}${v.late > 0 ? " · " + v.late + " daq kechikdi" : ""} · ${v.terms.join(", ")}">${hmm(v.w)}</td>`;
+        : `<td class="${di.cls} ${v.late > 0 ? "c-late" : ""}" data-day="${di.ds}" title="Keldi ${v.in}${v.out ? " · Ketdi " + v.out : ""}${v.late > 0 ? " · " + lateTxt(v.late) + " kechikdi" : ""} · ${v.terms.join(", ")}">${hmm(v.w)}</td>`;
     });
     tds += `<td class="tot">${r.total_days}</td><td class="tot">${hmm(r.total_min)}</td><td class="tot" style="color:var(--orange)">${r.late_days || ""}</td>`;
     return `<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">${tds}</tr>`;
@@ -1699,7 +1702,7 @@ function renderSalesMain(d, box){
     const a = s.att;
     if (!a) return `<td colspan="${d.one_day ? 3 : 2}"><span class="pill p-abs">✕ Kelmagan</span></td>`;
     return d.one_day
-      ? `<td class="num strong">${hm(a.first_in)}${a.late > 0 ? `<small style="color:var(--orange)">${a.late} daq kech</small>` : `<small>${esc(a.first_term || "")}</small>`}</td><td class="num">${a.inside ? '<span class="pill p-in">● Ishda</span>' : (hm(a.last_out) || "—")}</td><td class="num">${hmm(a.worked)}</td>`
+      ? `<td class="num strong">${hm(a.first_in)}${a.late > 0 ? `<small style="color:var(--orange)">${lateTxt(a.late)} kech</small>` : `<small>${esc(a.first_term || "")}</small>`}</td><td class="num">${a.inside ? '<span class="pill p-in">● Ishda</span>' : (hm(a.last_out) || "—")}</td><td class="num">${hmm(a.worked)}</td>`
       : `<td class="num">${a.days} kun${a.late_days ? `<small style="color:var(--orange)">${a.late_days} kun kech</small>` : ""}</td><td class="num">${hmm(a.worked)}</td>`;
   };
   const staffOpts = s => `<option value="">— bog'lanmagan —</option>` + d.staff.map(x => `<option value="${x.id}" ${x.id === s.staff_id ? "selected" : ""}>${esc(x.name)}</option>`).join("");

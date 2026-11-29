@@ -1131,7 +1131,7 @@ def export_csv(d1, d2, tid=None):
     out.write("﻿")  # Excel UTF-8 ni to'g'ri o'qishi uchun
     w = csv.writer(out, delimiter=";")
     w.writerow(["Sana", "Xodim", "Tabel / ID", "Departament", "Keldi", "Keldi (terminal)", "Ketdi", "Ketdi (terminal)",
-                "Ishlagan (soat)", "Kechikish (daq)", "Terminallar"])
+                "Ishlagan (soat)", "Kechikish (soat:daq)", "Terminallar"])
     dt = datetime.strptime(d1, "%Y-%m-%d")
     end = datetime.strptime(d2, "%Y-%m-%d")
     ctx = make_ctx()
@@ -1143,7 +1143,9 @@ def export_csv(d1, d2, tid=None):
             out_t = (r["last_out"][11:16] + (" (+1)" if r["out_next_day"] else "")) if r["last_out"] else ""
             w.writerow([s["date"], r["name"], r["code"], r["dept"], r["first_in"][11:16], r["first_term"],
                         out_t, r["last_out_term"] or "",
-                        f"{r['worked_min'] // 60}:{r['worked_min'] % 60:02d}", r["late_min"], ", ".join(r["terminals"])])
+                        f"{r['worked_min'] // 60}:{r['worked_min'] % 60:02d}",
+                        f"{r['late_min'] // 60}:{r['late_min'] % 60:02d}" if r["late_min"] else "",
+                        ", ".join(r["terminals"])])
         dt += timedelta(days=1)
     return out.getvalue().encode("utf-8")
 
@@ -1421,8 +1423,8 @@ def tg_caption(i):
              f"🕒 Soati: {t[11:16]}",
              f"🏢 Terminal: {html.escape(i['terminal'])}"]
     if i["late"] > 0:
-        lines.append(f"⏰ Kechikdi: {i['late'] // 60} soat {i['late'] % 60} daqiqa" if i["late"] >= 60
-                     else f"⏰ Kechikdi: {i['late']} daqiqa")
+        h, m = divmod(i["late"], 60)
+        lines.append("⏰ Kechikdi: " + (f"{h} soat" + (f" {m} daqiqa" if m else "") if h else f"{m} daqiqa"))
     return "\n".join(lines)
 
 
