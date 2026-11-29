@@ -398,6 +398,16 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .shot{border-radius:16px;overflow:hidden;background:var(--g1);border:1px solid var(--line)}
 .shot img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:var(--g2)}
 .shot div{padding:8px 10px;font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap}
+.wdays{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.wdays label{display:inline-flex;align-items:center;gap:7px;padding:9px 14px;border-radius:999px;background:var(--g1);border:1px solid var(--line);cursor:pointer;user-select:none}
+.wdays label:has(input:checked){background:var(--g3);border-color:var(--line2);font-weight:600}
+.rchips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.rchips span{display:inline-flex;align-items:center;gap:6px;padding:7px 8px 7px 13px;border-radius:999px;background:var(--g2);border:1px solid var(--line)}
+.rchips button{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;padding:0 4px}
+.rchips button:hover{color:var(--red)}
+.p-exc{color:var(--teal);background:rgba(95,212,196,.12)} .p-off{color:var(--muted);background:var(--g2)}
+.tabel th.hol,.tabel td.hol{background:rgba(255,179,94,.10)} .tabel th.hol{color:var(--orange)}
+.tabel td.c-exc{color:var(--teal);font-weight:700} .tabel td.c-unx{color:var(--red);font-weight:700}
 .padd{margin-top:16px;padding:14px;border-radius:18px;background:var(--g1);border:1px solid var(--line);display:grid;gap:4px}
 .padd>span{font-size:12.5px}
 .padd-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -660,6 +670,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 
     <!-- ===== DASHBOARD ===== -->
     <div id="viewDash">
+      <div class="banner" id="dayBanner" hidden></div>
       <div class="banner warn" id="unlBanner" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
         <span>Terminallarda <b id="unlN">0</b> ta ID hech bir xodimga bog'lanmagan — <a id="unlLink">Moslash</a> bo'limida bog'lang.</span></div>
 
@@ -688,7 +699,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
       <div class="stats" id="dayStats">
         <div class="card stat" style="color:var(--teal)"><div class="l">Keldi</div><div class="v" id="sCame">0 / 0</div><div class="bar"><b id="bCame"></b></div></div>
         <div class="card stat" style="color:var(--orange)"><div class="l" id="lateLbl">Kechikdi</div><div class="v" id="sLate">0</div><div class="bar"><b id="bLate"></b></div></div>
-        <div class="card stat" style="color:var(--red)"><div class="l">Kelmadi</div><div class="v" id="sAbsent">0</div><div class="bar"><b id="bAbsent"></b></div></div>
+        <div class="card stat" style="color:var(--red)"><div class="l" id="absLbl">Kelmadi</div><div class="v" id="sAbsent">0</div><div class="bar"><b id="bAbsent"></b></div></div>
         <div class="card stat" style="color:var(--green)"><div class="l">Hozir ishda</div><div class="v" id="sInside">0</div><div class="bar"><b id="bInside"></b></div></div>
       </div>
 
@@ -772,6 +783,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
           <button data-st="oyliklar">🔌 Oyliklar API <span class="n" id="stOy" hidden>!</span></button>
           <button data-st="accounts">🔑 Foydalanuvchilar</button>
           <button data-st="general">⏰ Ish vaqti</button>
+          <button data-st="calendar">📅 Kalendar</button>
           <button data-st="backup">💾 Zaxira</button>
         </div>
         <div class="card spane">
@@ -990,6 +1002,28 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
             <div id="oyPrev" style="margin-top:14px"></div>
           </div>
           <!-- umumiy -->
+          <div data-pane="calendar" hidden>
+            <h2>Kalendar</h2><p class="desc">Dam olish va bayram kunlari hamma xodimlar uchun bir xil. Bu kunlarda kelmaganlar «Kelmadi» hisoblanmaydi, kelganlar kechikkan hisoblanmaydi.</p>
+            <div class="sec">Haftalik dam olish kunlari</div>
+            <div class="wdays" id="calWeek"></div>
+            <div class="sec">Bayram va qo'shimcha dam olish kunlari</div>
+            <form id="calForm" class="padd-row" style="margin:0 0 12px">
+              <input class="inp" type="date" id="calDate" aria-label="Sana" required>
+              <select class="inp" id="calKind" aria-label="Turi"><option value="holiday">Bayram</option><option value="off">Dam olish</option></select>
+              <input class="inp" id="calName" maxlength="60" placeholder="Nomi (masalan: Mustaqillik kuni)" style="flex:2 1 200px">
+              <button class="btn" type="submit">Qo'shish</button>
+            </form>
+            <div class="ferr" id="calErr"></div>
+            <ul class="ulist" id="calList"></ul>
+            <div class="sec" style="margin-top:22px">Kelmaslik sabablari</div>
+            <p class="desc" style="margin-bottom:12px">Xodimni «Sababli» deb belgilaganda shu ro'yxatdan tanlanadi.</p>
+            <div class="rchips" id="rsList"></div>
+            <form id="rsForm" class="padd-row" style="margin:0">
+              <input class="inp" id="rsName" maxlength="40" placeholder="Yangi sabab (masalan: O'qishda)" style="flex:2 1 200px">
+              <button class="btn" type="submit">Qo'shish</button>
+            </form>
+            <div class="ferr" id="rsErr"></div>
+          </div>
           <div data-pane="general" hidden>
             <h2>Ish vaqti</h2><p class="desc">Kechikishni hisoblash, takror o'tishlarni aniqlash va tungi smena.</p>
             <form id="genForm" style="max-width:460px">
@@ -1010,6 +1044,16 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 <div class="modal" id="mPerson"><div class="mbox">
   <div class="mhead"><div class="av lg sq" id="pAv"></div><div><h3 id="pName"></h3><div class="muted" id="pSub"></div></div><button class="x" data-close>×</button></div>
   <div class="shots" id="pGrid"></div>
+  <form class="padd" id="pAbs" autocomplete="off" hidden>
+    <b>Kelmaganlik sababi</b><span class="muted" id="pAbsNote"></span>
+    <div class="padd-row">
+      <select class="inp" id="paAbs" aria-label="Sabab" style="flex:2 1 200px"></select>
+      <input class="inp" type="date" id="paFrom" aria-label="Dan" required>
+      <input class="inp" type="date" id="paTo" aria-label="Gacha" required>
+      <button class="btn" type="submit" id="paAbsBtn">Saqlash</button>
+    </div>
+    <div class="ferr" id="paAbsErr"></div><div class="okmsg" id="paAbsOk"></div>
+  </form>
   <form class="padd" id="pAdd" autocomplete="off">
     <b>O'tish qo'shish</b><span class="muted">Terminaldan o'tishni unutgan bo'lsa — kelgan yoki ketgan vaqtini kiriting</span>
     <div class="padd-row">
@@ -1311,11 +1355,22 @@ function statusPills(r){
   else if (!r.late_min) h += `<span class="pill p-in">Keldi</span>`;
   return h;
 }
+function absPill(r, dt){
+  if (dt) return `<span class="pill p-off">Dam olish</span>`;
+  const a = r.absence;
+  if (a && a.kind === "excused") return `<span class="pill p-exc">Sababli: ${esc(a.reason)}</span>`;
+  if (a && a.kind === "unexcused") return `<span class="pill p-abs">✕ Sababsiz</span>`;
+  return `<span class="pill p-abs">✕ Kelmadi</span>`;
+}
 const match = r => { const q = $("q").value.trim().toLowerCase(); return !q || [r.name, r.code, r.dept].some(v => String(v||"").toLowerCase().includes(q)); };
 function renderDay(){
   const d = data; if (!d || !d.stats) return;   // oy rejimiga o'tilgan-u, oylik javob hali kelmagan — eski jadvalga tegilmaydi
   const s = d.stats, pct = v => s.total ? Math.round(v / s.total * 100) + "%" : "0%";
   $("sCame").textContent = `${s.came} / ${s.total}`; $("sLate").textContent = s.late; $("sAbsent").textContent = s.absent; $("sInside").textContent = s.inside;
+  const dt = d.day_type;
+  $("dayBanner").hidden = !dt;
+  if (dt) $("dayBanner").innerHTML = `<span>${dt.kind === "holiday" ? "🎉 <b>Bayram</b>" : "🌿 <b>Dam olish kuni</b>"}${dt.name ? " — " + esc(dt.name) : ""}. Kelmaganlar hisobga olinmaydi.</span>`;
+  $("absLbl").textContent = dt ? "Kelmadi (dam olish)" : s.excused ? `Kelmadi · ${s.excused} sababli` : "Kelmadi";
   $("bCame").style.width = pct(s.came); $("bLate").style.width = pct(s.late); $("bAbsent").style.width = pct(s.absent); $("bInside").style.width = pct(s.inside);
   const rows = [];
   d.rows.filter(match).forEach(r => rows.push(`<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">
@@ -1326,7 +1381,7 @@ function renderDay(){
     <td><div class="chips">${r.terminals.map(tpill).join("")}</div></td>
     <td class="num">${r.count}</td><td style="text-align:right">${eyeBtn}</td></tr>`));
   d.absent.filter(match).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
-    <td><span class="pill p-abs">✕ Kelmadi</span></td><td>—</td><td class="num">0</td><td></td></tr>`));
+    <td>${absPill(r, dt)}</td><td>—</td><td class="num">0</td><td></td></tr>`));
   $("tableWrap").innerHTML = `<table><thead><tr><th>Xodim</th><th>Bo'lim</th><th>Keldi</th><th>Ketdi</th><th>Ishladi</th><th>Holat</th><th>Terminal</th><th>O'tishlar</th><th></th></tr></thead>
     <tbody>${rows.join("") || `<tr class="empty"><td colspan="9">Bu kunga ma'lumot yo'q</td></tr>`}</tbody></table>`;
   $("tableWrap").querySelectorAll("tr.row,tr.absent[data-key]").forEach(tr => tr.onclick = () => openPerson(tr.dataset.key, tr.dataset.name, d.date));
@@ -1335,27 +1390,31 @@ function renderDay(){
 /* ---------- oylik tabel */
 function renderMonth(){
   const d = data; if (!d || !d.days) return;
+  $("dayBanner").hidden = true;
   const rows = d.rows.filter(match);
   const dayInfo = [];
   let head = `<th>Xodim</th>`;
   for (let i = 1; i <= d.days; i++){
     const ds = `${d.month}-${String(i).padStart(2,"0")}`, wd = new Date(ds + "T12:00:00").getDay();
-    const cls = (wd === 0 ? "we" : "") + (ds === d.today ? " td" : "");
-    dayInfo.push({ds, cls, future: ds > d.today});
-    head += `<th class="${cls}">${i}<small>${DSHORT[wd]}</small></th>`;
+    const dt = (d.day_types || {})[String(i)];
+    const cls = (dt ? (dt.kind === "holiday" ? "hol" : "we") : "") + (ds === d.today ? " td" : "");
+    const tip = dt ? (dt.kind === "holiday" ? "Bayram" : "Dam olish") + (dt.name ? ": " + dt.name : "") : "";
+    dayInfo.push({ds, cls, future: ds > d.today, rest: !!dt, tip});
+    head += `<th class="${cls}"${tip ? ` title="${esc(tip)}"` : ""}>${i}<small>${DSHORT[wd]}</small></th>`;
   }
-  head += `<th>Kun</th><th>Soat</th><th>Kech.</th>`;
+  head += `<th>Kun</th><th>Soat</th><th>Kech.</th><th title="Sababli kelmagan kunlar">Sab.</th><th title="Sababsiz kelmagan kunlar">✕</th>`;
   const body = rows.map(r => {
     let tds = `<td>${who(r)}</td>`;
     dayInfo.forEach((di, k) => {
-      const v = r.days[String(k + 1)];
-      tds += !v ? `<td class="${di.cls} c-none">${di.future ? "" : "·"}</td>`
+      const v = r.days[String(k + 1)], a = (r.abs || {})[String(k + 1)];
+      tds += !v && a ? `<td class="${di.cls} ${a.kind === "excused" ? "c-exc" : "c-unx"}" data-day="${di.ds}" title="${a.kind === "excused" ? "Sababli: " + esc(a.reason) : "Sababsiz"}">${a.kind === "excused" ? "S" : "✕"}</td>`
+        : !v ? `<td class="${di.cls} c-none"${di.future || di.rest ? "" : ` data-day="${di.ds}"`}${di.tip ? ` title="${esc(di.tip)}"` : ""}>${di.future || di.rest ? "" : "·"}</td>`
         : `<td class="${di.cls} ${v.late > 0 ? "c-late" : ""}" data-day="${di.ds}" title="Keldi ${v.in}${v.out ? " · Ketdi " + v.out : ""}${v.late > 0 ? " · " + lateTxt(v.late) + " kechikdi" : ""} · ${v.terms.join(", ")}">${hmm(v.w)}</td>`;
     });
-    tds += `<td class="tot">${r.total_days}</td><td class="tot">${hmm(r.total_min)}</td><td class="tot" style="color:var(--orange)">${r.late_days || ""}</td>`;
+    tds += `<td class="tot">${r.total_days}</td><td class="tot">${hmm(r.total_min)}</td><td class="tot" style="color:var(--orange)">${r.late_days || ""}</td><td class="tot">${r.excused_days || ""}</td><td class="tot" style="color:var(--red)">${r.unexcused_days || ""}</td>`;
     return `<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">${tds}</tr>`;
   }).join("");
-  $("tableWrap").innerHTML = `<table class="tabel"><thead><tr>${head}</tr></thead><tbody>${body || `<tr class="empty"><td colspan="${d.days + 4}">Ma'lumot yo'q</td></tr>`}</tbody></table>`;
+  $("tableWrap").innerHTML = `<table class="tabel"><thead><tr>${head}</tr></thead><tbody>${body || `<tr class="empty"><td colspan="${d.days + 6}">Ma'lumot yo'q</td></tr>`}</tbody></table>`;
   $("tableWrap").querySelectorAll("td[data-day]").forEach(td => { td.style.cursor = "pointer"; td.onclick = () => { const tr = td.parentElement; openPerson(tr.dataset.key, tr.dataset.name, td.dataset.day); }; });
 }
 
@@ -1492,8 +1551,35 @@ async function openPerson(key, name, date, all){
   $("paKind").value = real.length && real[real.length - 1].kind === "in" ? "out" : "in";
   $("paDate").value = date; $("paDate").max = today; $("paTime").value = "";
   showErr("paErr", "");
+  // kelmaganlik: shu kuni o'tishi yo'q bo'lsa
+  const box = $("pAbs"), dtp = d.day_type, ab = d.absence;
+  box.hidden = d.events.length > 0;
+  if (!box.hidden){
+    const reasons = d.reasons || [];
+    if (ab && ab.kind === "excused" && ab.reason && !reasons.includes(ab.reason)) reasons.push(ab.reason);
+    $("paAbs").innerHTML = `<option value="">— belgilanmagan —</option><option value="unexcused">✕ Sababsiz</option>`
+      + reasons.map(x => `<option value="excused|${esc(x)}">Sababli: ${esc(x)}</option>`).join("");
+    $("paAbs").value = ab ? (ab.kind === "excused" ? "excused|" + ab.reason : "unexcused") : "";
+    $("paFrom").value = date; $("paTo").value = date; $("paTo").min = date;
+    $("pAbsNote").textContent = dtp ? `Bu kun — ${dtp.kind === "holiday" ? "bayram" : "dam olish"}${dtp.name ? " (" + dtp.name + ")" : ""}: kelmaganlik hisobga olinmaydi. Bir necha kunni belgilasangiz, dam olish kunlari o'tkazib yuboriladi.`
+      : ab ? `Belgilagan: ${ab.by || ""}. Bir necha kun (masalan otpusk) uchun «gacha» sanasini o'zgartiring.` : "Bir necha kun (masalan otpusk) uchun «gacha» sanasini o'zgartiring. Dam olish kunlari o'tkazib yuboriladi.";
+    showErr("paAbsErr", ""); $("paAbsOk").style.display = "none";
+  }
   openModal("mPerson");
 }
+$("paFrom").onchange = () => { $("paTo").min = $("paFrom").value; if ($("paTo").value < $("paFrom").value) $("paTo").value = $("paFrom").value; };
+$("pAbs").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (!P) return;
+  const v = $("paAbs").value, [kind, ...rest] = v.split("|");
+  const btn = $("paAbsBtn"); btn.disabled = true; showErr("paAbsErr", "");
+  try{
+    const r = await post("/api/absence", {key: P.key, kind, reason: rest.join("|"), from: $("paFrom").value, to: $("paTo").value});
+    showOk("paAbsOk", !kind ? "Belgi olib tashlandi" : r.days > 1 ? `${r.days} kun belgilandi` : "Saqlandi");
+    load();
+  }catch(e){ showErr("paAbsErr", e.message); }
+  finally{ btn.disabled = false; }
+});
 $("pAdd").addEventListener("submit", async ev => {
   ev.preventDefault();
   if (!P) return;
@@ -2039,8 +2125,46 @@ function openTab(t){
   curTab = t;
   $$(".snav button").forEach(b => b.classList.toggle("on", b.dataset.st === t));
   $$("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== t);
-  ({terminals: loadTerms, staff: loadStaff, match: loadStaff, telegram: loadTg, billz: loadBz, salesdoc: loadSd, oyliklar: loadOy, accounts: loadUsers, general: loadGeneral, backup: () => {}})[t]?.();
+  ({terminals: loadTerms, staff: loadStaff, match: loadStaff, telegram: loadTg, billz: loadBz, salesdoc: loadSd, oyliklar: loadOy, accounts: loadUsers, general: loadGeneral, calendar: loadCal, backup: () => {}})[t]?.();
 }
+
+/* --- kalendar */
+const WDAYS = [["0","Du"],["1","Se"],["2","Ch"],["3","Pa"],["4","Ju"],["5","Sh"],["6","Ya"]];   // server: 0=Dushanba
+let CAL = null;
+async function loadCal(){ paintCal(await j("/api/calendar")); }
+function paintCal(c){
+  CAL = c;
+  $("calWeek").innerHTML = WDAYS.map(([v, t]) => `<label><input type="checkbox" value="${v}"${c.weekly_off.includes(+v) ? " checked" : ""}> ${t}</label>`).join("");
+  $("calWeek").querySelectorAll("input").forEach(i => i.onchange = async () => {
+    const wk = [...$("calWeek").querySelectorAll("input:checked")].map(x => +x.value);
+    try{ paintCal(await post("/api/calendar/settings", {weekly_off: wk})); load(); }catch(e){ showErr("calErr", e.message); }
+  });
+  const now = today || "";
+  const days = c.days.slice().sort((a, b) => (a.date < now) - (b.date < now) || (a.date < now ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date)));
+  $("calList").innerHTML = days.map(x => `<li><span class="pill ${x.kind === "holiday" ? "p-late" : "p-off"}">${x.kind === "holiday" ? "🎉 Bayram" : "🌿 Dam olish"}</span>
+    <b>${esc(uzDate(x.date))}${x.name ? ` <span class="muted">· ${esc(x.name)}</span>` : ""}${x.date < now ? ' <span class="tp">(o\'tgan)</span>' : ""}</b>
+    <button class="btn danger sm" data-cdel="${x.date}">O'chirish</button></li>`).join("") || `<li class="muted">Hali kun qo'shilmagan</li>`;
+  $("calList").querySelectorAll("[data-cdel]").forEach(b => b.onclick = async () => {
+    try{ paintCal(await post("/api/calendar/day", {date: b.dataset.cdel, kind: ""})); load(); }catch(e){ showErr("calErr", e.message); }
+  });
+  $("rsList").innerHTML = c.reasons.map((x, i) => `<span>${esc(x)}<button type="button" data-rdel="${i}" title="O'chirish">×</button></span>`).join("") || `<span class="muted">Sabab yo'q</span>`;
+  $("rsList").querySelectorAll("[data-rdel]").forEach(b => b.onclick = async () => {
+    const rs = CAL.reasons.filter((_, i) => i !== +b.dataset.rdel);
+    try{ paintCal(await post("/api/calendar/settings", {reasons: rs})); }catch(e){ showErr("rsErr", e.message); }
+  });
+}
+$("calForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("calErr", "");
+  try{ paintCal(await post("/api/calendar/day", {date: $("calDate").value, kind: $("calKind").value, name: $("calName").value}));
+    $("calName").value = ""; load(); }
+  catch(e){ showErr("calErr", e.message); }
+};
+$("rsForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("rsErr", "");
+  const x = $("rsName").value.trim(); if (!x) return;
+  try{ paintCal(await post("/api/calendar/settings", {reasons: [...CAL.reasons, x]})); $("rsName").value = ""; }
+  catch(e){ showErr("rsErr", e.message); }
+};
 
 /* --- terminallar */
 let TERMS = [];
