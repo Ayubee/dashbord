@@ -257,7 +257,8 @@ class DB:
                 if col not in tcols:
                     c.execute(f"ALTER TABLE terminals ADD COLUMN {col} TEXT")
             ecols = [r[1] for r in c.execute("PRAGMA table_info(events)")]
-            for col in ("manual_kind", "manual_by", "manual_at"):  # holatni qo'lda tuzatish (terminaldagi asl yozuv o'zgarmaydi)
+            # holatni qo'lda tuzatish (terminaldagi asl yozuv o'zgarmaydi); added_by — o'tishning o'zi dashboarddan qo'lda qo'shilgan
+            for col in ("manual_kind", "manual_by", "manual_at", "added_by"):
                 if col not in ecols:
                     c.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
             if legacy:
@@ -575,7 +576,8 @@ def term_overview(tid, days=30):
         counts[kind] = counts.get(kind, 0) + 1
         log.append({"id": r["id"], "time": r["time"], "kind": kind, "label": label, "by": r["note"] or "",
                     "photo": bool(r["picture_url"]) or os.path.exists(_log_photo_path(r))})
-    passed = db.q("SELECT COUNT(*) n FROM events WHERE terminal_id=? AND date>=?", (tid, since))[0]["n"]
+    passed = db.q("SELECT COUNT(*) n FROM events WHERE terminal_id=? AND date>=? AND added_by IS NULL",
+                  (tid, since))[0]["n"]
     return 200, {"terminal": t[0], "days": days, "connected": st.get("connected", False), "office": bool(st.get("office")),
                  "last_poll": st.get("last_poll"), "error": st.get("error"), "health": st.get("health"),
                  "clock": st.get("clock"), "counts": counts, "passed": passed, "log": log, "cloud": CLOUD,
@@ -697,7 +699,7 @@ class Poller(threading.Thread):
         # bulut ishlatilsa — terminalga yangi qo'shilgan odamlar serverda tezroq ko'rinsin
         if time.time() - self.users_at > (90 if CFG.get("cloud_url") else 600):
             self.sync_users()
-        last = db.q("SELECT MAX(time) t FROM events WHERE terminal_id=?", (self.tid,))[0]["t"]
+        last = db.q("SELECT MAX(time) t FROM events WHERE terminal_id=? AND added_by IS NULL", (self.tid,))[0]["t"]
         now = now_local()
         start = parse_time(last) if last else \
             (now - timedelta(days=CFG.get("backfill_days", 31))).replace(hour=0, minute=0, second=0)
@@ -975,6 +977,59 @@ def set_event_kind(b, me):
     return 200, {"ok": True}
 
 
+def add_manual_event(b, me):
+    """Terminaldan o'tishni unutgan xodimga keldi/ketdi vaqtini qo'lda qo'shish.
+    Terminal o'qishi va ofis↔bulut sinxroni bunday o'tishlarni hisobga olmaydi (added_by)."""
+    ctx = make_ctx()
+    key, kind = str(b.get("key") or ""), str(b.get("kind") or "")
+    d, hm_ = str(b.get("date") or ""), str(b.get("time") or "")
+    if kind not in ("in", "out"):
+        return 400, {"error": "Keldi yoki Ketdi ni tanlang"}
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hm_):
+        return 400, {"error": "Sana va vaqtni to'g'ri kiriting"}
+    try:
+        dt = datetime.strptime(f"{d} {hm_}", "%Y-%m-%d %H:%M").replace(tzinfo=now_local().tzinfo)
+    except ValueError:
+        return 400, {"error": "Sana noto'g'ri"}
+    if dt > now_local() + timedelta(minutes=1):
+        return 400, {"error": "Kelajakdagi vaqtni qo'shib bo'lmaydi"}
+    pairs = key_pairs(key, ctx)
+    if not pairs:
+        return 400, {"error": "Xodim hech bir terminal ID siga bog'lanmagan — avval Sozlamalar → Moslash bo'limida bog'lang"}
+    # shaxs o'sha kuni qaysi terminalda o'tgan bo'lsa — o'sha ID ga yozamiz
+    used = db.q("SELECT terminal_id, emp FROM events WHERE date BETWEEN ? AND ? ORDER BY time DESC",
+                (_shift_day(d, -1), _shift_day(d, 1)))
+    tid, emp = next(((r["terminal_id"], r["emp"]) for r in used if (r["terminal_id"], r["emp"]) in pairs), pairs[0])
+    name = person_of(tid, emp, ctx)["name"]
+    t = fmt_time(dt)
+    if db.q("SELECT 1 FROM events WHERE terminal_id=? AND emp=? AND substr(time,1,16)=?", (tid, emp, t[:16])):
+        return 409, {"error": "Shu daqiqada o'tish allaqachon bor"}
+    while True:   # terminal seriyalari musbat — qo'lda qo'shilganlarga manfiy, takrorlanmas raqam
+        serial = -1 - secrets.randbelow(10 ** 12)
+        if not db.q("SELECT 1 FROM events WHERE terminal_id=? AND serial=?", (tid, serial)):
+            break
+    nowt = fmt_time(now_local())
+    eid = db.x("INSERT INTO events(terminal_id, serial, time, date, emp, name, att_status, verify, picture_url, "
+               "manual_kind, manual_by, manual_at, added_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (tid, serial, t, d, emp, name, "checkIn" if kind == "in" else "checkOut", "manual", "",
+                kind, me, nowt, me))
+    print(f"[qo'lda] {name or emp}: {'keldi' if kind == 'in' else 'ketdi'} {t} qo'shildi ({me})", flush=True)
+    return 200, {"ok": True, "id": eid}
+
+
+def delete_manual_event(b, me):
+    try:
+        eid = int(b.get("id") or 0)
+    except (TypeError, ValueError):
+        eid = 0
+    r = db.q("SELECT name, time FROM events WHERE id=? AND added_by IS NOT NULL", (eid,))
+    if not r:
+        return 404, {"error": "Faqat qo'lda qo'shilgan o'tishni o'chirish mumkin"}
+    db.x("DELETE FROM events WHERE id=? AND added_by IS NOT NULL", (eid,))
+    print(f"[qo'lda] {r[0]['name']}: {r[0]['time']} o'chirildi ({me})", flush=True)
+    return 200, {"ok": True}
+
+
 def _shift_day(d, n):
     return (datetime.strptime(d, "%Y-%m-%d") + timedelta(days=n)).strftime("%Y-%m-%d")
 
@@ -986,7 +1041,7 @@ def work_groups(d1, d2, ctx, tid=None):
         lo, hi = _shift_day(d1, -2), _shift_day(d2, 1)
     except (TypeError, ValueError):
         return {}
-    sql = ("SELECT id, terminal_id, time, date, emp, name, att_status, manual_kind, manual_by, manual_at "
+    sql = ("SELECT id, terminal_id, time, date, emp, name, att_status, manual_kind, manual_by, manual_at, added_by "
            "FROM events WHERE date BETWEEN ? AND ?")
     args = [lo, hi]
     if tid:
@@ -3473,7 +3528,8 @@ def oy_store(c, evs):
         tid = _oy_tid(c, e, tmap)
         t0 = parse_time(e["time"])
         lo, hi = fmt_time(t0 - timedelta(seconds=3))[:19], fmt_time(t0 + timedelta(seconds=3))[:19]
-        if db.q("SELECT 1 FROM events WHERE terminal_id=? AND emp=? AND substr(time,1,19) BETWEEN ? AND ? LIMIT 1",
+        if db.q("SELECT 1 FROM events WHERE terminal_id=? AND emp=? AND added_by IS NULL "
+                "AND substr(time,1,19) BETWEEN ? AND ? LIMIT 1",
                 (tid, e["emp"], lo, hi)):
             continue
         serial = e["serial"]
@@ -4056,7 +4112,8 @@ class CloudSync(threading.Thread):
             except Exception as e:
                 print(f"[bulut] jurnal sinxron xatosi: {e}", flush=True)
         last = (resp.get("last_event") or {}).get("time") or ""
-        evs = db.q("SELECT * FROM events WHERE terminal_id=? AND time>? ORDER BY time LIMIT 200", (t["id"], last))
+        evs = db.q("SELECT * FROM events WHERE terminal_id=? AND time>? AND added_by IS NULL ORDER BY time LIMIT 200",
+                   (t["id"], last))
         for e in evs:
             ev = {"dateTime": e["time"], "eventType": "AccessControllerEvent",
                   "AccessControllerEvent": {"majorEventType": 5, "name": e["name"], "employeeNoString": e["emp"],
@@ -4161,7 +4218,7 @@ def push_status(tid, token, office=False, b=None):
         for k in ("health", "clock"):   # terminal holati va soati — ofis o'qigan ko'rinishda
             if isinstance((b or {}).get(k), dict) and len(json.dumps(b[k])) < 4000:
                 st[k] = b[k]
-    last = db.q("SELECT time, emp FROM events WHERE terminal_id=? ORDER BY time DESC LIMIT 1", (tid,))
+    last = db.q("SELECT time, emp FROM events WHERE terminal_id=? AND added_by IS NULL ORDER BY time DESC LIMIT 1", (tid,))
     users = [r["emp"] for r in db.q("SELECT emp FROM term_users WHERE terminal_id=?", (tid,))]
     return 200, {"last_push": st.get("last_poll"), "connected": st.get("connected"), "forward": bool(forward_url(tid)),
                  "term_users": sorted(users),
@@ -4771,7 +4828,8 @@ def terminals_info():
     out = []
     for t in terminals():
         st = TSTATE.get(t["id"], {})
-        agg = db.q("SELECT COUNT(*) n, MAX(time) last FROM events WHERE terminal_id=?", (t["id"],))[0]
+        agg = db.q("SELECT COUNT(*) n, MAX(time) last FROM events WHERE terminal_id=? AND added_by IS NULL",
+                   (t["id"],))[0]
         users = db.q("SELECT COUNT(*) n FROM term_users WHERE terminal_id=?", (t["id"],))[0]["n"]
         out.append({**t, "connected": st.get("connected", False), "error": st.get("error"),
                     "need_login": st.get("need_login", False), "last_poll": st.get("last_poll"),
@@ -5030,7 +5088,7 @@ class Handler(BaseHTTPRequestHandler):
                 g = day_groups(qs.get("date", ""), make_ctx(), tid).get(qs.get("key", ""))
                 evs = [{"id": e["id"], "time": e["time"], "kind": e["kind"], "terminal": e["terminal"],
                         "manual": e["manual_kind"] in MANUAL_KINDS, "manual_by": e["manual_by"],
-                        "manual_at": e["manual_at"]}
+                        "manual_at": e["manual_at"], "added": bool(e["added_by"])}
                        for e in (g["evs"] if g else [])]
                 return self.send(200, {"events": evs})
             m = re.fullmatch(r"/api/jobs/(\d+)", p)
@@ -5187,6 +5245,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(*add_term_user_manual(body))
             if p == "/api/events/kind":
                 return self.send(*set_event_kind(body, me))
+            if p == "/api/events/add":
+                return self.send(*add_manual_event(body, me))
+            if p == "/api/events/delete":
+                return self.send(*delete_manual_event(body, me))
             if p == "/api/staff/save":
                 return self.send(*save_staff(body))
             if p == "/api/staff/delete":
