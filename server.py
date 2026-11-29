@@ -56,6 +56,7 @@ DEFAULTS = {
     "poll_seconds": 2,
     "work_start": "09:00",
     "repeat_gap_seconds": 60,
+    "max_shift_hours": 20,   # tungi smena: kirishdan keyin shu soat ichidagi chiqish — kirish kuniga yoziladi
     "backfill_days": 31,
 }
 
@@ -906,11 +907,24 @@ def key_pairs(key, ctx):
     return [(int(m.group(1)), m.group(2))] if m else []
 
 
+def max_shift_sec():
+    try:
+        return max(4.0, min(36.0, float(CFG.get("max_shift_hours", 20)))) * 3600
+    except (TypeError, ValueError):
+        return 20 * 3600
+
+
 def classify(evs):
-    """Bir kishining bir kundagi o'tishlari (vaqt bo'yicha) -> keldi/ketdi/takror.
-    Qo'lda tuzatilgan holat (manual_kind) hammasidan ustun turadi."""
+    """Bir kishining o'tishlari (vaqt bo'yicha, bir necha kun bo'lishi mumkin) -> keldi/ketdi/takror
+    va har bir o'tishning ish kuni (e["wd"]).
+    Qo'lda tuzatilgan holat (manual_kind) hammasidan ustun, keyin terminal holati (checkIn/checkOut).
+    Tungi smena: kirishdan keyin max_shift_hours ichidagi chiqish (terminal yoki qo'lda "Ketdi" deb belgilangan)
+    yarim tundan keyin bo'lsa ham kirish kuniga yoziladi. Holatsiz o'tishlar avvalgidek har kuni
+    keldi/ketdi navbati bilan, kun boshida "keldi" dan boshlanadi."""
     gap = CFG.get("repeat_gap_seconds", 60)
-    prev_t, last_real = None, None
+    maxs = max_shift_sec()
+    prev_t, prev_wd = None, None
+    open_wd, last_in_t = None, None   # ochiq smena: qaysi kun boshlangan va oxirgi "keldi" vaqti
     for e in evs:
         t = parse_time(e["time"])
         if e.get("manual_kind") in MANUAL_KINDS:
@@ -922,11 +936,20 @@ def classify(evs):
         elif e["att_status"] in OUT_ST:
             k = "out"
         else:
-            k = "out" if last_real == "in" else "in"
-        if k != "repeat":
-            last_real = k
-        prev_t = t
-        e["kind"] = k
+            k = "out" if open_wd == e["date"] else "in"
+        if k == "repeat":
+            wd = prev_wd or e["date"]
+        elif k == "in":
+            wd = e["date"]
+            if open_wd != wd:
+                open_wd = wd
+            last_in_t = t
+        else:
+            carry = open_wd is not None and (open_wd == e["date"] or (t - last_in_t).total_seconds() <= maxs)
+            wd = open_wd if carry else e["date"]
+            open_wd, last_in_t = None, None
+        prev_t, prev_wd = t, wd
+        e["kind"], e["wd"] = k, wd
 
 
 MANUAL_KINDS = ("in", "out", "repeat")
@@ -952,22 +975,53 @@ def set_event_kind(b, me):
     return 200, {"ok": True}
 
 
-def day_groups(d, ctx, tid=None):
-    sql = ("SELECT id, terminal_id, time, emp, name, att_status, manual_kind, manual_by, manual_at "
-           "FROM events WHERE date=?")
-    args = [d]
+def _shift_day(d, n):
+    return (datetime.strptime(d, "%Y-%m-%d") + timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def work_groups(d1, d2, ctx, tid=None):
+    """Ish kunlari bo'yicha: {sana: {xodim_kaliti: {"p":..., "evs": [...]}}}.
+    Oldingi 2 kun (ochiq smenani bilish uchun) va keyingi kun (yarim tundan keyingi chiqish) ham o'qiladi."""
+    try:
+        lo, hi = _shift_day(d1, -2), _shift_day(d2, 1)
+    except (TypeError, ValueError):
+        return {}
+    sql = ("SELECT id, terminal_id, time, date, emp, name, att_status, manual_kind, manual_by, manual_at "
+           "FROM events WHERE date BETWEEN ? AND ?")
+    args = [lo, hi]
     if tid:
         sql += " AND terminal_id=?"
         args.append(tid)
-    groups = {}
+    people = {}
     for e in db.q(sql + " ORDER BY time, id", args):
         p = person_of(e["terminal_id"], e["emp"], ctx, e["name"])
-        g = groups.setdefault(p["key"], {"p": p, "evs": []})
+        g = people.setdefault(p["key"], {"p": p, "evs": []})
         e["terminal"] = ctx["tnames"].get(e["terminal_id"], "—")
         g["evs"].append(e)
-    for g in groups.values():
+    out = {}
+    for key, g in people.items():
         classify(g["evs"])
-    return groups
+        for e in g["evs"]:
+            if d1 <= e["wd"] <= d2:
+                out.setdefault(e["wd"], {}).setdefault(key, {"p": g["p"], "evs": []})["evs"].append(e)
+    return out
+
+
+def day_groups(d, ctx, tid=None):
+    return work_groups(d, d, ctx, tid).get(d, {})
+
+
+def event_kinds(dates, ctx):
+    """O'tish id -> (holat, ish kuni guruhi). Yarim tundan keyingi chiqish oldingi kunga tegishli bo'lishi mumkin."""
+    dates = sorted(dates)
+    if not dates:
+        return {}
+    out = {}
+    for groups in work_groups(_shift_day(dates[0], -1), dates[-1], ctx).values():
+        for g in groups.values():
+            for e in g["evs"]:
+                out[e["id"]] = (e["kind"], g)
+    return out
 
 
 def roster(ctx, tid=None):
@@ -996,11 +1050,14 @@ def unlinked_count(ctx):
 
 
 # ----------------------------------------------------------------- hisobotlar
-def day_summary(d, tid=None, ctx=None):
+def day_summary(d, tid=None, ctx=None, groups=None):
     ctx = ctx or make_ctx()
-    groups = day_groups(d, ctx, tid)
+    if groups is None:
+        groups = day_groups(d, ctx, tid)
     now = now_local()
     is_today = d == now.strftime("%Y-%m-%d")
+    is_yday = d == (now - timedelta(days=1)).strftime("%Y-%m-%d")
+    maxs = max_shift_sec()
     ws = CFG.get("work_start", "09:00")
     wh, wm = map(int, ws.split(":"))
     rows = []
@@ -1017,7 +1074,9 @@ def day_summary(d, tid=None, ctx=None):
                 worked += (parse_time(e["time"]) - cur).total_seconds()
                 cur = None
         inside = bool(real) and real[-1]["kind"] == "in"
-        if cur is not None and is_today:
+        # hali chiqmagan: bugun kelgan, yoki kecha kelgan-u tungi smena hali tugamagan
+        open_now = inside and (is_today or (is_yday and (now - parse_time(real[-1]["time"])).total_seconds() <= maxs))
+        if cur is not None and open_now:
             worked += max(0, (now - cur).total_seconds())
         first = ins[0] if ins else (real[0] if real else lst[0])
         last_out = outs[-1] if outs else None
@@ -1027,7 +1086,8 @@ def day_summary(d, tid=None, ctx=None):
         rows.append({**p, "first_in": first["time"], "first_id": first["id"], "first_term": first["terminal"],
                      "last_out": last_out["time"] if last_out else None,
                      "last_out_term": last_out["terminal"] if last_out else None,
-                     "inside": inside and is_today, "worked_min": int(worked // 60), "late_min": late,
+                     "out_next_day": bool(last_out) and last_out["time"][:10] != d,
+                     "inside": open_now, "worked_min": int(worked // 60), "late_min": late,
                      "count": len(lst), "terminals": sorted({e["terminal"] for e in lst})})
     rows.sort(key=lambda r: r["first_in"])
     present = {r["key"] for r in rows}
@@ -1046,11 +1106,12 @@ def month_summary(m, tid=None):
     today = now_local().strftime("%Y-%m-%d")
     ctx = make_ctx()
     people = {}
+    wg = work_groups(f"{y:04d}-{mo:02d}-01", f"{y:04d}-{mo:02d}-{ndays:02d}", ctx, tid)
     for d in range(1, ndays + 1):
         ds = f"{y:04d}-{mo:02d}-{d:02d}"
         if ds > today:
             break
-        for r in day_summary(ds, tid, ctx)["rows"]:
+        for r in day_summary(ds, tid, ctx, wg.get(ds, {}))["rows"]:
             p = people.setdefault(r["key"], {k: r[k] for k in ("key", "name", "code", "dept", "linked")} | {"days": {}})
             p["days"][str(d)] = {"w": r["worked_min"], "late": r["late_min"], "in": r["first_in"][11:16],
                                  "out": r["last_out"][11:16] if r["last_out"] else None,
@@ -1074,11 +1135,14 @@ def export_csv(d1, d2, tid=None):
     dt = datetime.strptime(d1, "%Y-%m-%d")
     end = datetime.strptime(d2, "%Y-%m-%d")
     ctx = make_ctx()
+    wg = work_groups(d1, d2, ctx, tid)
     while dt <= end:
-        s = day_summary(dt.strftime("%Y-%m-%d"), tid, ctx)
+        ds = dt.strftime("%Y-%m-%d")
+        s = day_summary(ds, tid, ctx, wg.get(ds, {}))
         for r in s["rows"]:
+            out_t = (r["last_out"][11:16] + (" (+1)" if r["out_next_day"] else "")) if r["last_out"] else ""
             w.writerow([s["date"], r["name"], r["code"], r["dept"], r["first_in"][11:16], r["first_term"],
-                        r["last_out"][11:16] if r["last_out"] else "", r["last_out_term"] or "",
+                        out_t, r["last_out_term"] or "",
                         f"{r['worked_min'] // 60}:{r['worked_min'] % 60:02d}", r["late_min"], ", ".join(r["terminals"])])
         dt += timedelta(days=1)
     return out.getvalue().encode("utf-8")
@@ -1091,15 +1155,11 @@ def feed(after):
         evs = db.q("SELECT id, terminal_id, time, date, emp, name FROM events WHERE id>? ORDER BY id LIMIT 50",
                    (after,))
     ctx = make_ctx()
-    kinds = {}
-    for d in {e["date"] for e in evs}:
-        for g in day_groups(d, ctx).values():
-            for e in g["evs"]:
-                kinds[e["id"]] = e["kind"]
+    kinds = event_kinds({e["date"] for e in evs}, ctx)
     out = []
     for e in evs:
         p = person_of(e["terminal_id"], e["emp"], ctx, e["name"])
-        out.append({"id": e["id"], "time": e["time"], "kind": kinds.get(e["id"], "in"), **p,
+        out.append({"id": e["id"], "time": e["time"], "kind": kinds.get(e["id"], ("in",))[0], **p,
                     "terminal": ctx["tnames"].get(e["terminal_id"], "—")})
     mx = db.q("SELECT COALESCE(MAX(id),0) m FROM events")[0]["m"]
     return {"events": out, "max_id": mx}
@@ -1338,9 +1398,8 @@ def tg_event_info(eid):
     ctx = make_ctx()
     p = person_of(e["terminal_id"], e["emp"], ctx, e["name"])
     kind, late = "in", 0
-    g = day_groups(e["date"], ctx).get(p["key"])
+    kind, g = event_kinds([e["date"]], ctx).get(eid, ("in", None))
     if g:
-        kind = next((x["kind"] for x in g["evs"] if x["id"] == eid), "in")
         first_in = next((x for x in g["evs"] if x["kind"] == "in"), None)
         if kind == "in" and first_in and first_in["id"] == eid:
             wh, wm = map(int, CFG.get("work_start", "09:00").split(":"))
@@ -1842,10 +1901,11 @@ def sales_report(d1, d2, shop=None):
     ctx = make_ctx()
     staff_by_norm = {_norm_name(s["name"]): sid for sid, s in ctx["staff"].items()}
     att = {}
+    wg = work_groups(days[0], days[-1], ctx) if days else {}
     for d in days:
         if d > now_local().strftime("%Y-%m-%d"):
             break
-        for r in day_summary(d, None, ctx)["rows"]:
+        for r in day_summary(d, None, ctx, wg.get(d, {}))["rows"]:
             a = att.setdefault(r["key"], {"days": 0, "worked": 0, "late_days": 0})
             a["days"] += 1
             a["worked"] += r["worked_min"]
@@ -4862,6 +4922,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"demo": DEMO, "today": today, "now": fmt_time(now_local()),
                                        "work_start": CFG.get("work_start"),
                                        "repeat_gap_seconds": CFG.get("repeat_gap_seconds"),
+                                       "max_shift_hours": CFG.get("max_shift_hours", 20),
                                        "terminals": [{k: t[k] for k in ("id", "name", "host", "connected", "error",
                                                                          "need_login", "last_poll", "model",
                                                                          "events_total", "last_event", "active", "push",
@@ -5185,7 +5246,13 @@ class Handler(BaseHTTPRequestHandler):
                     gap = max(0, min(3600, int(body.get("repeat_gap_seconds", 60))))
                 except ValueError:
                     return self.send(400, {"error": "Takror oralig'i raqam bo'lsin"})
-                CFG["work_start"], CFG["repeat_gap_seconds"] = ws, gap
+                try:
+                    msh = int(body.get("max_shift_hours", CFG.get("max_shift_hours", 20)))
+                except (TypeError, ValueError):
+                    return self.send(400, {"error": "Smena davomiyligi raqam bo'lsin"})
+                if not 4 <= msh <= 36:
+                    return self.send(400, {"error": "Smena davomiyligi 4 dan 36 soatgacha bo'lsin"})
+                CFG["work_start"], CFG["repeat_gap_seconds"], CFG["max_shift_hours"] = ws, gap, msh
                 save_config(CFG)
                 return self.send(200, {"ok": True})
             self.send(404, {"error": "not found"})

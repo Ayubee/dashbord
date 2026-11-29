@@ -392,6 +392,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .shot{border-radius:16px;overflow:hidden;background:var(--g1);border:1px solid var(--line)}
 .shot img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:var(--g2)}
 .shot div{padding:8px 10px;font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap}
+.nd{color:var(--orange);font-size:10px;font-weight:700;margin-left:2px}
 .shot .kfix{padding:0 10px 10px;display:block}
 .shot .kfix select{width:100%;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--input);color-scheme:var(--scheme);font-size:13px;cursor:pointer}
 .shot .kfix small{display:block;margin-top:5px;color:var(--orange);font-size:11px;line-height:1.3}
@@ -975,10 +976,11 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
           </div>
           <!-- umumiy -->
           <div data-pane="general" hidden>
-            <h2>Ish vaqti</h2><p class="desc">Kechikishni hisoblash va takror o'tishlarni aniqlash.</p>
+            <h2>Ish vaqti</h2><p class="desc">Kechikishni hisoblash, takror o'tishlarni aniqlash va tungi smena.</p>
             <form id="genForm" style="max-width:460px">
               <label class="field"><span>Ish boshlanish vaqti (bundan keyin kelgan — kechikkan)</span><input type="time" id="gWs"></label>
               <label class="field"><span>Takror o'tish oralig'i, soniya (shu vaqt ichida qayta o'tish hisobga olinmaydi)</span><input type="number" id="gGap" min="0" max="3600"></label>
+              <label class="field"><span>Eng uzun smena, soat (kelgandan keyin shu vaqt ichida «Ketdi» bosilsa — yarim tundan keyin bo'lsa ham kelgan kuniga yoziladi)</span><input type="number" id="gShift" min="4" max="36"></label>
               <button class="btn" type="submit">Saqlash</button>
               <div class="ferr" id="gErr"></div><div class="okmsg" id="gOk"></div>
             </form>
@@ -1291,7 +1293,7 @@ function renderDay(){
   d.rows.filter(match).forEach(r => rows.push(`<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">
     <td>${who(r)}</td><td>${esc(r.dept) || '<span class="muted">—</span>'}</td>
     <td class="num strong">${hm(r.first_in)}<small>${esc(r.first_term)}</small></td>
-    <td class="num">${r.inside ? "—" : (hm(r.last_out) || "—")}${!r.inside && r.last_out_term ? `<small>${esc(r.last_out_term)}</small>` : ""}</td>
+    <td class="num">${r.inside ? "—" : (hm(r.last_out) || "—")}${!r.inside && r.out_next_day ? `<sup class="nd" title="Ertasi kuni chiqqan">+1</sup>` : ""}${!r.inside && r.last_out_term ? `<small>${esc(r.last_out_term)}</small>` : ""}</td>
     <td class="num">${hmm(r.worked_min)}</td><td>${statusPills(r)}</td>
     <td><div class="chips">${r.terminals.map(tpill).join("")}</div></td>
     <td class="num">${r.count}</td><td style="text-align:right">${eyeBtn}</td></tr>`));
@@ -1412,7 +1414,7 @@ async function openPerson(key, name, date, all){
     const cur = e.manual ? e.kind : "";
     const opts = KFIX.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join("");
     const note = e.manual ? `<small>Qo'lda: ${esc(e.manual_by || "")} · ${esc(e.manual_at ? `${e.manual_at.slice(8, 10)}.${e.manual_at.slice(5, 7)} ${e.manual_at.slice(11, 16)}` : "")}</small>` : "";
-    return `<div class="shot"><img alt="" src="/photo/${e.id}" onerror="this.style.visibility='hidden'"><div><b>${hms(e.time)}</b>${kpill(e.kind)}${tpill(e.terminal)}</div>`
+    return `<div class="shot"><img alt="" src="/photo/${e.id}" onerror="this.style.visibility='hidden'"><div><b>${hms(e.time)}${e.time.slice(0, 10) !== date ? ` <sup class="nd" title="${e.time.slice(8, 10)}.${e.time.slice(5, 7)}">+1</sup>` : ""}</b>${kpill(e.kind)}${tpill(e.terminal)}</div>`
       + `<label class="kfix"><select data-ev="${e.id}" aria-label="Holatni o'zgartirish">${opts}</select>${note}</label></div>`;
   }).join("") || `<p class="muted">Bu kunda o'tish yo'q</p>`;
   $("pGrid").querySelectorAll("select[data-ev]").forEach(sel => sel.onchange = async () => {
@@ -2672,10 +2674,10 @@ $("oyOff").onclick = async () => {
 };
 
 /* --- ish vaqti */
-function loadGeneral(){ $("gWs").value = S.work_start; $("gGap").value = S.repeat_gap_seconds; }
+function loadGeneral(){ $("gWs").value = S.work_start; $("gGap").value = S.repeat_gap_seconds; $("gShift").value = S.max_shift_hours || 20; }
 $("genForm").onsubmit = async ev => {
   ev.preventDefault(); showErr("gErr", "");
-  try{ await post("/api/settings", {work_start: $("gWs").value, repeat_gap_seconds: $("gGap").value}); showOk("gOk", "Saqlandi"); pollState(); }
+  try{ await post("/api/settings", {work_start: $("gWs").value, repeat_gap_seconds: $("gGap").value, max_shift_hours: $("gShift").value}); showOk("gOk", "Saqlandi"); pollState(); }
   catch(e){ showErr("gErr", e.message); }
 };
 
