@@ -36,7 +36,7 @@ import urllib.error
 import urllib.request
 import uuid
 import webbrowser
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -1841,6 +1841,171 @@ def sales_report(d1, d2, shop=None):
             "shop": shop, "shops_detail": shops_detail,
             "staff": [{"id": sid, "name": s["name"]} for sid, s in sorted(ctx["staff"].items(), key=lambda kv: kv[1]["name"])],
             "fetched": fmt_time(now_local())}
+
+
+# ---------------------------------------------------------- savdo: taqqoslash, reja, prognoz
+SUM_KEYS = ("total", "checks", "items", "refunds", "exchanges")
+
+
+def _days_list(d1, d2, cap=62):
+    out, x = [], datetime.fromisoformat(d1)
+    while x.strftime("%Y-%m-%d") <= d2 and len(out) < cap:
+        out.append(x.strftime("%Y-%m-%d"))
+        x += timedelta(days=1)
+    return out
+
+
+def _billz_days(days):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex:
+        return list(ex.map(billz_day, days))
+
+
+def _hours_share(hours, now):
+    """Kunning shu vaqtigacha bo'lgan qismi (soatlar bo'yicha savdo): 0..1"""
+    tot = sum(hours or [])
+    if not tot:
+        return None
+    h = now.hour
+    return max(0.0, min(1.0, (sum(hours[:h]) + hours[h] * now.minute / 60) / tot))
+
+
+def _cut(a, f):
+    """Kun yig'indisini f ulushga kesadi (bugun hali tugamagan — taqqoslanadigan kun ham shu vaqtgacha olinadi)."""
+    return {**a, **{k: a.get(k, 0) * f for k in SUM_KEYS}}
+
+
+def _sum_aggs(aggs, shop=None, cut_last=None):
+    s = {k: 0 for k in SUM_KEYS}
+    shops = {}
+    for i, a in enumerate(aggs):
+        last = i == len(aggs) - 1 and cut_last is not None
+        part = (a.get("by_shop") or {}).get(shop) or {} if shop else a
+        if last:
+            f = _hours_share(part.get("hours"), cut_last)
+            part = _cut(part, 1.0 if f is None else f)
+        for k in SUM_KEYS:
+            s[k] += part.get(k, 0)
+        if not shop:
+            for name, b in (a.get("by_shop") or {}).items():
+                if last:
+                    f = _hours_share(b.get("hours"), cut_last)
+                    b = _cut(b, 1.0 if f is None else f)
+                shops[name] = shops.get(name, 0) + b.get("total", 0)
+    s["shops"] = shops
+    return s
+
+
+def _prev_period(d1, d2):
+    a, b = date.fromisoformat(d1), date.fromisoformat(d2)
+    n = (b - a).days + 1
+    today = now_local().date()
+    if n > 1 and a.day == 1 and (a.year, a.month) == (b.year, b.month):
+        pend = a - timedelta(days=1)                     # oy boshidan — o'tgan oyning xuddi shu kunlari
+        pa = pend.replace(day=1)
+        pb = pa.replace(day=min(b.day, pend.day))
+        full = b.day == calendar.monthrange(b.year, b.month)[1]
+        lbl = "o'tgan oyga nisbatan" if full else "o'tgan oyning shu kunlariga nisbatan"
+    else:
+        pa, pb = a - timedelta(days=n), b - timedelta(days=n)
+        if n == 1:
+            lbl = "kechaga nisbatan" if a == today else "oldingi kunga nisbatan"
+        else:
+            lbl = f"oldingi {n} kunga nisbatan"
+    return pa.isoformat(), pb.isoformat(), lbl
+
+
+def sales_compare(d1, d2, shop=None):
+    """Tanlangan davrni oldingi shunday davr bilan solishtirish. Bugun hali tugamagan bo'lsa,
+    taqqoslanadigan oxirgi kun ham xuddi shu soatgacha olinadi (adolatli bo'lishi uchun)."""
+    now = now_local()
+    today = now.strftime("%Y-%m-%d")
+    pa, pb, lbl = _prev_period(d1, d2)
+    live = d2 >= today
+    prev = _sum_aggs(_billz_days(_days_list(pa, pb)), shop, cut_last=now if live else None)
+    out = {"label": lbl + (" (shu vaqtgacha)" if live and d1 == d2 else ""), "from": pa, "to": pb, "prev": prev}
+    if d1 == d2:                                         # bitta kun — o'tgan haftaning shu kuni ham
+        w = (date.fromisoformat(d1) - timedelta(days=7)).isoformat()
+        out["week"] = {"date": w, **_sum_aggs(_billz_days([w]), shop, cut_last=now if live else None)}
+    return out
+
+
+def plans_cfg():
+    return CFG.get("sales_plans") or {}
+
+
+def plan_for(month):
+    """Shu oy rejasi; kiritilmagan bo'lsa — eng yaqin oldingi oyniki (bir marta kiritsangiz, keyingi oylarga ham o'tadi)."""
+    p = plans_cfg()
+    if month in p:                                       # ataylab bo'shatilgan oy ({}) ham shu oyniki hisoblanadi
+        return p[month], month
+    older = sorted(m for m in p if m < month and p[m])
+    return (p[older[-1]], older[-1]) if older else ({}, None)
+
+
+def sales_plan(month, shop=None):
+    now = now_local()
+    today = now.date()
+    y, m = map(int, month.split("-"))
+    ndays = calendar.monthrange(y, m)[1]
+    first, last = date(y, m, 1), date(y, m, ndays)
+    plan, src = plan_for(month)
+    out = {"month": month, "days": ndays, "plan": plan, "plan_from": src, "state": "past" if last < today else
+           "future" if first > today else "current"}
+    if out["state"] == "future":
+        out.update(actual=0, shops={}, elapsed=0, forecast=None)
+    else:
+        end = min(last, today)
+        aggs = _billz_days(_days_list(first.isoformat(), end.isoformat()))
+        s = _sum_aggs(aggs, shop)
+        elapsed = float(ndays)
+        if out["state"] == "current":
+            # bugun kunning qancha qismi o'tdi — oxirgi kunlardagi soatlar bo'yicha savdo taqsimotidan
+            hist = [a for a in aggs[:-1]][-14:]
+            if len(hist) < 3:
+                hist = _billz_days(_days_list((today - timedelta(days=7)).isoformat(), (today - timedelta(days=1)).isoformat()))
+            prof = [0] * 24
+            for a in hist:
+                part = ((a.get("by_shop") or {}).get(shop) or {}) if shop else a
+                for h, v in enumerate(part.get("hours") or []):
+                    prof[h] += v
+            f = _hours_share(prof, now)
+            elapsed = today.day - 1 + (f if f is not None else (now.hour * 60 + now.minute) / 1440)
+        k = ndays / elapsed if elapsed > 0.05 else None
+        out.update(actual=s["total"], shops=s["shops"], elapsed=round(elapsed, 3),
+                   forecast=s["total"] * k if k else None,
+                   shop_forecast={n: v * k for n, v in s["shops"].items()} if k else {})
+    names = set(out["shops"]) | {n for n in plan if n}
+    try:
+        st, j = billz_cached(("shoplist",), lambda: billz_get("/v1/shop", {"limit": 100}), ttl=3600)
+        names |= {x.get("name") for x in ((j.get("shops") or []) if isinstance(j, dict) else []) if x.get("name")}
+    except BillzError:
+        pass
+    out["shop_names"] = sorted(names)
+    out["shop"] = shop
+    return out
+
+
+def sales_plan_save(b):
+    month = str(b.get("month") or "")
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        return 400, {"error": "Oy noto'g'ri"}
+    clean = {}
+    for k, v in (b.get("plan") or {}).items():
+        k = str(k).strip()[:100]
+        try:
+            v = float(str(v).replace(" ", "").replace(",", ".") or 0)
+        except ValueError:
+            return 400, {"error": f"Reja summasi noto'g'ri: {k or 'umumiy'}"}
+        if v < 0 or v > 1e15:
+            return 400, {"error": f"Reja summasi noto'g'ri: {k or 'umumiy'}"}
+        if v:
+            clean[k] = round(v)
+    p = dict(plans_cfg())
+    p[month] = clean
+    CFG["sales_plans"] = p
+    save_config(CFG)
+    return 200, {"ok": True}
 
 
 def _search_body(status, limit=1, page=1, statistics=False):
@@ -4190,10 +4355,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, tg_public())
             if p == "/api/billz":
                 return self.send(200, billz_public())
-            if p in ("/api/sales", "/api/sales/stock", "/api/sales/debts", "/api/sales/expenses"):
+            if p in ("/api/sales", "/api/sales/stock", "/api/sales/debts", "/api/sales/expenses", "/api/sales/compare", "/api/sales/plan"):
                 if not billz_cfg()["secret"]:
                     return self.send(200, {"connected": False})
                 try:
+                    if p == "/api/sales/plan":
+                        mo = qs.get("month") or today[:7]
+                        if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mo):
+                            return self.send(400, {"error": "Oy noto'g'ri"})
+                        return self.send(200, sales_plan(mo, (qs.get("shop") or "").strip()[:100] or None))
+                    if p == "/api/sales/compare":
+                        d1 = qs.get("from") or today
+                        d2 = qs.get("to") or d1
+                        if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", d1) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d2)) or d2 < d1:
+                            return self.send(400, {"error": "Sana noto'g'ri"})
+                        return self.send(200, sales_compare(d1, d2, (qs.get("shop") or "").strip()[:100] or None))
                     if p == "/api/sales/expenses":
                         d1 = qs.get("from") or today
                         d2 = qs.get("to") or d1
@@ -4418,6 +4594,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(*autolink())
             if p == "/api/billz/link":
                 return self.send(*billz_link_seller(body))
+            if p == "/api/sales/plan":
+                return self.send(*sales_plan_save(body))
             if p in ("/api/oyliklar/save", "/api/oyliklar/test", "/api/oyliklar/sync"):
                 try:
                     if p.endswith("save"):
