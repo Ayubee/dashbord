@@ -176,6 +176,7 @@ td{padding:10px 14px;background:var(--row);white-space:nowrap;vertical-align:mid
 td:first-child{border-radius:16px 0 0 16px} td:last-child{border-radius:0 16px 16px 0}
 tr.row{cursor:pointer} tr.row:hover td{background:var(--row-h)}
 tr.absent td{background:var(--row-a);color:var(--muted)}
+tr.absent[data-key]{cursor:pointer}
 td.num{font-variant-numeric:tabular-nums}
 td.strong{font-weight:600}
 td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
@@ -397,6 +398,14 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .shot{border-radius:16px;overflow:hidden;background:var(--g1);border:1px solid var(--line)}
 .shot img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block;background:var(--g2)}
 .shot div{padding:8px 10px;font-variant-numeric:tabular-nums;display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap}
+.padd{margin-top:16px;padding:14px;border-radius:18px;background:var(--g1);border:1px solid var(--line);display:grid;gap:4px}
+.padd>span{font-size:12.5px}
+.padd-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.padd-row .inp{width:auto;flex:1 1 120px;min-width:0}
+.padd-row .btn{flex:0 0 auto}
+.shot .ph{display:grid;place-items:center;align-content:center;gap:6px;aspect-ratio:3/4;background:var(--g2);color:var(--muted);font-size:12px;font-style:normal;text-align:center;padding:10px}
+.shot .ph b{font-size:30px}
+.shot .kfix .link{color:var(--red);font-size:12px;margin-top:6px;padding:0;min-height:0}
 .nd{color:var(--orange);font-size:10px;font-weight:700;margin-left:2px}
 .shot .kfix{padding:0 10px 10px;display:block}
 .shot .kfix select{width:100%;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--input);color-scheme:var(--scheme);font-size:13px;cursor:pointer}
@@ -1001,6 +1010,16 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 <div class="modal" id="mPerson"><div class="mbox">
   <div class="mhead"><div class="av lg sq" id="pAv"></div><div><h3 id="pName"></h3><div class="muted" id="pSub"></div></div><button class="x" data-close>×</button></div>
   <div class="shots" id="pGrid"></div>
+  <form class="padd" id="pAdd" autocomplete="off">
+    <b>O'tish qo'shish</b><span class="muted">Terminaldan o'tishni unutgan bo'lsa — kelgan yoki ketgan vaqtini kiriting</span>
+    <div class="padd-row">
+      <select class="inp" id="paKind" aria-label="Holat"><option value="out">Ketdi</option><option value="in">Keldi</option></select>
+      <input class="inp" type="date" id="paDate" aria-label="Sana" required>
+      <input class="inp" type="time" id="paTime" aria-label="Vaqt" required>
+      <button class="btn" type="submit" id="paBtn">Qo'shish</button>
+    </div>
+    <div class="ferr" id="paErr"></div>
+  </form>
 </div></div>
 
 <!-- Excel -->
@@ -1306,11 +1325,11 @@ function renderDay(){
     <td class="num">${hmm(r.worked_min)}</td><td>${statusPills(r)}</td>
     <td><div class="chips">${r.terminals.map(tpill).join("")}</div></td>
     <td class="num">${r.count}</td><td style="text-align:right">${eyeBtn}</td></tr>`));
-  d.absent.filter(match).forEach(r => rows.push(`<tr class="absent"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
+  d.absent.filter(match).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
     <td><span class="pill p-abs">✕ Kelmadi</span></td><td>—</td><td class="num">0</td><td></td></tr>`));
   $("tableWrap").innerHTML = `<table><thead><tr><th>Xodim</th><th>Bo'lim</th><th>Keldi</th><th>Ketdi</th><th>Ishladi</th><th>Holat</th><th>Terminal</th><th>O'tishlar</th><th></th></tr></thead>
     <tbody>${rows.join("") || `<tr class="empty"><td colspan="9">Bu kunga ma'lumot yo'q</td></tr>`}</tbody></table>`;
-  $("tableWrap").querySelectorAll("tr.row").forEach(tr => tr.onclick = () => openPerson(tr.dataset.key, tr.dataset.name, d.date));
+  $("tableWrap").querySelectorAll("tr.row,tr.absent[data-key]").forEach(tr => tr.onclick = () => openPerson(tr.dataset.key, tr.dataset.name, d.date));
 }
 
 /* ---------- oylik tabel */
@@ -1435,9 +1454,10 @@ pinCalc();
 
 /* ---------- xodim rasmlari */
 const KFIX = [["", "Avtomatik (terminal)"], ["in", "Keldi"], ["out", "Ketdi"], ["repeat", "Hisobga olinmasin"]];
-let personSeq = 0;
+let personSeq = 0, P = null;
 async function openPerson(key, name, date, all){
   const seq = ++personSeq;
+  P = {key, name, date, all};
   const d = await j(`/api/person?key=${encodeURIComponent(key)}&date=${date}${tid && !all ? "&terminal=" + tid : ""}`);
   if (seq !== personSeq) return;   // ketma-ket ikki xodim bosilsa, birinchisining kechikkan javobi ikkinchisini almashtirmasin
   $("pAv").innerHTML = av(key, name);
@@ -1447,6 +1467,8 @@ async function openPerson(key, name, date, all){
     const cur = e.manual ? e.kind : "";
     const opts = KFIX.map(([v, t]) => `<option value="${v}"${v === cur ? " selected" : ""}>${t}</option>`).join("");
     const note = e.manual ? `<small>Qo'lda: ${esc(e.manual_by || "")} · ${esc(e.manual_at ? `${e.manual_at.slice(8, 10)}.${e.manual_at.slice(5, 7)} ${e.manual_at.slice(11, 16)}` : "")}</small>` : "";
+    if (e.added) return `<div class="shot"><i class="ph"><b>✍️</b>Qo'lda qo'shilgan</i><div><b>${hms(e.time).slice(0, 5)}${e.time.slice(0, 10) !== date ? ` <sup class="nd">+1</sup>` : ""}</b>${kpill(e.kind)}${tpill(e.terminal)}</div>`
+      + `<span class="kfix"><small>Qo'shdi: ${esc(e.manual_by || "")}</small><button type="button" class="link" data-del="${e.id}">O'chirish</button></span></div>`;
     return `<div class="shot"><img alt="" src="/photo/${e.id}" onerror="this.style.visibility='hidden'"><div><b>${hms(e.time)}${e.time.slice(0, 10) !== date ? ` <sup class="nd" title="${e.time.slice(8, 10)}.${e.time.slice(5, 7)}">+1</sup>` : ""}</b>${kpill(e.kind)}${tpill(e.terminal)}</div>`
       + `<label class="kfix"><select data-ev="${e.id}" aria-label="Holatni o'zgartirish">${opts}</select>${note}</label></div>`;
   }).join("") || `<p class="muted">Bu kunda o'tish yo'q</p>`;
@@ -1457,8 +1479,32 @@ async function openPerson(key, name, date, all){
     await openPerson(key, name, date, all);
     load();
   });
+  $("pGrid").querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    if (!confirm("Qo'lda qo'shilgan o'tish o'chirilsinmi?")) return;
+    b.disabled = true;
+    try{ await post("/api/events/delete", {id: +b.dataset.del}); }
+    catch(e){ alert(e.message); }
+    await openPerson(key, name, date, all);
+    load();
+  });
+  // forma: oxirgi o'tish "Keldi" bo'lsa — "Ketdi" taklif qilinadi
+  const real = d.events.filter(e => e.kind !== "repeat");
+  $("paKind").value = real.length && real[real.length - 1].kind === "in" ? "out" : "in";
+  $("paDate").value = date; $("paDate").max = today; $("paTime").value = "";
+  showErr("paErr", "");
   openModal("mPerson");
 }
+$("pAdd").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (!P) return;
+  const btn = $("paBtn"); btn.disabled = true; showErr("paErr", "");
+  try{
+    await post("/api/events/add", {key: P.key, kind: $("paKind").value, date: $("paDate").value, time: $("paTime").value});
+    await openPerson(P.key, P.name, P.date, P.all);
+    load();
+  }catch(e){ showErr("paErr", e.message); }
+  finally{ btn.disabled = false; }
+});
 
 /* ---------- modallar */
 const openModal = id => $(id).classList.add("open");
