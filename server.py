@@ -235,7 +235,14 @@ class DB:
                 serial INTEGER, time TEXT, date TEXT, major INTEGER, minor INTEGER, picture_url TEXT, note TEXT,
                 UNIQUE(terminal_id, major, serial));
             CREATE INDEX IF NOT EXISTS tlog_time ON term_log(terminal_id, time);
+            CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, ok INTEGER,
+                title TEXT, text TEXT, job_id INTEGER, seen INTEGER NOT NULL DEFAULT 0);
             """)
+            jcols = [r[1] for r in c.execute("PRAGMA table_info(jobs)")]
+            for col, typ in (("attempts", "INTEGER NOT NULL DEFAULT 0"), ("note", "TEXT"), ("by", "TEXT"),
+                             ("finished", "REAL"), ("retry_at", "REAL")):   # navbat: urinishlar soni, nima kutilyapti, kim qo'shgan
+                if col not in jcols:
+                    c.execute(f"ALTER TABLE jobs ADD COLUMN {col} {typ}")
             tcols = [r[1] for r in c.execute("PRAGMA table_info(terminals)")]
             if "active" not in tcols:
                 # o'chirib qo'yilgan terminal: tarixi qoladi, lekin server unga ulanmaydi
@@ -275,6 +282,13 @@ class DB:
             cur = self.conn.execute(sql, args)
             self.conn.commit()
             return cur.lastrowid
+
+    def n(self, sql, args=()):
+        """o'zgargan qatorlar soni (shartli UPDATE ikki oqimda ikki marta bajarilmasin)"""
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            self.conn.commit()
+            return cur.rowcount
 
 
 db = None
@@ -3218,17 +3232,22 @@ class CloudSync(threading.Thread):
     def jobs(self, t):
         t = {**t, **db.q("SELECT mac, serial FROM terminals WHERE id=?", (t["id"],))[0]}
         base = f"/hook/{t['id']}/{push_token(t)}"
-        st, data = self._post(base + "/jobs", b"{}", {"Content-Type": "application/json"})
+        term_ok = bool(TSTATE.get(t["id"], {}).get("connected"))
+        st, data = self._post(base + "/jobs", json.dumps({"terminal_ok": term_ok}).encode(),
+                              {"Content-Type": "application/json"})
         if st != 200:
             return
         for j in json.loads(data or b"{}").get("jobs") or []:
             p = {**j["payload"], "terminal_id": t["id"]}
-            fn = {"enroll": enroll_person, "delete": remove_person, "door": door_control,
+            fn = {"enroll": lambda p: enroll_person(p, queue_ok=False),
+                  "delete": lambda p: remove_person(p, queue_ok=False), "door": door_control,
                   "clock": term_clock_now}.get(j["kind"])
             try:
                 code, res = fn(p) if fn else (400, {"error": "Bu buyruqni ofisdagi dastur bilmaydi — yangilang"})
             except Exception as e:
                 code, res = 500, {"error": f"Ofis kompyuterida xato: {e}"}
+            if j["kind"] in DURABLE and code in RETRY_CODES:
+                res = {**res, "retry": True}   # terminal bilan aloqa uzildi — bulut navbatda qoldirib, keyin qayta beradi
             print(f"[bulut] buyruq #{j['id']} ({j['kind']} ID {p.get('emp')}): {code}", flush=True)
             self._post(base + "/jobresult", json.dumps({"id": j["id"], "code": code, "result": res},
                                                        ensure_ascii=False).encode("utf-8"),
@@ -3582,8 +3601,9 @@ def _cache_face(tid, emp, img):
             f.write(img)
 
 
-def enroll_person(b):
-    """Terminalga yangi odam qo'shish yoki mavjudini yangilash (ism + yuz rasmi)."""
+def enroll_person(b, queue_ok=True):
+    """Terminalga yangi odam qo'shish yoki mavjudini yangilash (ism + yuz rasmi).
+    queue_ok — terminalga yetib bo'lmasa navbatga qo'yish (navbatdan bajarilayotganda False)."""
     try:
         tid = int(b.get("terminal_id") or 0)
     except ValueError:
@@ -3620,17 +3640,24 @@ def enroll_person(b):
     groups = dict(term_groups(tid))
     if groups and gid not in groups:
         return 400, {"error": "Departamentni tanlang (xodim qaysi bo'limda ishlaydi)"}
-    if not edit and db.q("SELECT 1 FROM term_users WHERE terminal_id=? AND emp=?", (tid, emp)):
+    retry = (_int(b.get("_attempt"), 0) or 0) > 0   # navbatdan qayta urinish: oldin yarim yozilgan bo'lishi mumkin
+    if not edit and not retry and db.q("SELECT 1 FROM term_users WHERE terminal_id=? AND emp=?", (tid, emp)):
         return 409, {"error": f"ID {emp} {t['name']} terminalida band. Boshqa raqam tanlang."}
+    if queue_ok and pending_job("enroll", tid, emp):
+        return 409, {"error": f"ID {emp} uchun {t['name']} terminaliga yozish navbatda turibdi. "
+                              "Bildirishnomalar bo'limida ko'ring yoki boshqa raqam tanlang."}
+    job = {**{k: v for k, v in b.items() if not k.startswith("_")}, "emp": emp, "name": name, "group_id": gid}
 
     if CLOUD and not DEMO:
         # bulutdan terminalga ulanib bo'lmaydi — buyruq navbatga, uni ofis kompyuteri bajaradi
-        return queue_job("enroll", tid, {**b, "emp": emp, "name": name, "group_id": gid})
+        return queue_job("enroll", tid, job, by=b.get("_by"))
 
     if not DEMO:
         dev = device_of(tid)
         if not dev or not TSTATE.get(tid, {}).get("connected"):
-            return 502, {"error": f"{t['name']} terminaliga hozir ulanib bo'lmayapti. Biroz kutib qayta urining."}
+            if queue_ok:
+                return queue_job("enroll", tid, job, by=b.get("_by"), reason=OFFLINE_TERM)
+            return 503, {"error": f"{t['name']} terminaliga hozir ulanib bo'lmayapti"}
         user = {"UserInfo": {"employeeNo": emp, "name": name, "userType": "normal",
                              "Valid": {"enable": True, "beginTime": "2020-01-01T00:00:00",
                                        "endTime": "2037-12-31T23:59:59", "timeType": "local"},
@@ -3642,6 +3669,9 @@ def enroll_person(b):
                 st, j = _isapi_json(dev, "PUT", "/ISAPI/AccessControl/UserInfo/Modify?format=json", user)
             else:
                 st, j = _isapi_json(dev, "POST", "/ISAPI/AccessControl/UserInfo/Record?format=json", user)
+                if retry and not _ok_isapi(st, j) and "alreadyexist" in str(j.get("subStatusCode", "")).lower():
+                    # oldingi urinishda xodim yozilib, aloqa uzilgan — endi yangilaymiz
+                    st, j = _isapi_json(dev, "PUT", "/ISAPI/AccessControl/UserInfo/Modify?format=json", user)
             if not _ok_isapi(st, j):
                 return 400, {"error": "Terminal xodimni qabul qilmadi: " + _isapi_err(j, st)}
             if img:
@@ -3661,6 +3691,9 @@ def enroll_person(b):
         except AuthError:
             return 403, {"error": "Terminal login/paroli noto'g'ri"}
         except Exception as e:
+            if queue_ok:   # aloqa yo'lda uzildi — navbatga, terminal qaytganda qayta yoziladi
+                return queue_job("enroll", tid, job, by=b.get("_by"), reason=f"Terminal bilan aloqa uzildi: {e}",
+                                 attempts=1)
             return 502, {"error": f"Terminalga ulanib bo'lmadi: {e}"}
     _enroll_finish(tid, emp, name, img, b.get("staff_id"), gid)
     return 200, {"ok": True, "emp": emp}
@@ -3680,40 +3713,152 @@ def _enroll_finish(tid, emp, name, img, sid, gid=0):
 # ----------------------------------------------------------------- bulut -> ofis buyruqlar navbati
 # Bulut terminalga ulana olmaydi. Telefondan "terminalga yoz/o'chir" buyrug'i navbatga tushadi, ofisdagi nusxa
 # uni olib terminalda bajaradi va natijani qaytaradi.
-JOB_TTL = 30 * 60
+JOB_TTL = 30 * 60               # eshik/soat buyruqlari: kech bajarilsa xavfli — 30 daqiqada bekor
+DURABLE = ("enroll", "delete")  # Face ID qo'shish/o'chirish: hammasi joyiga tushguncha navbatda kutadi
+DURABLE_TTL = 14 * 86400
+RETRY_CODES = (403, 502, 503)   # terminalga yetib bo'lmadi / login vaqtincha rad etildi — keyin qayta urinamiz
+OFFLINE_TERM = "Terminal hozir ulanmagan (o'chiq yoki tarmoqda muammo)"
+OFFLINE_OFFICE = "Ofis kompyuteri javob bermayapti (o'chiq yoki internet yo'q)"
+JOBS_LOCK = threading.Lock()
 
 
-def queue_job(kind, tid, payload):
-    jid = db.x("INSERT INTO jobs(kind, terminal_id, payload, status, created) VALUES(?,?,?,?,?)",
-               (kind, tid, json.dumps(payload, ensure_ascii=False), "pending", time.time()))
-    return 202, {"queued": True, "job": jid}
+def queue_job(kind, tid, payload, by=None, reason=None, attempts=0):
+    jid = db.x("INSERT INTO jobs(kind, terminal_id, payload, status, created, by, note, attempts) "
+               "VALUES(?,?,?,?,?,?,?,?)", (kind, tid, json.dumps(payload, ensure_ascii=False), "pending",
+                                            time.time(), by, reason, attempts))
+    out = {"queued": True, "job": jid}
+    if reason:
+        out["reason"] = reason
+    return 202, out
+
+
+def pending_job(kind, tid, emp):
+    for j in db.q("SELECT payload FROM jobs WHERE kind=? AND terminal_id=? AND status='pending'", (kind, tid)):
+        p = json.loads(j["payload"] or "{}")
+        if str(p.get("emp")) == emp and not (kind == "enroll" and p.get("edit")):
+            return True
+    return False
+
+
+def _dur(sec):
+    m = int(sec // 60)
+    if m < 60:
+        return f"{max(1, m)} daqiqa"
+    if m < 1440:
+        return f"{m // 60} soat" + (f" {m % 60} daqiqa" if m % 60 else "")
+    return f"{m // 1440} kun" + (f" {m % 1440 // 60} soat" if m % 1440 // 60 else "")
+
+
+def _job_who(j):
+    p = json.loads(j["payload"] or "{}")
+    return p, (f"{p['name']} (ID {p.get('emp')})" if p.get("name") else f"ID {p.get('emp')}"), \
+        term_names().get(j["terminal_id"], "?")
+
+
+def finish_job(j, ok, error=None):
+    """Navbatdagi buyruqni yakunlaydi va (Face ID bo'lsa) bildirishnoma yozadi. Ikki marta yakunlanmaydi."""
+    if not db.n("UPDATE jobs SET status=?, result=?, finished=? WHERE id=? AND status='pending'",
+                ("done" if ok else "error", json.dumps({} if ok else {"error": error or "Noma'lum xato"},
+                                                       ensure_ascii=False), time.time(), j["id"])):
+        return
+    if j["kind"] not in DURABLE:
+        return
+    p, who, tn = _job_who(j)
+    if j["kind"] == "enroll":
+        act = "ma'lumotlari yangilandi" if p.get("edit") else "Face ID ro'yxatdan o'tkazildi"
+        title = f"{who} — {tn} terminalida {act}" if ok else f"{who} — {tn} terminaliga yozilmadi"
+    else:
+        title = f"{who} — {tn} terminalidan o'chirildi" if ok else f"{who} — {tn} terminalidan o'chirilmadi"
+    waited = time.time() - (j["created"] or time.time())
+    parts = [] if ok else [error or "Noma'lum xato"]
+    if waited >= 60:
+        parts.append(f"Navbatda {_dur(waited)} kutdi")
+    # hech kutmasdan darhol bajarilgani oynaning o'zida ko'rindi — tarixga yoziladi, lekin "yangi" deb belgilanmaydi.
+    # "navbatga qo'yildi" deyilgan bo'lsa (note bor) — albatta yangi bildirishnoma
+    queued = (db.q("SELECT note FROM jobs WHERE id=?", (j["id"],)) or [{}])[0].get("note")
+    db.x("INSERT INTO notices(created, ok, title, text, job_id, seen) VALUES(?,?,?,?,?,?)",
+         (time.time(), 1 if ok else 0, title, ". ".join(parts), j["id"], 0 if queued or waited >= 60 else 1))
+    if not ok and j["kind"] == "enroll" and not CLOUD:
+        print(f"[navbat] {title}: {error}", flush=True)
+
+
+def expire_jobs():
+    now = time.time()
+    act = {t["id"]: t["active"] for t in db.q("SELECT id, active FROM terminals")}
+    for j in db.q("SELECT * FROM jobs WHERE status='pending'"):
+        if j["terminal_id"] not in act:
+            finish_job(j, False, "Terminal dashboarddan o'chirilgan")
+        elif not act[j["terminal_id"]] and j["kind"] in DURABLE:
+            finish_job(j, False, "Terminal o'chirib qo'yilgan (Sozlamalar → Terminallar)")
+        elif j["kind"] in DURABLE and j["created"] < now - DURABLE_TTL:
+            finish_job(j, False, f"{DURABLE_TTL // 86400} kun ichida bajarilmadi — terminal yoki ofis kompyuteri "
+                                 f"shuncha vaqt ulanmadi. Qayta qo'shib ko'ring" +
+                       (f" (oxirgi sabab: {j['note']})" if j["note"] else ""))
+        elif j["kind"] not in DURABLE and j["created"] < now - JOB_TTL:
+            finish_job(j, False, "Ofis kompyuteri 30 daqiqa ichida javob bermadi. Kompyuter va dashboard "
+                                 "yoqiqligini tekshirib, qayta urining.")
+
+
+def wait_reason(j):
+    """Navbatdagi buyruq nimani kutayotgani (foydalanuvchiga ko'rsatish uchun)."""
+    if j["status"] != "pending" or _busy(j):
+        return None
+    st = TSTATE.get(j["terminal_id"], {})
+    if CLOUD and not DEMO:
+        seen = st.get("office_seen")
+        if not seen or time.time() - seen > 25:
+            return OFFLINE_OFFICE + (f" · oxirgi aloqa {fmt_time(datetime.fromtimestamp(seen))}" if seen else "")
+        if st.get("office_term_ok") is False:
+            return "Ofis kompyuteri yoqiq, lekin terminalni ko'rmayapti (terminal o'chiq yoki tarmoqda muammo)"
+        return j["note"] if j["attempts"] else None
+    if not st.get("connected"):
+        return OFFLINE_TERM
+    return j["note"] if j["attempts"] else None
+
+
+def _busy(j):
+    """ofis/terminal hozir aynan shu buyruqni bajaryapti"""
+    return bool(j["taken"] and time.time() - j["taken"] < 120)
 
 
 def job_info(jid):
-    db.x("UPDATE jobs SET status='error', result=? WHERE status='pending' AND created<?",
-         (json.dumps({"error": "Ofis kompyuteri 30 daqiqa ichida javob bermadi. Kompyuter va dashboard yoqiqligini "
-                               "tekshirib, qayta urining."}, ensure_ascii=False), time.time() - JOB_TTL))
-    r = db.q("SELECT status, result, taken FROM jobs WHERE id=?", (jid,))
+    expire_jobs()
+    r = db.q("SELECT * FROM jobs WHERE id=?", (jid,))
     if not r:
         return 404, {"error": "topilmadi"}
     r = r[0]
-    return 200, {"status": r["status"], "taken": bool(r["taken"]), **json.loads(r["result"] or "{}")}
+    out = {"status": r["status"], "taken": bool(r["taken"]), **json.loads(r["result"] or "{}")}
+    why = wait_reason(r) if r["kind"] in DURABLE else None
+    if why:
+        out["reason"] = why
+        if not r["note"]:   # foydalanuvchiga "navbatda qoldi" deyiladi — natijasi bildirishnoma bo'lib chiqadi
+            db.x("UPDATE jobs SET note=? WHERE id=?", (why[:300], jid))
+    return 200, out
 
 
-def jobs_for_office(tid, token):
+def jobs_for_office(tid, token, b=None):
     rows = db.q("SELECT * FROM terminals WHERE id=?", (tid,))
     if not rows or not hmac.compare_digest(push_token(rows[0]), token):
         return 404, {"error": "topilmadi"}
     now = time.time()
+    st = TSTATE.setdefault(tid, {})
+    term_ok = (b or {}).get("terminal_ok") is not False   # eski ofis versiyasi buni yubormaydi
+    st.update(office_seen=now, office_term_ok=term_ok)
+    expire_jobs()
     out = []
-    for j in db.q("SELECT id, kind, payload, taken FROM jobs WHERE terminal_id=? AND status='pending' AND created>? "
-                  "ORDER BY id LIMIT 5", (tid, now - JOB_TTL)):
-        if j["taken"] and now - j["taken"] < 120:
-            continue
-        db.x("UPDATE jobs SET taken=? WHERE id=?", (now, j["id"]))
+    for j in db.q("SELECT id, kind, payload, taken, attempts, retry_at FROM jobs WHERE terminal_id=? AND status='pending' "
+                  "ORDER BY id LIMIT 20", (tid,)):
+        if (j["taken"] and now - j["taken"] < 120) or (j["retry_at"] or 0) > now:
+            continue   # hozir bajarilyapti yoki yaqinda urinib ko'rilgan
+        if j["kind"] in DURABLE and not term_ok:
+            continue   # terminal ulanmaguncha navbatda turadi — ofis uni ko'rgan zahoti beriladi
+        db.x("UPDATE jobs SET taken=?, attempts=attempts+1 WHERE id=?", (now, j["id"]))
         p = json.loads(j["payload"])
         p.pop("staff_id", None)   # xodimga bog'lash bulutda qilinadi
+        p["_attempt"] = j["attempts"]
         out.append({"id": j["id"], "kind": j["kind"], "payload": p})
+        if len(out) >= 5:
+            break
     return 200, {"jobs": out}
 
 
@@ -3728,19 +3873,111 @@ def job_result(tid, token, b):
     p = json.loads(j["payload"])
     res = b.get("result") or {}
     ok = b.get("code") == 200
+    if not ok and j["kind"] in DURABLE and res.get("retry"):
+        # terminalga yetib bo'lmadi — navbatda qoladi, 2 daqiqadan keyin ofisga qayta beriladi
+        db.x("UPDATE jobs SET note=?, taken=NULL, retry_at=? WHERE id=?",
+             (str(res.get("error") or "")[:300], time.time() + 120, j["id"]))
+        return 200, {"ok": True}
     if j["kind"] == "enroll" and (ok or res.get("user_saved")):
         img = base64.b64decode(str(p["photo"]).split(",", 1)[-1]) if p.get("photo") and ok else None
         _enroll_finish(tid, p["emp"], p["name"], img, p.get("staff_id"), int(p.get("group_id") or 0))
     if j["kind"] == "delete" and ok:
         db.x("DELETE FROM term_users WHERE terminal_id=? AND emp=?", (tid, p["emp"]))
         _cache_face(tid, p["emp"], None)
-    db.x("UPDATE jobs SET status=?, result=? WHERE id=?",
-         ("done" if ok else "error", json.dumps({"error": res.get("error")} if not ok else {}, ensure_ascii=False),
-          j["id"]))
+    finish_job(j, ok, res.get("error"))
     return 200, {"ok": True}
 
 
-def remove_person(b):
+def run_local_jobs():
+    """Ofis/lokal nusxa: terminal ulanmagan paytda navbatga tushgan Face ID buyruqlarini terminal qaytgach bajaradi."""
+    if not JOBS_LOCK.acquire(blocking=False):
+        return
+    try:
+        expire_jobs()
+        for j in db.q("SELECT * FROM jobs WHERE status='pending' ORDER BY id"):
+            if j["kind"] not in DURABLE or not TSTATE.get(j["terminal_id"], {}).get("connected"):
+                continue
+            if (j["retry_at"] or 0) > time.time():
+                continue   # yaqinda urinildi — bir daqiqa dam
+            db.x("UPDATE jobs SET taken=?, attempts=attempts+1 WHERE id=?", (time.time(), j["id"]))
+            p = {**json.loads(j["payload"]), "terminal_id": j["terminal_id"], "_attempt": j["attempts"]}
+            fn = enroll_person if j["kind"] == "enroll" else remove_person
+            try:
+                code, res = fn(p, queue_ok=False)
+            except Exception as e:
+                code, res = 500, {"error": f"Xato: {e}"}
+            if code in RETRY_CODES:
+                db.x("UPDATE jobs SET note=?, taken=NULL, retry_at=? WHERE id=?",
+                     (str(res.get("error") or "")[:300], time.time() + 60, j["id"]))
+                continue
+            print(f"[navbat] #{j['id']} ({j['kind']} ID {p.get('emp')}): {code}", flush=True)
+            finish_job(j, code == 200, res.get("error"))
+    finally:
+        JOBS_LOCK.release()
+
+
+class LocalJobs(threading.Thread):
+    daemon = True
+
+    def run(self):
+        while True:
+            try:
+                run_local_jobs()
+            except Exception as e:
+                print(f"[navbat] xato: {e}", flush=True)
+            time.sleep(5)
+
+
+def notices_info():
+    expire_jobs()
+    pend = []
+    for j in db.q("SELECT * FROM jobs WHERE status='pending' AND kind IN ('enroll','delete') ORDER BY id"):
+        p, who, tn = _job_who(j)
+        pend.append({"id": j["id"], "kind": j["kind"], "edit": bool(p.get("edit")), "emp": p.get("emp"),
+                     "name": p.get("name") or "", "terminal": tn, "terminal_id": j["terminal_id"],
+                     "created": fmt_time(datetime.fromtimestamp(j["created"])), "attempts": j["attempts"],
+                     "by": j["by"] or "", "photo": bool(p.get("photo")), "reason": wait_reason(j),
+                     "busy": _busy(j)})
+    nots = db.q("SELECT n.*, j.payload LIKE ? ph FROM notices n LEFT JOIN jobs j ON j.id=n.job_id "
+                "ORDER BY n.id DESC LIMIT 150", ('%"photo": "data:%',))
+    for n in nots:
+        n["created"] = fmt_time(datetime.fromtimestamp(n["created"]))
+        n["photo"] = bool(n.pop("ph"))
+    return {"pending": pend, "notices": nots,
+            "unread": db.q("SELECT COUNT(*) n FROM notices WHERE seen=0")[0]["n"]}
+
+
+def notices_brief():
+    last = db.q("SELECT id, ok, title FROM notices WHERE seen=0 ORDER BY id DESC LIMIT 1")
+    return {"notices_unread": db.q("SELECT COUNT(*) n FROM notices WHERE seen=0")[0]["n"],
+            "notice_last": last[0] if last else None,
+            "notice_max": db.q("SELECT COALESCE(MAX(id), 0) n FROM notices")[0]["n"],
+            "jobs_pending": db.q("SELECT COUNT(*) n FROM jobs WHERE status='pending' AND kind IN ('enroll','delete')")[0]["n"]}
+
+
+def cancel_job(b):
+    j = db.q("SELECT * FROM jobs WHERE id=?", (_int(b.get("id"), 0),))
+    if not j or j[0]["status"] != "pending":
+        return 404, {"error": "Bu buyruq navbatda yo'q (bajarilgan yoki bekor qilingan)"}
+    j = j[0]
+    if _busy(j):
+        return 409, {"error": "Hozir terminalga yozilyapti — bir daqiqadan keyin natijasini ko'ring"}
+    db.x("UPDATE jobs SET status='cancelled', finished=? WHERE id=? AND status='pending'", (time.time(), j["id"]))
+    return 200, {"ok": True}
+
+
+def job_photo(jid):
+    j = db.q("SELECT payload FROM jobs WHERE id=?", (jid,))
+    if not j:
+        return None
+    ph = json.loads(j[0]["payload"] or "{}").get("photo")
+    try:
+        return base64.b64decode(str(ph).split(",", 1)[-1]) if ph else None
+    except Exception:
+        return None
+
+
+def remove_person(b, queue_ok=True):
     """Terminaldan odamni (yuzi bilan) o'chiradi. Dashboarddagi eski o'tishlari qoladi."""
     try:
         tid, emp = int(b.get("terminal_id") or 0), str(b.get("emp") or "").strip()
@@ -3748,16 +3985,26 @@ def remove_person(b):
         return 400, {"error": "Noto'g'ri so'rov"}
     if not EMP_RE.match(emp):
         return 400, {"error": "Noto'g'ri ID"}
+    if queue_ok and pending_job("delete", tid, emp):
+        return 409, {"error": "Bu ID ni o'chirish allaqachon navbatda turibdi"}
+    name = (db.q("SELECT name FROM term_users WHERE terminal_id=? AND emp=?", (tid, emp)) or [{}])[0].get("name") or ""
+    job = {"terminal_id": tid, "emp": emp, "name": name}
     if CLOUD and not DEMO:
-        return queue_job("delete", tid, {"terminal_id": tid, "emp": emp})
+        return queue_job("delete", tid, job, by=b.get("_by"))
     if not DEMO:
         dev = device_of(tid)
         if not dev or not TSTATE.get(tid, {}).get("connected"):
-            return 502, {"error": "Terminalga hozir ulanib bo'lmayapti"}
+            if queue_ok:
+                return queue_job("delete", tid, job, by=b.get("_by"), reason=OFFLINE_TERM)
+            return 503, {"error": "Terminalga hozir ulanib bo'lmayapti"}
         try:
             st, j = _isapi_json(dev, "PUT", "/ISAPI/AccessControl/UserInfo/Delete?format=json",
                                 {"UserInfoDelCond": {"EmployeeNoList": [{"employeeNo": emp}]}})
+        except AuthError:
+            return 403, {"error": "Terminal login/paroli noto'g'ri"}
         except Exception as e:
+            if queue_ok:
+                return queue_job("delete", tid, job, by=b.get("_by"), reason=f"Terminal bilan aloqa uzildi: {e}")
             return 502, {"error": f"Terminalga ulanib bo'lmadi: {e}"}
         if not _ok_isapi(st, j):
             return 400, {"error": "Terminal o'chirmadi: " + _isapi_err(j, st)}
@@ -3797,7 +4044,12 @@ def staff_info():
         tusers.append({"terminal_id": t, "terminal": tn[t], "emp": e, "name": name,
                        "staff_id": sid if sid in ctx["staff"] else None, "dept": ctx["tdept"].get((t, e), "")})
     act = {t["id"]: bool(t["active"]) for t in terminals()}
-    return {"staff": staff, "term_users": tusers,
+    pend = []   # terminalga hali yetib bormagan (navbatdagi) qo'shish/o'chirishlar
+    for j in db.q("SELECT kind, terminal_id, payload FROM jobs WHERE status='pending' AND kind IN ('enroll','delete')"):
+        p = json.loads(j["payload"] or "{}")
+        pend.append({"kind": j["kind"], "terminal_id": j["terminal_id"], "terminal": tn.get(j["terminal_id"], "?"),
+                     "emp": str(p.get("emp") or ""), "name": p.get("name") or "", "edit": bool(p.get("edit"))})
+    return {"staff": staff, "term_users": tusers, "pending": pend,
             "terminals": [{"id": k, "name": v, "active": act.get(k, True), "groups": term_groups(k)}
                           for k, v in sorted(tn.items())]}
 
@@ -3923,7 +4175,13 @@ class Handler(BaseHTTPRequestHandler):
                                                                          "events_total", "last_event", "active", "push",
                                                                          "office")}
                                                      for t in terminals_info()],
-                                       "unlinked": unlinked_count(make_ctx())})
+                                       "unlinked": unlinked_count(make_ctx()), **notices_brief()})
+            if p == "/api/notices":
+                return self.send(200, notices_info())
+            m = re.fullmatch(r"/jobphoto/(\d+)", p)
+            if m:
+                r = job_photo(int(m.group(1)))
+                return self.send(200, r, "image/jpeg", {"Cache-Control": "private, max-age=86400"}) if r else self.send(404, b"", "text/plain")
             if p == "/api/terminals":
                 return self.send(200, {"terminals": [{k: v for k, v in t.items()} for t in terminals_info()]})
             if p == "/api/staff":
@@ -4041,7 +4299,7 @@ class Handler(BaseHTTPRequestHandler):
             tid, tok, what = int(m.group(1)), m.group(2), m.group(3)
             fn = {"forward": lambda: set_forward(tid, tok, b),
                   "status": lambda: push_status(tid, tok, office=b.get("office") is True, b=b),
-                  "users": lambda: receive_users(tid, tok, b), "jobs": lambda: jobs_for_office(tid, tok),
+                  "users": lambda: receive_users(tid, tok, b), "jobs": lambda: jobs_for_office(tid, tok, b),
                   "jobresult": lambda: job_result(tid, tok, b),
                   "log": lambda: receive_log(tid, tok, b)}[what]
             return self.send(*fn())
@@ -4130,10 +4388,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(*set_terminal_active(int(body.get("id") or 0), bool(body.get("active"))))
             if p == "/api/terminals/discover":
                 return self.send(200, discover_info())
-            if p == "/api/terminals/person":
-                return self.send(*enroll_person(body))
-            if p == "/api/terminals/person/delete":
-                return self.send(*remove_person(body))
+            if p in ("/api/terminals/person", "/api/terminals/person/delete"):
+                b = {k: v for k, v in body.items() if not str(k).startswith("_")}   # _ — ichki maydonlar
+                b["_by"] = me
+                return self.send(*(enroll_person(b) if p.endswith("person") else remove_person(b)))
+            if p == "/api/notices/seen":
+                db.x("UPDATE notices SET seen=1 WHERE seen=0")
+                return self.send(200, {"ok": True})
+            if p == "/api/jobs/cancel":
+                return self.send(*cancel_job(body))
             if p == "/api/term/door":
                 return self.send(*door_control({k: body.get(k) for k in ("terminal_id", "cmd")}, by=me))
             if p == "/api/term/clock":
@@ -4248,6 +4511,8 @@ def main():
     Forwarder().start()
     CloudSync().start()
     OyWorker().start()
+    if not CLOUD and not DEMO:
+        LocalJobs().start()   # terminal ulanmaganda navbatga tushgan Face ID larni keyin yozadi
     if DEMO:
         demo_setup()
         DemoGen().start()

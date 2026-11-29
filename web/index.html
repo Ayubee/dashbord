@@ -302,6 +302,26 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 #viewTerm .sg2>.col{min-width:0}
 @media (max-width:1100px){ #viewTerm .sg2{grid-template-columns:minmax(0,1fr)} #viewTerm .sg2>.col:last-child{order:-1} }
 @media (max-width:760px){ .tmgrid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px} .doorbtns .btn{padding:11px 8px;white-space:normal} }
+/* bildirishnomalar */
+#viewNotif .ncol{display:flex;flex-direction:column;gap:16px;max-width:860px}
+.nlist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.nlist li{display:flex;gap:12px;align-items:flex-start;padding:12px 4px;border-top:1px solid var(--line)}
+.nlist li:first-child{border-top:0}
+.nlist li.new{background:var(--g1);border-radius:14px;padding:12px 10px;border-top-color:transparent}
+.nlist li.new+li{border-top-color:transparent}
+.nlist .av{width:42px;height:42px}
+.nlist .nb{flex:1;min-width:0}
+.nlist .nt{font-weight:600;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.nlist .ns{font-size:12.5px;color:var(--muted);margin-top:3px;line-height:1.45;overflow-wrap:anywhere}
+.nlist .nr{font-size:12.5px;margin-top:4px;line-height:1.45;overflow-wrap:anywhere}
+.nlist .ic{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none;margin-top:10px}
+.nlist .ic.y{background:rgba(143,227,138,.16);color:var(--green)} .nlist .ic.n{background:rgba(255,123,110,.15);color:var(--red)}
+.nlist .ic.w{background:rgba(255,179,94,.15);color:var(--orange)}
+.nlist .acts{flex:none;align-self:center}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:200;max-width:min(560px,calc(100vw - 32px));
+  padding:13px 16px;border-radius:16px;background:var(--side);color:#fff;border:1px solid rgba(255,255,255,.12);
+  box-shadow:0 18px 50px rgba(0,0,0,.45);font-size:13.5px;line-height:1.45;cursor:pointer}
+@media (max-width:760px){ .toast{bottom:84px} .nlist .acts .btn{min-height:40px} }
 .ct{margin:0 0 12px;font-size:13px;font-weight:500;color:var(--muted);display:flex;align-items:center;gap:8px}
 .ct b{margin-left:auto;color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 .chart{display:flex;align-items:flex-end;gap:4px;height:210px;padding-top:8px}
@@ -546,6 +566,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 </style>
 </head>
 <body>
+<div class="toast" id="toast" hidden></div>
 
 <!-- ================= KIRISH ================= -->
 <div class="auth" id="auth" hidden>
@@ -570,6 +591,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
     <button class="nav" data-nav="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1.3 11.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg><span class="tip">Savdo (BILLZ)</span></button>
     <button class="nav" data-nav="exp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M16 13.5h.01"/><path d="M4 9.5h16"/></svg><span class="tip">Rasxodlar (SalesDoc)</span></button>
     <button class="nav" data-nav="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.6"/><path d="M8.5 15.5c.9-1.3 2.1-2 3.5-2s2.6.7 3.5 2"/><path d="M10.5 18.5h3"/></svg><i class="badge-n" id="navTerm" hidden></i><span class="tip">Terminal holati</span></button>
+    <button class="nav" data-nav="notif"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><i class="badge-n" id="navNotif" hidden></i><span class="tip">Bildirishnomalar</span></button>
     <button class="nav" data-nav="excel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l5-5 4 4 7-8"/><path d="M15 8h5v5"/></svg><span class="tip">Hisobot (Excel)</span></button>
     <button class="nav" data-nav="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><i class="badge-n" id="navUnl" hidden></i><span class="tip">Sozlamalar</span></button>
     <span class="sp"></span>
@@ -672,6 +694,17 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
       </div>
       <div class="banner warn" id="tmErr" hidden></div>
       <div id="tmBody"></div>
+    </div>
+
+    <!-- ===== BILDIRISHNOMALAR ===== -->
+    <div id="viewNotif" hidden>
+      <div class="toolbar">
+        <span class="muted">Terminalga yetib bormagan Face ID lar navbatda turadi va hammasi joyiga tushgach o'zi yoziladi</span>
+        <span class="sp"></span>
+        <button class="link" id="ntRefresh">↻ Yangilash</button>
+      </div>
+      <div class="banner warn" id="ntErr" hidden></div>
+      <div class="ncol" id="ntBody"></div>
     </div>
 
     <!-- ===== SOZLAMALAR ===== -->
@@ -1093,16 +1126,17 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
   if (n === "sales") return showSales();
   if (n === "exp") return showExp();
   if (n === "term") return showTerm();
+  if (n === "notif") return showNotif();
   showDash(n);
 });
 function showDash(m){
   unAutofill();
-  view = "dash"; $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("searchChip").hidden = false;
+  view = "dash"; $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Davomat (Face ID)";
   if (m) setMode(m); else setNav(mode);
 }
 function showSettings(tab){
-  view = "settings"; $("viewDash").hidden = true; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("searchChip").hidden = true;
+  view = "settings"; $("viewDash").hidden = true; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Sozlamalar"; setNav("settings");
   openTab(tab || curTab);
 }
@@ -1115,6 +1149,7 @@ async function pollState(){
     const u = s.unlinked;
     $("unlBanner").hidden = !u; $("unlN").textContent = u;
     $("navUnl").hidden = !u; $("navUnl").textContent = u; $("stUnl").hidden = !u; $("stUnl").textContent = u;
+    notifBadge(s);
     const opts = `<option value="">Hamma terminallar</option>` + s.terminals.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
     for (const id of ["tfilter", "rTerm"]){ const el = $(id), v = el.value; if (el.dataset.sig !== opts){ el.innerHTML = opts; el.dataset.sig = opts; el.value = v; } }
     if (today && s.today !== today && viewDate === today){ viewDate = s.today; $("date").value = viewDate; }
@@ -1321,7 +1356,7 @@ const short = n => { n = n || 0; const a = Math.abs(n);
 const qty = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU").replace(/[ ,]/g, " ");
 function showSales(){
   unAutofill();
-  view = "sales"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("searchChip").hidden = false;
+  view = "sales"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Savdo (BILLZ)"; setNav("sales");
   if (!$("sFrom").value) setPer(per, true);
   loadSales();
@@ -1555,7 +1590,7 @@ const curOf = c => { c = c || "";
 const ddmm = d => d ? d.slice(8,10) + "." + d.slice(5,7) + "." + d.slice(0,4) : "";
 function showExp(){
   unAutofill();
-  view = "exp"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("searchChip").hidden = false;
+  view = "exp"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Rasxodlar"; setNav("exp");
   if (!$("exFrom").value) setExPer(exPer || "month", true);
   loadExp();
@@ -1771,13 +1806,20 @@ async function loadStaff(){
     <td style="text-align:right;white-space:nowrap">${termActive(u.terminal_id) ? `<button class="btn ghost sm" type="button" data-enr="${u.terminal_id}|${esc(u.emp)}" title="Ism yoki yuz rasmini yangilash">📷 Yuz</button>
       <button class="btn danger sm" type="button" data-tdel="${u.terminal_id}|${esc(u.emp)}" title="Terminaldan o'chirish">Terminaldan o'chirish</button>` : ""}</td></tr>`).join("")
     || `<tr class="empty"><td colspan="5">${only ? "Hamma ID lar bog'langan ✓" : "Terminallardan hali ID kelmadi"}</td></tr>`;
+  const pend = (ST.pending || []).filter(p => p.kind === "enroll" && !p.edit);
+  if (pend.length) $("matchBody").insertAdjacentHTML("afterbegin", pend.map(p => `<tr>
+    <td>${tpill(p.terminal)}</td><td class="num">${esc(p.emp)}</td><td>${esc(p.name)}</td>
+    <td><span class="pill p-unl">⏳ terminalga yetib bormagan — navbatda</span></td>
+    <td style="text-align:right"><button class="btn ghost sm" type="button" data-gonotif>Bildirishnomalar</button></td></tr>`).join(""));
+  $("matchBody").querySelectorAll("[data-gonotif]").forEach(b => b.onclick = showNotif);
   const tu = v => { const [t, e] = v.split("|"); return ST.term_users.find(u => u.terminal_id === +t && u.emp === e); };
   $("matchBody").querySelectorAll("[data-enr]").forEach(b => b.onclick = () => enrollForm(tu(b.dataset.enr)));
   $("matchBody").querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
     const u = tu(b.dataset.tdel);
     if (!confirm(`${u.name || "ID " + u.emp} (${u.terminal}, ID ${u.emp}) terminaldan o'chirilsinmi?\n\nU endi terminaldan o'ta olmaydi. Dashboarddagi eski o'tishlari saqlanib qoladi.`)) return;
     b.disabled = true;
-    try{ const d = await post("/api/terminals/person/delete", {terminal_id: u.terminal_id, emp: u.emp}); b.textContent = "Ofis kompyuteri bajaryapti…"; await waitJob(d); }
+    try{ const d = await post("/api/terminals/person/delete", {terminal_id: u.terminal_id, emp: u.emp}); b.textContent = "Ofis kompyuteri bajaryapti…";
+      const q = await waitJob(d); if (q) queuedToast(`${u.name || "ID " + u.emp} ni o'chirish`, q); }
     catch(e){ alert(e.message); }
     loadStaff(); pollState();
   });
@@ -1838,7 +1880,8 @@ $("sfLinks").addEventListener("change", e => {
 const termActive = tid => { const t = (ST && ST.terminals || []).find(t => t.id === tid); return !t || t.active !== false; };
 let enrEdit = null, enrPhoto = null, enrStream = null;
 function nextEmp(tid){
-  const nums = ST.term_users.filter(u => u.terminal_id === tid && /^\d+$/.test(u.emp)).map(u => +u.emp);
+  const nums = ST.term_users.concat((ST.pending || []).filter(p => p.kind === "enroll"))
+    .filter(u => u.terminal_id === tid && /^\d+$/.test(u.emp)).map(u => +u.emp);
   return String(nums.length ? Math.max(...nums) + 1 : 1);
 }
 function enrSetPhoto(dataUrl){
@@ -1915,17 +1958,25 @@ $("enShot").onclick = () => {
 };
 $("mEnroll").addEventListener("click", e => { if (e.target.closest("[data-close]") || e.target === $("mEnroll")) enrStopCam(); });
 // server (bulut) terminalga o'zi ulana olmaydi — buyruqni ofis kompyuteri bajaradi; natijasini kutamiz
+// Face ID qo'shish/o'chirish: ofis kompyuteri yoki terminal yo'q bo'lsa — xato emas, navbatda qoladi.
+// Qaytaradi: null — bajarildi; matn — navbatda qoldi (sababi)
 async function waitJob(d, onWait){
-  if (!d || !d.queued) return;
+  if (!d || !d.queued) return null;
+  if (d.reason) return d.reason;
   const t0 = Date.now();
-  while (Date.now() - t0 < 75000){
+  while (Date.now() - t0 < 60000){
     await new Promise(r => setTimeout(r, 2000));
-    const s = await j(`/api/jobs/${d.job}`);
-    if (s.status === "done") return;
+    let s;
+    try{ s = await j(`/api/jobs/${d.job}`); }catch(e){ if (e.message === "auth") throw e; continue; }
+    if (s.status === "done") return null;
     if (s.status === "error") throw new Error(s.error || "Terminal buyruqni bajarmadi");
+    if (s.reason) return s.reason;
     onWait && onWait(s.taken);
   }
-  throw new Error("Ofis kompyuteri hozir javob bermayapti. Buyruq navbatda qoldi — kompyuter va dashboard yoqilganda o'zi bajariladi (30 daqiqagacha).");
+  return "Javob hali kelmadi";
+}
+function queuedToast(what, reason){
+  toast(`⏳ ${what} navbatga qo'yildi. Sabab: ${reason}. Hammasi joyiga tushgach o'zi terminalga yuboriladi — natijasi «Bildirishnomalar» bo'limida chiqadi.`, 9000);
 }
 $("enrForm").onsubmit = async ev => {
   ev.preventDefault(); showErr("enErr", "");
@@ -1936,8 +1987,9 @@ $("enrForm").onsubmit = async ev => {
     const d = await post("/api/terminals/person", {terminal_id: +$("enTerm").value, emp: $("enEmp").value.trim(), name: $("enName").value.trim(),
       photo: enrPhoto, edit: !!enrEdit, group_id: $("enDeptF").hidden ? null : +$("enDept").value, staff_id: $("enStaffF").hidden ? null : ($("enStaff").value === "new" ? "new" : ($("enStaff").value ? +$("enStaff").value : null))});
     btn.textContent = "Ofis kompyuteriga yuborildi…";
-    await waitJob(d, taken => btn.textContent = taken ? "Ofis kompyuteri terminalga yozmoqda…" : "Ofis kompyuteri kutilmoqda…");
+    const q = await waitJob(d, taken => btn.textContent = taken ? "Ofis kompyuteri terminalga yozmoqda…" : "Ofis kompyuteri kutilmoqda…");
     enrStopCam(); closeModal($("mEnroll")); await loadStaff(); pollState();
+    if (q) queuedToast(`${$("enName").value.trim() || "Xodim"} (ID ${$("enEmp").value.trim()})`, q);
   }catch(e){ showErr("enErr", e.message); loadStaff(); }
   finally{ btn.disabled = false; btn.textContent = label; }
 };
@@ -1983,6 +2035,69 @@ $("uPw").onsubmit = async ev => {
   catch(e){ showErr("pwErr", e.message); }
 };
 
+/* ---------- bildirishnomalar: navbatdagi Face ID lar va ularning natijasi */
+let NT = null, ntLastId = null, toastT = null;
+function toast(msg, ms){
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms || 6000);
+}
+$("toast").onclick = () => { $("toast").hidden = true; if (view !== "notif") showNotif(); };
+function notifBadge(s){
+  const n = s.notices_unread || 0, p = s.jobs_pending || 0;
+  $("navNotif").hidden = !(n || p); $("navNotif").textContent = n || "⏳";
+  const last = s.notice_last;
+  if (last && ntLastId !== null && last.id > ntLastId && view !== "notif")
+    toast(`🔔 ${last.ok ? "✓" : "✕"} ${last.title}`, 8000);
+  if (last && (ntLastId === null || last.id > ntLastId)) ntLastId = last.id;
+  if (ntLastId === null) ntLastId = 0;
+  if (view === "notif" && !document.hidden){
+    const sig = `${p}|${s.notice_max || 0}`;
+    if (sig !== $("ntBody").dataset.sig) loadNotif();
+  }
+}
+function showNotif(){
+  view = "notif"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
+  $("pageTitle").textContent = "Bildirishnomalar"; setNav("notif");
+  loadNotif();
+}
+$("ntRefresh").onclick = () => loadNotif();
+async function loadNotif(){
+  try{ NT = await j("/api/notices"); $("ntErr").hidden = true; }
+  catch(e){ if (e.message !== "auth"){ $("ntErr").hidden = false; $("ntErr").textContent = "Yuklab bo'lmadi: " + e.message; } return; }
+  renderNotif();
+  $("ntBody").dataset.sig = `${NT.pending.length}|${NT.notices.length ? NT.notices[0].id : 0}`;
+  if (NT.unread){ try{ await post("/api/notices/seen"); }catch(e){} $("navNotif").textContent = "⏳"; $("navNotif").hidden = !NT.pending.length; }
+}
+function renderNotif(){
+  const now = S ? S.now : new Date().toISOString();
+  const KIND = p => p.kind === "delete" ? "Terminaldan o'chirish" : p.edit ? "Ism/yuzni yangilash" : "Face ID ro'yxatdan o'tkazish";
+  const pend = NT.pending.map(p => `<li>
+    <div class="av sq">${av("job" + p.id, p.name || p.emp, p.photo ? `/jobphoto/${p.id}` : "data:,")}</div>
+    <div class="nb"><div class="nt">${esc(p.name || "ID " + p.emp)} <span class="muted">· ID ${esc(p.emp)}</span></div>
+      <div class="ns">${KIND(p)} · ${esc(p.terminal)} terminali · navbatga qo'yildi ${fmtDTs(p.created)} (${ago(p.created, now)})${p.by ? " · " + esc(p.by) : ""}${p.attempts ? ` · ${p.attempts} marta urinildi` : ""}</div>
+      <div class="nr ${p.busy ? "ok" : "warn"}">${p.busy ? "● Hozir terminalga yozilmoqda…" : "⏳ " + esc(p.reason || "Navbatda — tez orada yuboriladi")}</div></div>
+    <div class="acts">${p.busy ? "" : `<button class="btn ghost sm" type="button" data-jcancel="${p.id}">Bekor qilish</button>`}</div></li>`).join("");
+  const nots = NT.notices.map(n => `<li class="${n.seen ? "" : "new"}">
+    <span class="ic ${n.ok ? "y" : "n"}">${n.ok ? "✓" : "✕"}</span>
+    ${n.photo ? `<div class="av sq">${av("job" + n.job_id, n.title, `/jobphoto/${n.job_id}`)}</div>` : ""}
+    <div class="nb"><div class="nt">${esc(n.title)}</div>
+      ${n.text ? `<div class="nr ${n.ok ? "muted" : "bad"}">${n.ok ? "" : "Sababi: "}${esc(n.text)}</div>` : ""}
+      <div class="ns">${fmtDTs(n.created)} · ${ago(n.created, now)}</div></div></li>`).join("");
+  $("ntBody").innerHTML = `
+    <div class="card pad"><div class="tmh"><h3>⏳ Navbatda</h3><span class="muted" style="font-size:12px">${NT.pending.length} ta</span></div>
+      ${pend ? `<ul class="nlist">${pend}</ul><p class="tmnote">Ofis kompyuteri yoqilib, internet va terminal ulanishi bilan o'zi yuboriladi — hech narsa bosish shart emas. 14 kun ichida yetib bormasa, bekor bo'ladi va shu yerda yoziladi.</p>`
+        : `<p class="muted" style="margin:0">Navbat bo'sh — hamma Face ID lar terminalga yetib borgan ✓</p>`}</div>
+    <div class="card pad"><div class="tmh"><h3>🔔 Bildirishnomalar</h3><span class="muted" style="font-size:12px">${NT.unread ? NT.unread + " ta yangi" : ""}</span></div>
+      ${nots ? `<ul class="nlist">${nots}</ul>` : `<p class="muted" style="margin:0">Hali bildirishnoma yo'q. Navbatdagi Face ID terminalga yozilganda yoki xato bo'lganda shu yerda chiqadi.</p>`}</div>`;
+  $("ntBody").querySelectorAll("[data-jcancel]").forEach(b => b.onclick = async () => {
+    const p = NT.pending.find(x => x.id === +b.dataset.jcancel);
+    if (!confirm(`${p.name || "ID " + p.emp} — ${KIND(p).toLowerCase()} navbatdan olib tashlansinmi?\n\nTerminalga yuborilmaydi.`)) return;
+    b.disabled = true;
+    try{ await post("/api/jobs/cancel", {id: p.id}); }catch(e){ alert(e.message); }
+    loadNotif(); pollState(); if (ST) loadStaff();
+  });
+}
+
 /* ---------- terminal holati: tanilmagan yuzlar, nosozliklar, soat, eshik */
 let TM = null, tmDays = 30, tmMore = 40, tmLog = 25, tmMsg = {};
 const tmSay = (k, h) => { tmMsg[k] = {h, at: Date.now()}; const el = $(k); if (el) el.innerHTML = h; };
@@ -1993,7 +2108,7 @@ const DOOR_ASK = {open:"Eshik bir martaga ochilsin (bir necha soniyadan keyin o'
   alwaysOpen:"Eshik DOIM OCHIQ holatga o'tsinmi? Uni qaytarmaguningizcha hamma kira oladi.",
   alwaysClose:"Eshik DOIM YOPIQ holatga o'tsinmi? Uni qaytarmaguningizcha hech kim (Face ID bilan ham) kira olmaydi."};
 function showTerm(){
-  view = "term"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("searchChip").hidden = true;
+  view = "term"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Terminal holati"; setNav("term");
   tmMore = 40; loadTerm();
 }
