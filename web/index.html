@@ -101,7 +101,12 @@ svg{flex:none}
 .nav .badge-n{position:absolute;top:6px;right:5px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--orange);color:#111;font-size:10.5px;font-weight:700;display:grid;place-items:center}
 .side .sp{flex:1}
 
-.frame{flex:1;min-width:0;border-radius:34px;padding:26px 30px 32px}
+.frame{--fx:30px;flex:1;min-width:0;border-radius:34px;padding:26px var(--fx) 32px}
+/* qidiruv qatori pastga surilganda tepada qotib turadi (telefonda sarlavha yashirinib, faqat qidiruv qatori qoladi) */
+.top.pin{position:sticky;top:var(--pin-top,0px);z-index:20;margin:calc(-10px - env(safe-area-inset-top)) calc(-1 * var(--fx)) 10px;
+  padding:calc(10px + env(safe-area-inset-top)) var(--fx) 10px}
+.top.pin.stuck{background:linear-gradient(var(--frame-tint),var(--frame-tint)),var(--bgfx),var(--bg);
+  background-attachment:scroll,fixed,fixed;border-bottom:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.18)}
 .top{display:flex;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap}
 .top h1{margin:0;font-size:32px;font-weight:500;letter-spacing:-.02em;margin-right:auto}
 .chip{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:var(--g2);border:1px solid var(--line);font-size:13.5px;white-space:nowrap}
@@ -401,7 +406,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 @media (max-width:1199px){
   .shell{gap:14px;padding:14px max(14px,env(safe-area-inset-right)) 14px max(14px,env(safe-area-inset-left))}
   .side{top:14px;height:calc(100vh - 28px);width:72px}
-  .frame{padding:22px 22px 26px;border-radius:30px}
+  .frame{--fx:22px;padding:22px var(--fx) 26px;border-radius:30px}
   /* barmoq bilan bosish uchun kamida 44px */
   .ibtn{width:44px;height:44px}
   .dinput,.sel{min-height:44px}
@@ -434,8 +439,8 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   /* karkas: chap panel — pastdagi tab-bar, ramka — butun ekran (16px chet) */
   :root,:root[data-theme="light"]{--frame-tint:transparent} /* telefonda ramka shaffof */
   .shell{display:block;padding:0}
-  .frame{background:none;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;
-    padding:calc(14px + env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(96px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .frame{--fx:max(16px,env(safe-area-inset-left),env(safe-area-inset-right));background:none;border:0;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none;border-radius:0;
+    padding:calc(14px + env(safe-area-inset-top)) var(--fx) calc(96px + env(safe-area-inset-bottom)) var(--fx)}
   .side{position:fixed;top:auto;left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));bottom:max(10px,env(safe-area-inset-bottom));
     height:auto;width:auto;flex-direction:row;justify-content:space-between;padding:6px;gap:2px;border-radius:24px;overflow:visible}
   .side .logo,.side .sp{display:none}
@@ -445,6 +450,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   .nav .badge-n{top:5px;right:calc(50% - 20px)}
   /* sarlavha */
   .top{gap:10px;margin-bottom:16px}
+  .top.pin{margin-bottom:6px}
   .top h1{font-size:26px;width:auto;flex:1 1 calc(100% - 52px);min-width:0;order:0}
   .avatar{order:1}
   .search{order:2;min-width:0;flex:1 1 120px;min-height:44px}
@@ -1399,6 +1405,30 @@ function qNote(box){
   box.prepend(n);
 }
 $("unlLink").onclick = () => showSettings("match");
+
+/* ---------- qidiruv qatori pastga surilganda qotib turadi */
+const topBar = document.querySelector(".top");
+function pinScroll(){
+  if (!topBar.classList.contains("pin")) return;
+  const t = parseFloat(topBar.style.getPropertyValue("--pin-top")) || 0;
+  topBar.classList.toggle("stuck", scrollY > 0 && topBar.getBoundingClientRect().top <= t + 1);
+}
+function pinCalc(){
+  const chip = $("searchChip"), on = !chip.hidden && topBar.offsetParent !== null;
+  topBar.classList.toggle("pin", on);
+  if (!on){ topBar.classList.remove("stuck"); return; }
+  // qidiruvdan yuqoridagi qism (telefonda — sarlavha qatori) tepaga chiqib ketadi
+  const pad = parseFloat(getComputedStyle(topBar).paddingTop) || 0;
+  const off = chip.getBoundingClientRect().top - topBar.getBoundingClientRect().top - pad;
+  topBar.style.setProperty("--pin-top", -Math.max(0, Math.round(off)) + "px");
+  pinScroll();
+}
+let pinRaf = 0;
+addEventListener("scroll", () => { if (!pinRaf) pinRaf = requestAnimationFrame(() => { pinRaf = 0; pinScroll(); }); }, {passive: true});
+addEventListener("resize", pinCalc);
+new MutationObserver(pinCalc).observe($("searchChip"), {attributes: true, attributeFilter: ["hidden"]});
+if (document.fonts) document.fonts.ready.then(pinCalc);
+pinCalc();
 
 /* ---------- xodim rasmlari */
 const KFIX = [["", "Avtomatik (terminal)"], ["in", "Keldi"], ["out", "Ketdi"], ["repeat", "Hisobga olinmasin"]];
@@ -2683,7 +2713,7 @@ $("genForm").onsubmit = async ev => {
 
 /* ---------- ishga tushirish */
 async function startApp(){
-  $("auth").hidden = true; $("app").hidden = false;
+  $("auth").hidden = true; $("app").hidden = false; requestAnimationFrame(pinCalc);
   $("meAv").textContent = (me || "?")[0]; $("meAv").title = me || "";
   stopTimers();
   view = "dash"; qReset();   // qayta kirganda oldingi qidiruv qolib ketmasin
