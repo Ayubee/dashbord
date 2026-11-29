@@ -258,6 +258,10 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .qclr{border:0;background:none;color:var(--muted);font-size:18px;line-height:1;padding:0 2px;cursor:pointer}
 .qclr:hover{color:var(--text)}
 #q::-webkit-search-cancel-button{display:none}
+#qForm{display:contents}
+@keyframes qAuto{from{opacity:1}to{opacity:1}}
+#q:-webkit-autofill{animation:qAuto 1ms}
+#q:autofill{animation:qAuto 1ms}
 .shopgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
 .shopcard{cursor:pointer;transition:transform .15s,box-shadow .15s}
 .shopcard:hover{transform:translateY(-2px)}
@@ -602,7 +606,8 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   <div class="frame glass">
     <div class="top">
       <h1 id="pageTitle">Davomat (Face ID)</h1>
-      <label class="chip search" id="searchChip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" name="dash-search" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore placeholder="Qidirish..."><button type="button" class="qclr" id="qClr" title="Qidiruvni tozalash" hidden>×</button></label>
+      <!-- qidiruv alohida formada: parol maydonlari bilan bir "forma"da bo'lsa, brauzer uni login maydoni deb o'ylab saqlangan loginlarni yozadi -->
+      <form id="qForm" role="search" autocomplete="off" action="#" onsubmit="return false"><label class="chip search" id="searchChip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" name="flt" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-label="Qidirish" placeholder="Qidirish..."><button type="button" class="qclr" id="qClr" title="Qidiruvni tozalash" hidden>×</button></label></form>
       <span class="chip" id="todayTxt"></span>
       <div class="avatar" id="meAv"></div>
     </div>
@@ -803,10 +808,11 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
                   <li>Telegram'da <b>@BotFather</b> ni oching → <code>/newbot</code> → botga nom bering.</li>
                   <li>BotFather bergan tokenni nusxalab, pastga qo'ying va <b>Saqlash</b> ni bosing.</li>
                 </ol>
-                <div class="tokrow">
-                  <label class="field" style="flex:1;margin:0"><span id="tgTokLbl">Bot tokeni</span><input id="tgTok" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AAH..."></label>
+                <!-- token o'z formasida: formasiz parol maydoni qidiruvni "login" qilib qo'yardi -->
+                <form class="tokrow" id="tgTokForm" autocomplete="off" onsubmit="return false">
+                  <label class="field" style="flex:1;margin:0"><span id="tgTokLbl">Bot tokeni</span><input id="tgTok" type="password" autocomplete="new-password" spellcheck="false" placeholder="123456789:AAH..."></label>
                   <button class="btn" id="tgTokSave" type="button">Saqlash</button>
-                </div>
+                </form>
                 <div class="muted" id="tgBot" style="margin-top:8px"></div>
 
                 <div class="sec">2. Qayerga yuborilsin</div>
@@ -1130,8 +1136,9 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
   showDash(n);
 });
 function showDash(m){
-  unAutofill();
-  view = "dash"; $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  const fresh = view !== "dash";
+  view = "dash"; if (fresh) qReset();
+  $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Davomat (Face ID)";
   if (m) setMode(m); else setNav(mode);
 }
@@ -1214,7 +1221,7 @@ function statusPills(r){
 }
 const match = r => { const q = $("q").value.trim().toLowerCase(); return !q || [r.name, r.code, r.dept].some(v => String(v||"").toLowerCase().includes(q)); };
 function renderDay(){
-  const d = data; if (!d) return;
+  const d = data; if (!d || !d.stats) return;   // oy rejimiga o'tilgan-u, oylik javob hali kelmagan — eski jadvalga tegilmaydi
   const s = d.stats, pct = v => s.total ? Math.round(v / s.total * 100) + "%" : "0%";
   $("sCame").textContent = `${s.came} / ${s.total}`; $("sLate").textContent = s.late; $("sAbsent").textContent = s.absent; $("sInside").textContent = s.inside;
   $("bCame").style.width = pct(s.came); $("bLate").style.width = pct(s.late); $("bAbsent").style.width = pct(s.absent); $("bInside").style.width = pct(s.inside);
@@ -1235,7 +1242,7 @@ function renderDay(){
 
 /* ---------- oylik tabel */
 function renderMonth(){
-  const d = data; if (!d) return;
+  const d = data; if (!d || !d.days) return;
   const rows = d.rows.filter(match);
   const dayInfo = [];
   let head = `<th>Xodim</th>`;
@@ -1260,11 +1267,15 @@ function renderMonth(){
   $("tableWrap").querySelectorAll("td[data-day]").forEach(td => { td.style.cursor = "pointer"; td.onclick = () => { const tr = td.parentElement; openPerson(tr.dataset.key, tr.dataset.name, td.dataset.day); }; });
 }
 
+let loadSeq = 0;
 async function load(){
+  // faqat eng oxirgi so'rov javobi chiziladi: sekin kelgan eski javob (boshqa kun/oy/rejim) yangisini bosib ketmasin
+  const seq = ++loadSeq, m = mode;
   try{
     const tq = tid ? `&terminal=${tid}` : "";
-    if (mode === "day"){ data = await j(`/api/day?date=${viewDate}${tq}`); renderDay(); }
-    else { data = await j(`/api/month?month=${viewMonth}${tq}`); renderMonth(); }
+    const d = await j(m === "day" ? `/api/day?date=${viewDate}${tq}` : `/api/month?month=${viewMonth}${tq}`);
+    if (seq !== loadSeq || m !== mode) return;
+    data = d; if (m === "day") renderDay(); else renderMonth();
     const n = new Date(); $("updTxt").textContent = `Yangilandi: ${String(n.getHours()).padStart(2,"0")}:${String(n.getMinutes()).padStart(2,"0")}`;
   }catch(e){}
 }
@@ -1284,8 +1295,17 @@ $("month").onchange = () => { viewMonth = $("month").value || today.slice(0,7); 
 $("tfilter").onchange = () => { tid = $("tfilter").value; load(); };
 $("refresh").onclick = () => { pollState(); load(); };
 const reQ = () => view === "sales" ? renderSales() : view === "exp" ? renderExp() : mode === "day" ? renderDay() : renderMonth();
-$("q").oninput = () => { $("qClr").hidden = !$("q").value; reQ(); };
+$("q").oninput = () => { if ($("q").value && isAutofilled($("q"))) return dropAutofill(); $("qClr").hidden = !$("q").value; reQ(); };
 $("qClr").onclick = () => { $("q").value = ""; $("qClr").hidden = true; qTyped = false; reQ(); };
+$("qForm").onsubmit = e => { e.preventDefault(); $("q").blur(); };   // Enter / telefondagi "Qidirish" tugmasi sahifani qayta yuklamasin
+// Har bo'lim (davomat, savdo va uning tablari, do'kon sahifasi, rasxodlar) o'z qidiruvi bilan, bo'sh ochiladi:
+// bir bo'limda yozilgan so'z boshqasiga o'tib, "hech narsa topilmadi" qilib qo'ymasin.
+function qPh(){
+  if (view === "sales") return shopSel ? "Sotuvchi yoki rasxod..." : ({sales: "Sotuvchi yoki mahsulot...", shops: "Do'kon...", stock: "Mahsulot yoki SKU...", debts: "Mijoz, telefon yoki do'kon...", exp: "Kategoriya, turi yoki izoh..."})[sv] || "Qidirish...";
+  if (view === "exp") return "Fond, statya, izoh yoki muallif...";
+  return "Xodim, tabel raqami yoki bo'lim...";
+}
+function qReset(){ const q = $("q"); q.value = ""; $("qClr").hidden = true; qTyped = false; q.placeholder = qPh(); }
 // qidiruv har doim bo'sh ochiladi: brauzer saqlangan loginni (telefon, ssilka...) yozib qo'ysa — tozalanadi.
 // Foydalanuvchi o'zi yozgan matnga tegilmaydi.
 var qTyped = false;
@@ -1301,6 +1321,12 @@ function unAutofill(){
 }
 for (const t of [300, 1200, 3000, 8000]) setTimeout(() => { if (unAutofill()) reQ(); }, t);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && unAutofill()) reQ(); });
+window.addEventListener("pageshow", () => { if (unAutofill()) reQ(); });   // "orqaga" bilan qaytilganda brauzer tiklagan matn
+// Brauzer to'ldirgan bo'lsa (:autofill) — darhol, kutmasdan tozalanadi. CSS dagi qAuto animatsiyasi shuni bildiradi.
+const isAutofilled = el => { for (const s of [":autofill", ":-webkit-autofill"]){ try{ if (el.matches(s)) return true; }catch(e){} } return false; };
+const dropAutofill = () => { const q = $("q"); if (q.value && isAutofilled(q)){ q.value = ""; $("qClr").hidden = true; qTyped = false; reQ(); } };
+$("q").addEventListener("animationstart", e => { if (e.animationName === "qAuto") setTimeout(dropAutofill, 0); });
+$("q").addEventListener("change", dropAutofill);
 function qNote(box){
   const q = $("q").value.trim(); if (!q) return;
   const n = document.createElement("div"); n.className = "banner"; n.style.marginBottom = "12px";
@@ -1312,8 +1338,11 @@ $("unlLink").onclick = () => showSettings("match");
 
 /* ---------- xodim rasmlari */
 const KFIX = [["", "Avtomatik (terminal)"], ["in", "Keldi"], ["out", "Ketdi"], ["repeat", "Hisobga olinmasin"]];
+let personSeq = 0;
 async function openPerson(key, name, date, all){
+  const seq = ++personSeq;
   const d = await j(`/api/person?key=${encodeURIComponent(key)}&date=${date}${tid && !all ? "&terminal=" + tid : ""}`);
+  if (seq !== personSeq) return;   // ketma-ket ikki xodim bosilsa, birinchisining kechikkan javobi ikkinchisini almashtirmasin
   $("pAv").innerHTML = av(key, name);
   $("pName").textContent = name || "Nomsiz";
   $("pSub").textContent = `${uzDate(date)} · ${d.events.length} ta o'tish`;
@@ -1355,8 +1384,8 @@ const short = n => { n = n || 0; const a = Math.abs(n);
   return a >= 1e9 ? (n/1e9).toFixed(2).replace(/\.?0+$/, "") + " mlrd" : a >= 1e6 ? (n/1e6).toFixed(1).replace(/\.0$/, "") + " mln" : sum(n); };
 const qty = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU").replace(/[ ,]/g, " ");
 function showSales(){
-  unAutofill();
-  view = "sales"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  const fresh = view !== "sales";
+  view = "sales"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Savdo (BILLZ)"; setNav("sales");
   if (!$("sFrom").value) setPer(per, true);
   loadSales();
@@ -1371,7 +1400,7 @@ function setPer(p, quiet){
   if (!quiet) loadSales();
 }
 $$("#perSeg button").forEach(b => b.onclick = () => setPer(b.dataset.per));
-$$("#svTabs button").forEach(b => b.onclick = () => { sv = b.dataset.sv; shopSel = null; $$("#svTabs button").forEach(x => x.classList.toggle("on", x === b)); loadSales(); });
+$$("#svTabs button").forEach(b => b.onclick = () => { sv = b.dataset.sv; shopSel = null; qReset(); $$("#svTabs button").forEach(x => x.classList.toggle("on", x === b)); loadSales(); });
 for (const id of ["sFrom", "sTo"]) $(id).onchange = () => { per = ""; $$("#perSeg button").forEach(b => b.classList.remove("on"));
   if ($("sTo").value < $("sFrom").value) $("sTo").value = $("sFrom").value; loadSales(); };
 $("sRefresh").onclick = () => loadSales(true);
@@ -1512,7 +1541,7 @@ function renderShops(d, box){
       ${list.map(x => { const ex = expOf(d.exp, x.name); return `<tr data-shop="${esc(x.name)}" style="cursor:pointer"><td><b>${esc(x.name)}</b></td>${PAYS.map(n => `<td class="num">${sum(val(x, n))}</td>`).join("")}<td class="num strong">${sum(x.total)}</td>${hasExp ? `<td class="num" style="color:var(--orange)">${sum(ex)}</td><td class="num strong">${sum(x.total - ex)}</td>` : ""}</tr>`; }).join("")}
       <tr><td><b>Jami</b></td>${PAYS.map(n => `<td class="num strong">${sum(list.reduce((a, x) => a + val(x, n), 0))}</td>`).join("")}<td class="num strong">${sum(list.reduce((a, x) => a + x.total, 0))}</td>${hasExp ? `<td class="num strong" style="color:var(--orange)">${sum(list.reduce((a, x) => a + expOf(d.exp, x.name), 0))}</td><td class="num strong">${sum(list.reduce((a, x) => a + x.total - expOf(d.exp, x.name), 0))}</td>` : ""}</tr>
     </tbody></table></div></div>` : ""}`;
-  box.querySelectorAll("[data-shop]").forEach(el => { const go = () => { shopSel = el.dataset.shop; $("bxFund").value = ""; $("bxArt").value = ""; loadShops(); window.scrollTo(0, 0); };
+  box.querySelectorAll("[data-shop]").forEach(el => { const go = () => { shopSel = el.dataset.shop; qReset(); $("bxFund").value = ""; $("bxArt").value = ""; loadShops(); window.scrollTo(0, 0); };
     el.onclick = go; el.onkeydown = ev => { if (ev.key === "Enter") go(); }; });
   const g = $("shGo"); if (g) g.onclick = () => showSettings("billz");
 }
@@ -1534,7 +1563,7 @@ function renderShop(d, box){
     ${expOk(d.exp) ? `<div class="secttl" style="font-size:18px;margin-top:26px">Rasxodlar — ${esc(shopSel)}</div><div id="shExp"></div>` : ""}`;
   renderSalesMain(d, $("shSales"));
   if (expOk(d.exp)) renderExp({...d.exp, rows: d.exp.rows.filter(r => r.shop === shopSel)}, $("shExp"), SXO);
-  $("shBack").onclick = () => { shopSel = null; loadShops(); };
+  $("shBack").onclick = () => { shopSel = null; qReset(); loadShops(); };
   const g = $("shGo2"); if (g) g.onclick = () => showSettings("billz");
 }
 function renderStock(d, box){
@@ -1589,8 +1618,8 @@ const curOf = c => { c = c || "";
   return {k: c, t: c}; };
 const ddmm = d => d ? d.slice(8,10) + "." + d.slice(5,7) + "." + d.slice(0,4) : "";
 function showExp(){
-  unAutofill();
-  view = "exp"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  const fresh = view !== "exp";
+  view = "exp"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Rasxodlar"; setNav("exp");
   if (!$("exFrom").value) setExPer(exPer || "month", true);
   loadExp();
@@ -2249,6 +2278,7 @@ async function saveTg(okMsg, extra){
   try{ const d = await post("/api/telegram/save", {...tgForm(), ...(extra || {})}); TG = d; paintTg(); if (okMsg) showOk("tgOk", okMsg); return true; }
   catch(e){ showErr("tgErr", e.message); loadTg().catch(() => {}); return false; }
 }
+$("tgTokForm").onsubmit = e => { e.preventDefault(); $("tgTokSave").click(); };   // tokenni yozib Enter bosilsa — saqlash
 $("tgTokSave").onclick = async () => {
   const token = $("tgTok").value.trim(); if (!token) return showErr("tgErr", "Tokenni kiriting");
   const b = $("tgTokSave"); b.disabled = true; b.textContent = "Tekshirilmoqda…";
@@ -2435,6 +2465,7 @@ async function startApp(){
   $("auth").hidden = true; $("app").hidden = false;
   $("meAv").textContent = (me || "?")[0]; $("meAv").title = me || "";
   stopTimers();
+  view = "dash"; qReset();   // qayta kirganda oldingi qidiruv qolib ketmasin
   await pollState();
   viewDate = today; viewMonth = today.slice(0,7);
   $("date").value = viewDate; $("month").value = viewMonth;
