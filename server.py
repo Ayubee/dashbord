@@ -224,6 +224,9 @@ class DB:
             CREATE TABLE IF NOT EXISTS accounts(username TEXT PRIMARY KEY, salt TEXT, hash TEXT, created TEXT);
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT, expires REAL);
             CREATE TABLE IF NOT EXISTS billz_days(date TEXT PRIMARY KEY, data TEXT, fetched REAL, final INTEGER);
+            CREATE TABLE IF NOT EXISTS billz_stock(shop_id TEXT, pid TEXT, date TEXT, qty REAL,
+                PRIMARY KEY(shop_id, pid, date));
+            CREATE INDEX IF NOT EXISTS bstock_date ON billz_stock(date);
             CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, terminal_id INTEGER,
                 payload TEXT, status TEXT, result TEXT, created REAL, taken REAL);
             CREATE TABLE IF NOT EXISTS term_groups(terminal_id INTEGER, group_id INTEGER, name TEXT,
@@ -1689,7 +1692,7 @@ def _agg_new(d=None):
     a = {"total": 0, "checks": 0, "refunds": 0, "exchanges": 0, "items": 0, "hours": [0] * 24,
          "shops": {}, "payments": {}, "sellers": {}, "products": {}}
     if d:
-        a.update(date=d, v=AGG_V, by_shop={})
+        a.update(date=d, v=AGG_V, by_shop={}, pq={}, pn={}, rets=[], sid={})
     return a
 
 
@@ -1700,7 +1703,38 @@ def _agg_day(d, orders):
         shop = (od.get("shop") or {}).get("name") or "—"
         for a in (top, top["by_shop"].setdefault(shop, _agg_new())):
             _agg_order(a, o, od, shop)
+        _agg_detail(top, o, od, shop)
     return top
+
+
+def _agg_detail(top, o, od, shop):
+    """Excel uchun: do'kon × tovar bo'yicha sotilgan/qaytgan dona va summa, qaytarishlar ro'yxati."""
+    pq = top.setdefault("pq", {}).setdefault(shop, {})
+    pn, rets = top.setdefault("pn", {}), top.setdefault("rets", [])
+    if od.get("shop_id"):
+        top.setdefault("sid", {})[shop] = od["shop_id"]
+    ts = o.get("display_sold_at") or od.get("created_at") or o.get("created_at") or ""
+    for it in od.get("order_items") or []:
+        pr = it.get("product") or {}
+        pid = it.get("product_id") or pr.get("id")
+        if not pid:
+            continue
+        if pid not in pn:
+            cat = pr.get("category_name") or " / ".join(c.get("name") or "" for c in (pr.get("categories") or [])
+                                                        if isinstance(c, dict))
+            pn[pid] = [pr.get("name") or it.get("name") or "—", pr.get("sku") or it.get("sku") or "",
+                       pr.get("barcode") or it.get("barcode") or "", cat]
+        itp = it.get("total_price") or 0
+        cur = pq.setdefault(pid, [0, 0, 0, 0])      # sotildi dona, summa, qaytdi dona, summa
+        if it.get("is_returned") or o.get("order_type") == "RETURN" or itp < 0:
+            q = it.get("returned_measurement_value") or it.get("measurement_value") or 0
+            cur[2] += q
+            cur[3] += -itp
+            sellers = ", ".join(s.get("seller", {}).get("name") or "" for s in it.get("sellers") or []) or                 (od.get("user") or {}).get("name") or ""
+            rets.append([ts, shop, pid, q, -itp, sellers, o.get("order_number") or ""])
+        else:
+            cur[0] += it.get("measurement_value") or 0
+            cur[1] += itp
 
 
 def _agg_order(a, o, od, shop):
@@ -1734,7 +1768,7 @@ def _agg_order(a, o, od, shop):
         pid = it.get("product_id") or pr.get("id") or pr.get("name")
         if pid:
             cur = a["products"].setdefault(pid, [pr.get("name") or it.get("name") or "—", 0, 0])
-            cur[1] += -mv if itp < 0 else mv
+            cur[1] += -(it.get("returned_measurement_value") or mv) if itp < 0 else mv   # qaytarishda dona returned_* da
             cur[2] += itp
         if itp > 0:
             a["items"] += mv
@@ -1743,15 +1777,16 @@ def _agg_order(a, o, od, shop):
 DAY_LOCK = threading.Lock()
 
 
-def billz_day(d):
-    """Bir kunlik savdo yig'indisi. O'tgan kunlar bazada saqlanadi, bugungisi har daqiqada yangilanadi."""
+def billz_day(d, need=None):
+    """Bir kunlik savdo yig'indisi. O'tgan kunlar bazada saqlanadi, bugungisi har daqiqada yangilanadi.
+    need — bazadagi eski nusxada bo'lmasligi mumkin bo'lgan kalit (masalan "pq"): yo'q bo'lsa qayta yuklanadi."""
     today = now_local().strftime("%Y-%m-%d")
     if d > today:
         return _agg_day(d, [])
     r = db.q("SELECT data, fetched, final FROM billz_days WHERE date=?", (d,))
     if r and (r[0]["final"] or time.time() - r[0]["fetched"] < 60):
         a = json.loads(r[0]["data"])
-        if a.get("v", 1) >= AGG_V:
+        if a.get("v", 1) >= AGG_V and (not need or need in a):
             return a
     a = _agg_day(d, _fetch_orders(d))
     final = 1 if d < today and now_local().hour >= 1 else 0     # o'tgan kun — endi o'zgarmaydi
@@ -2008,13 +2043,128 @@ def sales_plan_save(b):
     return 200, {"ok": True}
 
 
-def _search_body(status, limit=1, page=1, statistics=False):
-    return {"status": status, "order": [""], "group_variations": False, "product_field_filters": [],
-            "field_search_key": "", "archived_list": False, "brand_ids": [], "plu_codes": [], "supplier_ids": [],
-            "measurement_unit_ids": [], "is_free_price": None, "statistics": statistics, "limit": limit, "page": page}
+# ---------------------------------------------------------- savdo: Excel eksport (kunlik tovarlar, qoldiq, qaytarish)
+def xlsx_bytes(sheets):
+    """Kutubxonasiz .xlsx. sheets = [(nom, [(sarlavha, tur, kenglik)], qatorlar)].
+    tur: s — matn, n — son, m — pul (#,##0), d — sana ("YYYY-MM-DD"). Qiymat (qiymat, "red") bo'lsa — qizil fon."""
+    import zipfile
+    bad = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+    esc = lambda v: bad.sub("", str(v)).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    def col(i):
+        s = ""
+        i += 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            s = chr(65 + r) + s
+        return s
+    style = {"s": 0, "n": 0, "m": 2, "d": 3}
+    red = {"s": 4, "n": 5, "m": 6, "d": 7}
+    names, used = [], set()
+    for nm, _, _ in sheets:
+        nm = re.sub(r"[\[\]:*?/\\]", " ", nm)[:31] or "Varaq"
+        while nm in used:
+            nm = nm[:28] + f"_{len(used)}"
+        used.add(nm)
+        names.append(nm)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                   '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+                   + "".join(f'<Override PartName="/xl/worksheets/sheet{i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                             for i in range(len(sheets))) + '</Types>')
+        z.writestr("_rels/.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+                   '</Relationships>')
+        z.writestr("xl/workbook.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                   'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+                   + "".join(f'<sheet name="{esc(n)}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, n in enumerate(names))
+                   + '</sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   + "".join(f'<Relationship Id="rId{i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{i + 1}.xml"/>'
+                             for i in range(len(sheets)))
+                   + f'<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+                   '</Relationships>')
+        def xf(fmt, fill=0, font=0, wrap=False):
+            a = f'<xf numFmtId="{fmt}" fontId="{font}" fillId="{fill}" borderId="0" xfId="0"'
+            a += ' applyNumberFormat="1"' if fmt else ""
+            a += ' applyFill="1"' if fill else ""
+            a += ' applyFont="1"' if font else ""
+            return a + (' applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf>' if wrap else "/>")
+        z.writestr("xl/styles.xml",
+                   '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                   '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/></numFmts>'
+                   '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
+                   '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>'
+                   '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+                   '<fill><patternFill patternType="solid"><fgColor rgb="FF2F5597"/><bgColor indexed="64"/></patternFill></fill>'
+                   '<fill><patternFill patternType="solid"><fgColor rgb="FFFFD7D7"/><bgColor indexed="64"/></patternFill></fill></fills>'
+                   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+                   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+                   '<cellXfs count="9">' + xf(0) + xf(0, 2, 1, True) + xf(3) + xf(164)
+                   + xf(0, 3) + xf(0, 3) + xf(3, 3) + xf(164, 3) + xf(0, 0, 0, True) + '</cellXfs>'
+                   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+                   '</styleSheet>')
+        base = date(1899, 12, 30)
+        for i, (nm, cols, rows) in enumerate(sheets):
+            out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                   '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                   '<sheetViews><sheetView workbookViewId="0">'
+                   + ('<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' if rows else "")
+                   + '</sheetView></sheetViews><cols>'
+                   + "".join(f'<col min="{k + 1}" max="{k + 1}" width="{w}" customWidth="1"/>' for k, (_, _, w) in enumerate(cols))
+                   + '</cols><sheetData>']
+            if cols and cols[0][0] is not None:
+                out.append('<row r="1">' + "".join(f'<c r="{col(k)}1" t="inlineStr" s="1"><is><t>{esc(h)}</t></is></c>'
+                                                   for k, (h, _, _) in enumerate(cols)) + '</row>')
+            for r, row in enumerate(rows, start=2):
+                cells = []
+                for k, v in enumerate(row):
+                    kind = cols[k][1] if k < len(cols) else "s"
+                    st = style[kind]
+                    if isinstance(v, tuple):
+                        v, st = v[0], red[kind]
+                    if v is None or v == "":
+                        if st:
+                            cells.append(f'<c r="{col(k)}{r}" s="{st}"/>')
+                        continue
+                    ref = f"{col(k)}{r}"
+                    if kind == "d" and isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+                        cells.append(f'<c r="{ref}" s="{st}"><v>{(date.fromisoformat(v) - base).days}</v></c>')
+                    elif isinstance(v, (int, float)) and not isinstance(v, bool) and kind != "s":
+                        cells.append(f'<c r="{ref}" s="{st}"><v>{round(v, 2 if kind == "m" else 3) if isinstance(v, float) else v}</v></c>')
+                    else:
+                        if kind == "s" and cols[k][2] >= 60:
+                            st = 8 if not st else st
+                        cells.append(f'<c r="{ref}" t="inlineStr" s="{st}"><is><t xml:space="preserve">{esc(v)}</t></is></c>')
+                out.append(f'<row r="{r}">' + "".join(cells) + '</row>')
+            out.append('</sheetData>')
+            if rows and cols[0][0] is not None:
+                out.append(f'<autoFilter ref="A1:{col(len(cols) - 1)}{len(rows) + 1}"/>')
+            out.append('</worksheet>')
+            z.writestr(f"xl/worksheets/sheet{i + 1}.xml", "".join(out))
+    return buf.getvalue()
 
 
-def stock_report():
+STOCK_SNAP = {}
+STOCK_LOCK = threading.Lock()
+
+
+def _billz_products(fresh=False):
+    """Barcha tovarlar (do'konlar bo'yicha qoldiq va narxlar) + do'kon nomlari {id: nom}.
+    Har yangi olinganda bugungi qoldiq surati bazaga yoziladi — keyin '0 qolgan kunlar' shundan hisoblanadi."""
     def load():
         shop_names = {}
         try:
@@ -2023,15 +2173,392 @@ def stock_report():
                 shop_names[s.get("id")] = s.get("name")
         except BillzError:
             pass
-        prods, page, count = [], 1, 0
+        prods, page = [], 1
         while page <= 30:
             j = _ok(*billz_post("/v2/product-search-with-filters", _search_body("all", limit=1000, page=page)), "ombor")
             lst = j.get("products") or []
-            count = j.get("count") or 0
             prods += lst
-            if not lst or len(prods) >= count:
+            if not lst or len(prods) >= (j.get("count") or 0):
                 break
             page += 1
+        for p in prods:
+            for s in p.get("product_supply_stock") or []:
+                if s.get("shop_id") and s.get("shop_name"):
+                    shop_names.setdefault(s["shop_id"], s["shop_name"])
+        try:
+            stock_snapshot(prods)
+        except Exception as e:
+            print(f"[billz qoldiq] {e}", flush=True)
+        return prods, shop_names
+    if fresh:
+        BILLZ_CACHE.pop(("products",), None)
+    return billz_cached(("products",), load, ttl=900)
+
+
+def stock_snapshot(prods):
+    """Qoldiq tarixi: (do'kon, tovar) bo'yicha faqat o'zgargan qiymat yoziladi; bir kunda oxirgi surat qoladi."""
+    today = now_local().strftime("%Y-%m-%d")
+    cur = {}
+    for p in prods:
+        pid = p.get("id")
+        for sm in p.get("shop_measurement_values") or []:
+            if pid and sm.get("shop_id"):
+                cur[(sm["shop_id"], pid)] = sm.get("total_active_measurement_value") or 0
+    with STOCK_LOCK:
+        prev = {}
+        for r in db.q("SELECT shop_id, pid, qty FROM billz_stock WHERE date<? ORDER BY date", (today,)):
+            prev[(r["shop_id"], r["pid"])] = r["qty"]
+        todays = {(r["shop_id"], r["pid"]) for r in db.q("SELECT shop_id, pid FROM billz_stock WHERE date=?", (today,))}
+        put = [(k[0], k[1], today, q) for k, q in cur.items() if prev.get(k) != q]
+        drop = [(k[0], k[1], today) for k in todays if k in cur and prev.get(k) == cur[k]]
+        with db.lock:
+            c = db.conn
+            c.executemany("INSERT OR REPLACE INTO billz_stock(shop_id, pid, date, qty) VALUES(?,?,?,?)", put)
+            c.executemany("DELETE FROM billz_stock WHERE shop_id=? AND pid=? AND date=?", drop)
+            c.commit()
+    STOCK_SNAP["at"] = time.time()
+
+
+class StockSnap(threading.Thread):
+    """Har soatda va har kuni 23:45 dan keyin BILLZ qoldig'ini suratga oladi (kun oxiri qoldig'i uchun)."""
+    daemon = True
+
+    def run(self):
+        time.sleep(90)
+        while True:
+            try:
+                if billz_cfg()["secret"]:
+                    now = now_local()
+                    late = now.hour == 23 and now.minute >= 45 and STOCK_SNAP.get("late") != now.date()
+                    if late or time.time() - (STOCK_SNAP.get("at") or 0) > 3600:
+                        _billz_products(fresh=True)
+                        if late:
+                            STOCK_SNAP["late"] = now.date()
+            except Exception as e:
+                print(f"[billz qoldiq] {e}", flush=True)
+            time.sleep(300)
+
+
+def billz_categories(total=0):
+    """{tovar_id: "Kategoriya / Ichki kategoriya"} — BILLZ'da tovar ro'yxati kategoriyani bermaydi,
+    shuning uchun har kategoriya bo'yicha alohida qidiriladi."""
+    def load():
+        st, j = billz_get("/v2/category", {"limit": 1000, "page": 1})
+        if st != 200 or not isinstance(j, dict):
+            return {}
+        flat = []
+
+        def walk(cs, path):
+            for c in cs or []:
+                pth = path + [c.get("name") or ""]
+                if c.get("id"):
+                    flat.append((c["id"], " / ".join(x for x in pth if x)))
+                walk(c.get("subRows"), pth)
+        walk(j.get("categories"), [])
+
+        def members(cid):
+            out, page = [], 1
+            while page <= 20:
+                body = _search_body("all", limit=1000, page=page)
+                body["category_ids"] = [cid]
+                st, r = billz_post("/v2/product-search-with-filters", body)
+                if st != 200 or not isinstance(r, dict):
+                    break
+                cnt = r.get("count") or 0
+                if total > 50 and cnt >= total * 0.9:      # filtr ishlamadi — hamma tovar qaytdi
+                    return []
+                lst = r.get("products") or []
+                out += [p.get("id") for p in lst if p.get("id")]
+                if not lst or len(out) >= cnt:
+                    break
+                page += 1
+            return out
+        from concurrent.futures import ThreadPoolExecutor
+        m = {}
+        flat = flat[:300]
+        with ThreadPoolExecutor(4) as ex:
+            for (cid, path), pids in zip(flat, ex.map(lambda x: members(x[0]), flat)):
+                for pid in pids:
+                    if len(path) > len(m.get(pid, "")):     # eng ichki kategoriya
+                        m[pid] = path
+        return m
+    return billz_cached(("categories",), load, ttl=3600)
+
+
+def _date_ranges(ds):
+    """['2026-11-01','2026-11-02','2026-11-05'] -> '01.11–02.11, 05.11'"""
+    out, i = [], 0
+    while i < len(ds):
+        j = i
+        while j + 1 < len(ds) and (date.fromisoformat(ds[j + 1]) - date.fromisoformat(ds[j])).days == 1:
+            j += 1
+        f = lambda d: f"{d[8:10]}.{d[5:7]}"
+        out.append(f(ds[i]) if i == j else f"{f(ds[i])}–{f(ds[j])}")
+        i = j + 1
+    return ", ".join(out)
+
+
+EXPORT_MAX_DAYS = 93
+
+
+def sales_export(d1, d2, shop=None):
+    from concurrent.futures import ThreadPoolExecutor
+    today = now_local().strftime("%Y-%m-%d")
+    d2 = min(d2, today)
+    days = _days_list(d1, d2, cap=EXPORT_MAX_DAYS)
+    prods, shop_names = _billz_products(fresh=True)
+    try:
+        cats = billz_categories(len(prods))
+    except BillzError:
+        cats = {}
+    snap = {}
+    for r in db.q("SELECT shop_id, pid, date, qty FROM billz_stock ORDER BY date"):
+        snap.setdefault((r["shop_id"], r["pid"]), []).append((r["date"], r["qty"]))
+    # qoldiq surati boshlangan kundan oldingi kunlar orqaga, savdo bo'yicha hisoblanadi —
+    # buning uchun davrdan keyingi kunlarning savdosi ham kerak (ko'pi bilan 62 kun)
+    extra = _days_list((date.fromisoformat(d2) + timedelta(days=1)).isoformat(), today, cap=62) if d2 < today else []
+    with ThreadPoolExecutor(4) as ex:
+        aggs = list(ex.map(lambda d: billz_day(d, need="pq"), days + extra))
+    by_date = {a["date"]: a for a in aggs}
+    covered = set(days + extra)
+    name2id = {v: k for k, v in shop_names.items() if v}
+    for a in aggs:
+        for n, sid in (a.get("sid") or {}).items():
+            name2id.setdefault(n, sid)
+            shop_names.setdefault(sid, n)
+    sname = lambda sid: shop_names.get(sid) or sid
+    P = {p.get("id"): p for p in prods if p.get("id")}
+    info = {}
+    for a in aggs:
+        for pid, v in (a.get("pn") or {}).items():
+            info.setdefault(pid, v)
+
+    def pinfo(pid):
+        p = P.get(pid)
+        i = info.get(pid) or ["—", "", "", ""]
+        name = (p or {}).get("name") or i[0]
+        return (cats.get(pid) or i[3] or "Kategoriyasiz", name,
+                (p or {}).get("sku") or i[1], (p or {}).get("barcode") or i[2])
+
+    def prices(sid, pid):
+        for sp in (P.get(pid) or {}).get("shop_prices") or []:
+            if sp.get("shop_id") == sid:
+                return sp.get("supply_price") or None, sp.get("retail_price") or None
+        return None, None
+    current = {}
+    for pid, p in P.items():
+        for sm in p.get("shop_measurement_values") or []:
+            if sm.get("shop_id"):
+                current[(sm["shop_id"], pid)] = sm.get("total_active_measurement_value") or 0
+    want = (lambda sid: sname(sid) == shop) if shop else (lambda sid: True)
+
+    # kunlik sof sotuv (sotildi − qaytdi): orqaga hisoblash uchun
+    net, moved = {}, set()
+    for a in aggs:
+        for sn, items in (a.get("pq") or {}).items():
+            sid = name2id.get(sn, sn)
+            for pid, (sq, ss, rq, rs) in items.items():
+                net[(a["date"], sid, pid)] = sq - rq
+                moved.add((sid, pid))
+    created = {pid: (p.get("created_at") or "")[:10] for pid, p in P.items()}
+
+    def eod_series(key):
+        """{kun: (qoldiq, aniq)} — davrning har kuni oxiridagi qoldiq; None — noma'lum yoki tovar hali yo'q edi."""
+        rows = snap.get(key)
+        if not rows:
+            q = current.get(key)
+            rows = [(today, q)] if q is not None else []
+        if not rows:
+            return {}
+        out, k = {}, 0
+        for d in days:
+            while k + 1 < len(rows) and rows[k + 1][0] <= d:
+                k += 1
+            if rows[k][0] <= d:
+                out[d] = (rows[k][1], True)
+        f, q = rows[0]
+        if f > days[0]:
+            x = date.fromisoformat(f)
+            dmin = date.fromisoformat(days[0])
+            has_sales = key in moved
+            while x > dmin:
+                xs = x.isoformat()
+                if xs not in covered and has_sales:
+                    break
+                if has_sales:
+                    q = q + net.get((xs, key[0], key[1]), 0)
+                x -= timedelta(days=1)
+                xs = x.isoformat()
+                if xs in out:
+                    continue
+                if xs < d1:
+                    break
+                if xs <= d2:
+                    out[xs] = (q, False)
+        c = created.get(key[1])
+        if c:
+            for d in list(out):
+                if d < c:
+                    del out[d]
+        return out
+
+    keys = {k for k in moved if want(k[0])}
+    keys |= {k for k, q in current.items() if q and want(k[0])}
+    keys |= {k for k, rows in snap.items() if want(k[0]) and any(q > 0 for dd, q in rows if dd <= d2)}
+    eod = {k: eod_series(k) for k in keys}
+    keys = {k for k in keys if k in moved or any(q is not None and q > 0 for q, _ in eod[k].values())
+            or current.get(k)}
+
+    # 1) kunlik savdo
+    daily = []
+    for d in days:
+        a = by_date.get(d) or {}
+        for sn, items in sorted((a.get("pq") or {}).items()):
+            sid = name2id.get(sn, sn)
+            if shop and sn != shop:
+                continue
+            for pid, (sq, ss, rq, rs) in items.items():
+                cat, name, sku, bc = pinfo(pid)
+                cost, retail = prices(sid, pid)
+                nq = sq - rq
+                ctot = nq * cost if cost else None
+                e = eod.get((sid, pid), {}).get(d)
+                zero = e is not None and e[0] is not None and e[0] <= 0
+                daily.append([d, sn, cat, name, sku, bc, sq, rq, nq, ss, rs, cost, retail,
+                              ss / sq if sq else None, ctot, (ss - rs - ctot) if ctot is not None else None,
+                              ((e[0], "red") if zero else e[0]) if e else None,
+                              ("0 qoldi" if zero else "") + ("" if not e or e[1] else " (taxminiy)" if zero else "")])
+    daily.sort(key=lambda r: (r[0], r[1], r[2], r[3]))
+
+    # 2) tovarlar (davr bo'yicha)
+    tot = {}
+    for a in (by_date.get(d) or {} for d in days):
+        for sn, items in (a.get("pq") or {}).items():
+            sid = name2id.get(sn, sn)
+            for pid, v in items.items():
+                t = tot.setdefault((sid, pid), [0, 0, 0, 0])
+                for i in range(4):
+                    t[i] += v[i]
+    prod_rows, shop_tot, cat_tot = [], {}, {}
+    for key in keys:
+        sid, pid = key
+        sn = sname(sid)
+        cat, name, sku, bc = pinfo(pid)
+        sq, ss, rq, rs = tot.get(key, [0, 0, 0, 0])
+        cost, retail = prices(sid, pid)
+        nq = sq - rq
+        ctot = nq * cost if cost else None
+        prof = (ss - rs - ctot) if ctot is not None else None
+        cq = current.get(key)
+        ser = eod.get(key) or {}
+        zd = sorted(d for d, (q, _) in ser.items() if q is not None and q <= 0)
+        exact = all(ex_ for _, ex_ in ser.values()) if ser else False
+        prod_rows.append([sn, cat, name, sku, bc, sq, rq, nq, ss, rs, cost, retail, ctot, prof,
+                          (cq, "red") if cq is not None and cq <= 0 else cq,
+                          cq * cost if cq and cost and cq > 0 else None,
+                          (len(zd), "red") if zd else 0, _date_ranges(zd),
+                          "aniq" if exact else ("taxminiy" if ser else "noma'lum")])
+        s = shop_tot.setdefault(sn, {"sq": 0, "rq": 0, "rs": 0, "cost": 0, "prof": 0, "stock": 0, "sv": 0, "rv": 0,
+                                     "zero": 0})
+        s["sq"] += sq
+        s["rq"] += rq
+        s["rs"] += rs
+        s["cost"] += ctot or 0
+        s["prof"] += prof or 0
+        if cq and cq > 0:
+            s["stock"] += cq
+            s["sv"] += cq * (cost or 0)
+            s["rv"] += cq * (retail or 0)
+        s["zero"] += 1 if zd else 0
+        c = cat_tot.setdefault(cat, [0, 0, 0, 0, 0, 0, 0])
+        for i, v in enumerate((sq, rq, ss - rs, ctot or 0, prof or 0, cq if cq and cq > 0 else 0, 1 if zd else 0)):
+            c[i] += v
+    prod_rows.sort(key=lambda r: (r[0], r[1], r[2]))
+
+    # 3) qaytarishlar
+    rets = []
+    for d in days:
+        for ts, sn, pid, q, s_, sel, num in (by_date.get(d) or {}).get("rets") or []:
+            if shop and sn != shop:
+                continue
+            cat, name, sku, bc = pinfo(pid)
+            rets.append([d, ts[11:16], sn, cat, name, sku, q, s_, sel, num])
+    rets.sort(key=lambda r: (r[0], r[1]))
+
+    # 4) do'konlar
+    shops_rows = []
+    sd = {}
+    for d in days:
+        for sn, b in ((by_date.get(d) or {}).get("by_shop") or {}).items():
+            if shop and sn != shop:
+                continue
+            x = sd.setdefault(sn, [0, 0])
+            x[0] += b.get("total") or 0
+            x[1] += b.get("checks") or 0
+    for sn in sorted(set(sd) | set(shop_tot)):
+        s = shop_tot.get(sn) or {}
+        x = sd.get(sn) or [0, 0]
+        shops_rows.append([sn, x[0], x[1], s.get("sq", 0), s.get("rq", 0), s.get("rs", 0), s.get("cost", 0),
+                           s.get("prof", 0), s.get("stock", 0), s.get("sv", 0), s.get("rv", 0), s.get("zero", 0)])
+    cat_rows = [[k, *v] for k, v in sorted(cat_tot.items(), key=lambda kv: -kv[1][2])]
+
+    first = min((rows[0][0] for rows in snap.values() if rows), default=today)
+    fd = lambda d: f"{d[8:10]}.{d[5:7]}.{d[:4]}"
+    no_cat = sum(1 for r in prod_rows if r[1] == "Kategoriyasiz")
+    notes = [
+        ["Davr", f"{fd(d1)} — {fd(d2)}" + (f"  (do'kon: {shop})" if shop else "  (barcha do'konlar)")],
+        ["Tayyorlangan", now_local().strftime("%d.%m.%Y %H:%M")],
+        ["Manba", "BILLZ: cheklar, tovarlar ro'yxati, do'konlar bo'yicha qoldiq va narxlar"],
+        ["Savdo summasi", "Chekdagi haqiqiy summa (chegirmalardan keyin). Qaytarish alohida ustunda, sof = sotildi − qaytdi."],
+        ["Tannarx va sotuv narxi", "BILLZ'dagi hozirgi narx (shu do'kon bo'yicha). Tannarx jami = sof dona × tannarx; "
+                                   "foyda = sof savdo summasi − tannarx jami (taxminiy, chunki tannarx hozirgisi)."],
+        ["Kun oxiri qoldiq", f"Qoldiq tarixi shu dashboardda {fd(first)} dan beri saqlanmoqda (har soat va 23:45 da). "
+                             "Undan oldingi kunlar hozirgi qoldiqdan orqaga, savdo va qaytarish bo'yicha hisoblanadi — "
+                             "bu oraliqda tovar kirimi (prixod/ko'chirish) hisobga olinmaydi, shuning uchun 'taxminiy'."],
+        ["0 qolgan kunlar", "Kun oxirida do'kondagi qoldiq 0 yoki undan kam bo'lgan kunlar. Tovar BILLZ'ga qo'shilishidan "
+                            "oldingi kunlar sanalmaydi."],
+        ["Tovarlar varag'i", "Davrda sotilgan/qaytgan, yoki do'konda qoldig'i bo'lgan tovarlar. Butun davr davomida "
+                             "qoldig'i 0 bo'lib, harakati bo'lmagan tovarlar kiritilmagan."],
+        ["Kategoriya", f"BILLZ'dagi kategoriya. {no_cat} ta qatorda tovarga BILLZ'da kategoriya biriktirilmagan "
+                       "('Kategoriyasiz')." if no_cat else "BILLZ'dagi kategoriya."],
+    ]
+    S, N, M, D = "s", "n", "m", "d"
+    sheets = [
+        ("Kunlik savdo", [("Sana", D, 11), ("Do'kon", S, 16), ("Kategoriya", S, 18), ("Tovar", S, 40), ("SKU", S, 12),
+                          ("Shtrix-kod", S, 15), ("Sotildi (dona)", N, 9), ("Qaytdi (dona)", N, 9), ("Sof (dona)", N, 9),
+                          ("Savdo summasi", M, 14), ("Qaytarish summasi", M, 13), ("Tannarx (1 dona)", M, 12),
+                          ("Sotuv narxi (1 dona)", M, 12), ("O'rtacha sotilgan narx", M, 13), ("Tannarx jami", M, 14),
+                          ("Foyda (taxminiy)", M, 14), ("Kun oxiri qoldiq", N, 10), ("Holat", S, 16)], daily),
+        ("Tovarlar", [("Do'kon", S, 16), ("Kategoriya", S, 18), ("Tovar", S, 40), ("SKU", S, 12), ("Shtrix-kod", S, 15),
+                      ("Sotildi (dona)", N, 9), ("Qaytdi (dona)", N, 9), ("Sof (dona)", N, 9), ("Savdo summasi", M, 14),
+                      ("Qaytarish summasi", M, 13), ("Tannarx (1 dona)", M, 12), ("Sotuv narxi (1 dona)", M, 12),
+                      ("Tannarx jami", M, 14), ("Foyda (taxminiy)", M, 14), ("Hozirgi qoldiq", N, 10),
+                      ("Qoldiq (tannarxda)", M, 14), ("0 qolgan kunlar", N, 9), ("0 qolgan sanalar", S, 30),
+                      ("Qoldiq tarixi", S, 11)], prod_rows),
+        ("Qaytarishlar", [("Sana", D, 11), ("Vaqt", S, 7), ("Do'kon", S, 16), ("Kategoriya", S, 18), ("Tovar", S, 40),
+                          ("SKU", S, 12), ("Dona", N, 7), ("Summa", M, 13), ("Sotuvchi", S, 24), ("Chek raqami", S, 15)], rets),
+        ("Do'konlar", [("Do'kon", S, 18), ("Savdo (cheklar bo'yicha)", M, 16), ("Cheklar", N, 9), ("Sotilgan dona", N, 10),
+                       ("Qaytgan dona", N, 10), ("Qaytarish summasi", M, 14), ("Tannarx jami", M, 15),
+                       ("Foyda (taxminiy)", M, 15), ("Hozirgi qoldiq (dona)", N, 12), ("Qoldiq (tannarxda)", M, 16),
+                       ("Qoldiq (sotuv narxida)", M, 16), ("0 qolgan tovarlar", N, 11)], shops_rows),
+        ("Kategoriyalar", [("Kategoriya", S, 26), ("Sotildi (dona)", N, 10), ("Qaytdi (dona)", N, 10),
+                           ("Sof savdo summasi", M, 15), ("Tannarx jami", M, 15), ("Foyda (taxminiy)", M, 15),
+                           ("Hozirgi qoldiq (dona)", N, 12), ("0 qolgan tovarlar", N, 11)], cat_rows),
+        ("Izoh", [("Nima", S, 24), ("Tushuntirish", S, 110)], notes),
+    ]
+    return xlsx_bytes(sheets)
+
+
+def _search_body(status, limit=1, page=1, statistics=False):
+    return {"status": status, "order": [""], "group_variations": False, "product_field_filters": [],
+            "field_search_key": "", "archived_list": False, "brand_ids": [], "plu_codes": [], "supplier_ids": [],
+            "measurement_unit_ids": [], "is_free_price": None, "statistics": statistics, "limit": limit, "page": page}
+
+
+def stock_report():
+    def load():
+        prods, shop_names = _billz_products()
+        count = len(prods)
         units, qty, retail, supply, zero, neg = {}, 0, 0, 0, 0, 0
         rows = {}
         for p in prods:
@@ -2074,7 +2601,7 @@ def stock_report():
                 "units": [{"measurement_unit": k or "—", "measurement_value": v} for k, v in units.items() if v],
                 "retail": retail, "supply": supply, "small_left": len(low), "zero_left": zero, "negative": neg,
                 "low": low[:100], "fetched": fmt_time(now_local())}
-    return billz_cached(("stock",), load, ttl=1800)
+    return billz_cached(("stock",), load, ttl=900)
 
 
 def debts_report():
@@ -4387,6 +4914,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, stock_report() if p.endswith("stock") else debts_report())
                 except BillzError as e:
                     return self.send(200, {"connected": True, "error": str(e)})
+            if p == "/api/sales/export.xlsx":
+                if not billz_cfg()["secret"]:
+                    return self.send(400, {"error": "BILLZ ulanmagan"})
+                d1 = qs.get("from") or today
+                d2 = min(qs.get("to") or d1, today)
+                if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", d1) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d2)) or d2 < d1:
+                    return self.send(400, {"error": "Sana noto'g'ri"})
+                if (datetime.strptime(d2, "%Y-%m-%d") - datetime.strptime(d1, "%Y-%m-%d")).days >= EXPORT_MAX_DAYS:
+                    return self.send(400, {"error": f"Davr juda uzun (ko'pi bilan {EXPORT_MAX_DAYS} kun)"})
+                try:
+                    data = sales_export(d1, d2, (qs.get("shop") or "").strip()[:100] or None)
+                except BillzError as e:
+                    return self.send(502, {"error": str(e)})
+                return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": f'attachment; filename="savdo_{d1}_{d2}.xlsx"',
+                                  "Cache-Control": "no-store"})
             if p == "/api/term/overview":
                 try:
                     days = min(90, max(1, int(qs.get("days") or 30)))
@@ -4689,6 +5232,8 @@ def main():
     Forwarder().start()
     CloudSync().start()
     OyWorker().start()
+    if not DEMO:
+        StockSnap().start()   # BILLZ qoldiq tarixi (Excel'dagi "0 qolgan kunlar" uchun)
     if not CLOUD and not DEMO:
         LocalJobs().start()   # terminal ulanmaganda navbatga tushgan Face ID larni keyin yozadi
     if DEMO:

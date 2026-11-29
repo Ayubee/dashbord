@@ -79,6 +79,10 @@ svg{flex:none}
 .btn.full{width:100%;margin-top:6px}
 .btn.ghost{background:var(--g2);color:var(--text);border:1px solid var(--line)}
 .btn.sm{padding:7px 12px;border-radius:11px;font-size:13px}
+.xlist{margin:4px 0 12px;padding-left:18px;font-size:13px;color:var(--muted);line-height:1.5}
+.xlist b{color:var(--text);font-weight:600}
+.xper{display:flex;width:100%}
+.xper button{flex:1;white-space:nowrap;padding-left:6px;padding-right:6px}
 .btn.danger{background:rgba(255,123,110,.14);color:var(--red);border:1px solid rgba(255,123,110,.25)}
 .ferr{display:none;margin-top:12px;padding:10px 14px;border-radius:12px;background:rgba(255,123,110,.13);color:var(--red);font-size:13.5px}
 .okmsg{display:none;margin-top:12px;padding:10px 14px;border-radius:12px;background:rgba(143,227,138,.12);color:var(--green);font-size:13.5px}
@@ -692,6 +696,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
         <span class="sp"></span>
         <span class="muted" id="sUpd"></span>
         <button class="link" id="sRefresh">↻ Yangilash</button>
+        <button class="btn ghost sm" id="sXls" type="button" title="Tanlangan sanalar bo'yicha savdo, qoldiq va qaytarishlarni Excel faylga yuklab olish">↓ Excel</button>
       </div>
       <div class="banner warn" id="sErr" hidden></div>
       <div id="salesBody"></div>
@@ -1063,6 +1068,26 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   <div id="sfLinks"></div>
   <button class="btn full" type="submit">Saqlash</button>
   <div class="ferr" id="sfErr"></div>
+</form></div>
+
+<!-- savdo: Excel eksport -->
+<div class="modal" id="mXls"><form class="mbox sm" id="xlsForm" autocomplete="off">
+  <div class="mhead"><h3>Savdo — Excel</h3><button class="x" type="button" data-close>×</button></div>
+  <p class="muted" style="margin:0 0 14px;font-size:13px">Tanlangan kunlar bo'yicha BILLZ ma'lumoti bitta .xlsx faylga yuklanadi.</p>
+  <div class="seg xper" id="xlPer" style="margin-bottom:12px"><button type="button" data-x="yday">Kecha</button><button type="button" data-x="week">7 kun</button><button type="button" data-x="month">Shu oy</button><button type="button" data-x="pmonth">O'tgan oy</button></div>
+  <div class="row2">
+    <label class="field"><span>Boshlanish</span><input type="date" id="xlFrom" required></label>
+    <label class="field"><span>Tugash</span><input type="date" id="xlTo" required></label>
+  </div>
+  <label class="field"><span>Do'kon</span><select id="xlShop"><option value="">Hamma do'konlar</option></select></label>
+  <ul class="xlist">
+    <li><b>Kunlik savdo</b> — sana, do'kon, kategoriya, tovar, nechta sotildi/qaytdi, summa, tannarx, sotuv narxi, foyda, kun oxiridagi qoldiq</li>
+    <li><b>Tovarlar</b> — davr bo'yicha jami, do'kondagi hozirgi qoldiq, <b>0 qolgan kunlar</b> soni va sanalari</li>
+    <li><b>Qaytarishlar</b> — qaysi kuni, qaysi do'konga, qaysi tovar, kim qabul qilgan</li>
+    <li><b>Do'konlar</b> va <b>Kategoriyalar</b> — umumiy natija</li>
+  </ul>
+  <button class="btn full" type="submit" id="xlBtn">↓ Yuklab olish</button>
+  <div class="ferr" id="xlErr"></div>
 </form></div>
 
 <!-- oylik savdo rejasi -->
@@ -1448,6 +1473,7 @@ let salesSeq = 0;
 async function loadSales(fresh){
   if (sv === "shops") return loadShops(fresh);
   $("perBox").style.display = sv === "sales" || sv === "exp" ? "contents" : "none";
+  $("sXls").hidden = sv !== "sales" && sv !== "stock";
   $("bxFilt").style.display = sv === "exp" ? "contents" : "none";
   const seq = ++salesSeq;
   $("sUpd").textContent = sv === "stock" ? "Yuklanmoqda… (ombor birinchi marta ~20 soniya)" : (sv === "sales" && $("sFrom").value !== $("sTo").value ? "Yuklanmoqda… (birinchi marta biroz vaqt oladi)" : "Yuklanmoqda…");
@@ -1575,6 +1601,51 @@ $("planForm").onsubmit = async ev => {
   catch(e){ showErr("plErr", e.message); }
   finally{ $("plBtn").disabled = false; }
 };
+/* ---------- savdo: Excel eksport */
+function xlsPer(k){
+  let a = today, b = today;
+  if (k === "yday") a = b = addDays(today, -1);
+  if (k === "week") a = addDays(today, -6);
+  if (k === "month") a = today.slice(0, 7) + "-01";
+  if (k === "pmonth"){ b = addDays(today.slice(0, 7) + "-01", -1); a = b.slice(0, 7) + "-01"; }
+  return [a, b];
+}
+function xlsMark(){
+  const f = $("xlFrom").value, t = $("xlTo").value;
+  $$("#xlPer button").forEach(b => { const [a, e] = xlsPer(b.dataset.x); b.classList.toggle("on", a === f && e === t); });
+}
+$$("#xlPer button").forEach(b => b.onclick = () => { const [a, e] = xlsPer(b.dataset.x); $("xlFrom").value = a; $("xlTo").value = e; xlsMark(); });
+for (const id of ["xlFrom", "xlTo"]) $(id).onchange = () => { if ($("xlTo").value && $("xlTo").value < $("xlFrom").value) $("xlTo").value = $("xlFrom").value; xlsMark(); };
+$("sXls").onclick = async () => {
+  $("xlFrom").max = $("xlTo").max = today;
+  $("xlFrom").value = $("sFrom").value || today; $("xlTo").value = $("sTo").value || today; xlsMark();
+  const cur = shopSel || $("xlShop").value;
+  const names = new Set([...(SD && SD.shops_detail || []).map(x => x.name), ...(SD && SD.plan && SD.plan.shop_names || [])]);
+  if (!names.size){ try{ const p = await j(`/api/sales/plan?month=${today.slice(0, 7)}`); (p.shop_names || []).forEach(n => names.add(n)); }catch(e){} }
+  $("xlShop").innerHTML = '<option value="">Hamma do\'konlar</option>' + [...names].filter(Boolean).sort().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  $("xlShop").value = names.has(cur) ? cur : "";
+  showErr("xlErr", ""); openModal("mXls");
+};
+$("xlsForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("xlErr", "");
+  const f = $("xlFrom").value, t = $("xlTo").value;
+  if (!f || !t || t < f) return showErr("xlErr", "Sanalarni to'g'ri tanlang");
+  if (t > today) return showErr("xlErr", "Kelajakdagi kunni tanlab bo'lmaydi");
+  if ((new Date(t) - new Date(f)) / 864e5 >= 93) return showErr("xlErr", "Davr juda uzun — ko'pi bilan 93 kun (3 oy)");
+  const shop = $("xlShop").value, btn = $("xlBtn"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Tayyorlanmoqda… (birinchi marta 1–2 daqiqa)";
+  try{
+    const r = await api(`/api/sales/export.xlsx?from=${f}&to=${t}${shop ? "&shop=" + encodeURIComponent(shop) : ""}`);
+    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
+      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
+    }
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = `savdo_${f}_${t}${shop ? "_" + shop.replace(/[\\/:*?"<>|]+/g, "_") : ""}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    closeModal($("mXls")); toast("Excel fayl yuklandi");
+  }catch(e){ if (e.message !== "auth") showErr("xlErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
 async function salesExtras(ok, f, t, shop){
   const sq = shop ? "&shop=" + encodeURIComponent(shop) : "";
   const [c, p] = await Promise.all([j(`/api/sales/compare?from=${f}&to=${t}${sq}`).catch(() => null),
@@ -1647,7 +1718,7 @@ function payMix(ps, total){
 }
 let shopSeq = 0;
 async function loadShops(fresh){
-  $("perBox").style.display = "contents";
+  $("perBox").style.display = "contents"; $("sXls").hidden = false;
   $("bxFilt").style.display = shopSel ? "contents" : "none";
   const seq = ++shopSeq, f = $("sFrom").value, t = $("sTo").value;
   $("sUpd").textContent = "Yuklanmoqda…";
