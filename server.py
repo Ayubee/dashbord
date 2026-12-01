@@ -1692,7 +1692,7 @@ def _agg_new(d=None):
     a = {"total": 0, "checks": 0, "refunds": 0, "exchanges": 0, "items": 0, "hours": [0] * 24,
          "shops": {}, "payments": {}, "sellers": {}, "products": {}}
     if d:
-        a.update(date=d, v=AGG_V, by_shop={}, pq={}, pn={}, rets=[], sid={})
+        a.update(date=d, v=AGG_V, by_shop={}, pq={}, pn={}, rets=[], sid={}, pc={}, pairs={})
     return a
 
 
@@ -1714,6 +1714,7 @@ def _agg_detail(top, o, od, shop):
     if od.get("shop_id"):
         top.setdefault("sid", {})[shop] = od["shop_id"]
     ts = o.get("display_sold_at") or od.get("created_at") or o.get("created_at") or ""
+    basket = set()
     for it in od.get("order_items") or []:
         pr = it.get("product") or {}
         pid = it.get("product_id") or pr.get("id")
@@ -1730,11 +1731,24 @@ def _agg_detail(top, o, od, shop):
             q = it.get("returned_measurement_value") or it.get("measurement_value") or 0
             cur[2] += q
             cur[3] += -itp
-            sellers = ", ".join(s.get("seller", {}).get("name") or "" for s in it.get("sellers") or []) or                 (od.get("user") or {}).get("name") or ""
+            sellers = (", ".join(s.get("seller", {}).get("name") or "" for s in it.get("sellers") or [])
+                       or (od.get("user") or {}).get("name") or "")
             rets.append([ts, shop, pid, q, -itp, sellers, o.get("order_number") or ""])
         else:
             cur[0] += it.get("measurement_value") or 0
             cur[1] += itp
+            basket.add(pid)
+    # birga sotiladigan tovarlar: har chekdagi tovar juftliklari (juda katta cheklar hisobga olinmaydi)
+    if o.get("order_type") != "RETURN" and basket:
+        pc, pairs = top.setdefault("pc", {}).setdefault(shop, {}), top.setdefault("pairs", {}).setdefault(shop, {})
+        for pid in basket:
+            pc[pid] = pc.get(pid, 0) + 1
+        if 2 <= len(basket) <= 25:
+            b = sorted(str(x) for x in basket)
+            for i in range(len(b)):
+                for k in range(i + 1, len(b)):
+                    key = b[i] + "|" + b[k]
+                    pairs[key] = pairs.get(key, 0) + 1
 
 
 def _agg_order(a, o, od, shop):
@@ -2547,6 +2561,281 @@ def sales_export(d1, d2, shop=None):
         ("Izoh", [("Nima", S, 24), ("Tushuntirish", S, 110)], notes),
     ]
     return xlsx_bytes(sheets)
+
+
+# ---------------------------------------------------------- savdo: sotilmay yotgan qoldiq, ko'chirish, tovar tahlili
+def _aggs_for(days, need):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex:
+        return list(ex.map(lambda d: billz_day(d, need=need), days))
+
+
+def _catalog():
+    """BILLZ tovarlari: P {id: tovar}, do'kon nomlari, narx {(do'kon, id): (tannarx, sotuv)}, qoldiq, yetkazib beruvchi."""
+    prods, shop_names = _billz_products()
+    P, stock, price, sup = {}, {}, {}, {}
+    for p in prods:
+        pid = str(p.get("id") or "")
+        if not pid:
+            continue
+        P[pid] = p
+        for sm in p.get("shop_measurement_values") or []:
+            if sm.get("shop_id"):
+                stock[(sm["shop_id"], pid)] = sm.get("total_active_measurement_value") or 0
+        for sp in p.get("shop_prices") or []:
+            if sp.get("shop_id"):
+                price[(sp["shop_id"], pid)] = (sp.get("supply_price") or 0, sp.get("retail_price") or 0)
+        names = sorted({s.get("name") for s in p.get("suppliers") or [] if s.get("name")})
+        sup[pid] = ", ".join(names) or "Ko'rsatilmagan"
+    return P, dict(shop_names), price, stock, sup
+
+
+def _shop_maps(shop_names, aggs):
+    name2id = {v: k for k, v in shop_names.items() if v}
+    for a in aggs:
+        for n, sid in (a.get("sid") or {}).items():
+            name2id.setdefault(n, sid)
+            shop_names.setdefault(sid, n)
+    return name2id
+
+
+def _unit(p):
+    return ((p or {}).get("measurement_unit") or {}).get("short_name") or ""
+
+
+def stock_plus():
+    """Sotilmay yotgan qoldiq (30/60/90 kun) va do'konlar orasida ko'chirish takliflari — oxirgi 90 kun savdosidan."""
+    import math
+
+    def load():
+        P, shop_names, price, stock, sup = _catalog()
+        today = now_local().date()
+        days = _days_list((today - timedelta(days=89)).isoformat(), today.isoformat(), cap=90)
+        aggs = _aggs_for(days, "pq")
+        name2id = _shop_maps(shop_names, aggs)
+        d30 = (today - timedelta(days=29)).isoformat()
+        last, s30, s90, names = {}, {}, {}, {}
+        for a in aggs:
+            for pid, v in (a.get("pn") or {}).items():
+                names.setdefault(str(pid), v)
+            for sn, items in (a.get("pq") or {}).items():
+                sid = name2id.get(sn, sn)
+                for pid, (sq, ss, rq, rs) in items.items():
+                    if sq <= 0:
+                        continue
+                    k = (sid, str(pid))
+                    last[k] = max(last.get(k, ""), a["date"])
+                    s90[k] = s90.get(k, 0) + sq
+                    if a["date"] >= d30:
+                        s30[k] = s30.get(k, 0) + sq
+        pname = lambda pid: (P.get(pid) or {}).get("name") or (names.get(pid) or ["—"])[0]
+        psku = lambda pid: (P.get(pid) or {}).get("sku") or ""
+        sname = lambda sid: shop_names.get(sid) or str(sid)
+
+        # 1) sotilmay yotgan tovarlar
+        dead, buckets = [], {k: {"count": 0, "qty": 0, "value": 0, "retail": 0} for k in ("30", "60", "90")}
+        shop_dead = {}
+        for (sid, pid), q in stock.items():
+            if q <= 0:
+                continue
+            created = ((P.get(pid) or {}).get("created_at") or "")[:10]
+            age = (today - date.fromisoformat(created)).days if re.fullmatch(r"\d{4}-\d{2}-\d{2}", created) else 10 ** 4
+            ls = last.get((sid, pid))
+            idle = (today - date.fromisoformat(ls)).days if ls else min(age, 90)
+            plus = not ls and age >= 90               # 90 kundan beri (yoki hech) sotilmagan
+            if idle < 30:
+                continue
+            cost, retail = price.get((sid, pid), (0, 0))
+            b = "90" if idle >= 90 else "60" if idle >= 60 else "30"
+            for k in ("30", "60", "90"):
+                if int(k) <= idle:
+                    x = buckets[k]
+                    x["count"] += 1
+                    x["qty"] += q
+                    x["value"] += q * cost
+                    x["retail"] += q * retail
+            sd = shop_dead.setdefault(sname(sid), {"count": 0, "value": 0})
+            sd["count"] += 1
+            sd["value"] += q * cost
+            dead.append({"name": pname(pid), "sku": psku(pid), "shop": sname(sid), "qty": q, "unit": _unit(P.get(pid)),
+                         "cost": cost, "value": q * cost, "retail": q * retail, "last": ls, "idle": idle, "plus": plus,
+                         "bucket": b, "supplier": sup.get(pid, ""), "new": age < 90})
+        dead.sort(key=lambda r: -r["value"])
+
+        # 2) do'konlar orasida ko'chirish: birida tugayapti (3 kunga yetmaydi), boshqasida oylik ehtiyojdan ortiq
+        by_pid = {}
+        for (sid, pid), q in stock.items():
+            by_pid.setdefault(pid, {})[sid] = q
+        moves = []
+        for pid, shops in by_pid.items():
+            if len(shops) < 2:
+                continue
+            needs, extra = [], []
+            for sid, q in shops.items():
+                rate = max(s30.get((sid, pid), 0) / 30, s90.get((sid, pid), 0) / 90)
+                if rate > 0 and q < rate * 3:
+                    need = math.ceil(max(rate * 14, 1) - max(q, 0))
+                    if need >= 1:
+                        needs.append([sid, need, q, rate])
+                sur = math.floor(q - math.ceil(rate * 30))
+                if sur >= 1:
+                    extra.append([sid, sur, q, rate])
+            if not needs or not extra:
+                continue
+            needs.sort(key=lambda x: -x[3])
+            extra.sort(key=lambda x: -x[1])
+            for n in needs:
+                for e in extra:
+                    if n[1] < 1:
+                        break
+                    if e[1] < 1:
+                        continue
+                    m = min(n[1], e[1])
+                    n[1] -= m
+                    e[1] -= m
+                    cost = price.get((e[0], pid), (0, 0))[0]
+                    moves.append({"name": pname(pid), "sku": psku(pid), "unit": _unit(P.get(pid)),
+                                  "from": sname(e[0]), "from_qty": e[2], "from_rate": round(e[3], 2),
+                                  "to": sname(n[0]), "to_qty": n[2], "to_rate": round(n[3], 2),
+                                  "to_days": round(max(n[2], 0) / n[3], 1) if n[3] else None,
+                                  "qty": m, "value": m * cost})
+        moves.sort(key=lambda r: (r["to_days"] if r["to_days"] is not None else 99, -r["to_rate"]))
+        return {"connected": True, "buckets": buckets, "dead": dead[:1500], "dead_total": len(dead),
+                "shop_dead": [{"name": k, **v} for k, v in sorted(shop_dead.items(), key=lambda kv: -kv[1]["value"])],
+                "moves": moves[:500], "moves_total": len(moves),
+                "since": days[0], "fetched": fmt_time(now_local())}
+    return billz_cached(("stockplus",), load, ttl=900)
+
+
+def product_analytics(d1, d2, shop=None):
+    """Tanlangan davr: ABC tahlili, qaytarish ulushi, yetkazib beruvchilar, birga sotiladigan tovarlar."""
+    def load():
+        today = now_local().strftime("%Y-%m-%d")
+        days = _days_list(d1, min(d2, today), cap=EXPORT_MAX_DAYS)
+        P, shop_names, price, stock, sup = _catalog()
+        aggs = _aggs_for(days, "pairs")
+        name2id = _shop_maps(shop_names, aggs)
+        names = {}
+        for a in aggs:
+            for pid, v in (a.get("pn") or {}).items():
+                names.setdefault(str(pid), v)
+        pname = lambda pid: (P.get(pid) or {}).get("name") or (names.get(pid) or ["—"])[0]
+        psku = lambda pid: (P.get(pid) or {}).get("sku") or ""
+        sname = lambda sid: shop_names.get(sid) or str(sid)
+        tot, shop_ret, prod_shop_ret = {}, {}, {}
+        checks = 0
+        for a in aggs:
+            for sn, b in (a.get("by_shop") or {}).items():
+                if not shop or sn == shop:
+                    checks += (b.get("checks") or 0) + (b.get("exchanges") or 0)
+            for sn, items in (a.get("pq") or {}).items():
+                if shop and sn != shop:
+                    continue
+                sid = name2id.get(sn, sn)
+                r = shop_ret.setdefault(sn, [0, 0, 0, 0])
+                for pid, v in items.items():
+                    pid = str(pid)
+                    t = tot.setdefault(pid, [0, 0, 0, 0, 0])
+                    for i in range(4):
+                        t[i] += v[i]
+                        r[i] += v[i]
+                    t[4] += (v[0] - v[2]) * price.get((sid, pid), (0, 0))[0]
+                    if v[2]:
+                        prod_shop_ret.setdefault(pid, {})
+                        prod_shop_ret[pid][sn] = prod_shop_ret[pid].get(sn, 0) + v[2]
+        cur = {}
+        for (sid, pid), q in stock.items():
+            if (not shop or sname(sid) == shop) and q > 0:
+                c = cur.setdefault(pid, [0, 0])
+                c[0] += q
+                c[1] += q * price.get((sid, pid), (0, 0))[0]
+
+        # ABC — sof savdo (sotuv − qaytarish) bo'yicha
+        ranked = sorted(((pid, t[1] - t[3]) for pid, t in tot.items() if t[1] - t[3] > 0), key=lambda x: -x[1])
+        total = sum(v for _, v in ranked) or 1
+        abc = {k: {"count": 0, "sum": 0, "profit": 0, "stock": 0} for k in "ABC"}
+        rows, cum = [], 0
+        for i, (pid, v) in enumerate(ranked):
+            cls = "A" if cum / total < 0.8 else "B" if cum / total < 0.95 else "C"
+            cum += v
+            t = tot[pid]
+            prof = v - t[4] if t[4] else None
+            x = abc[cls]
+            x["count"] += 1
+            x["sum"] += v
+            x["profit"] += prof or 0
+            x["stock"] += (cur.get(pid) or [0, 0])[1]
+            if len(rows) < 2500:
+                rows.append({"rank": i + 1, "name": pname(pid), "sku": psku(pid), "cls": cls, "sum": v,
+                             "share": v / total, "cum": cum / total, "qty": t[0] - t[2], "profit": prof,
+                             "margin": prof / v if prof is not None and v else None,
+                             "stock": (cur.get(pid) or [0])[0], "unit": _unit(P.get(pid)), "supplier": sup.get(pid, "")})
+        for k in "ABC":
+            abc[k]["share"] = abc[k]["sum"] / total
+        abc_n = len(ranked)
+
+        # qaytarishlar
+        rshops = [{"name": sn, "sold": v[0], "ret": v[2], "rate": v[2] / v[0] if v[0] else None, "sum": v[1],
+                   "ret_sum": v[3], "sum_rate": v[3] / v[1] if v[1] else None}
+                  for sn, v in sorted(shop_ret.items(), key=lambda kv: -kv[1][3])]
+        rprods = []
+        for pid, t in tot.items():
+            if t[2] > 0:
+                rprods.append({"name": pname(pid), "sku": psku(pid), "sold": t[0], "ret": t[2],
+                               "rate": t[2] / t[0] if t[0] else None, "ret_sum": t[3], "unit": _unit(P.get(pid)),
+                               "shops": sorted(prod_shop_ret.get(pid, {}).items(), key=lambda kv: -kv[1])})
+        rprods.sort(key=lambda r: -r["ret_sum"])
+
+        # yetkazib beruvchilar
+        sp = {}
+        for pid, t in tot.items():
+            s = sp.setdefault(sup.get(pid, "Ko'rsatilmagan"), {"products": 0, "qty": 0, "sum": 0, "cost": 0, "stock": 0,
+                                                              "stock_items": 0})
+            s["products"] += 1 if t[0] else 0
+            s["qty"] += t[0] - t[2]
+            s["sum"] += t[1] - t[3]
+            s["cost"] += t[4]
+        for pid, (q, val) in cur.items():
+            s = sp.setdefault(sup.get(pid, "Ko'rsatilmagan"), {"products": 0, "qty": 0, "sum": 0, "cost": 0, "stock": 0,
+                                                              "stock_items": 0})
+            s["stock"] += val
+            s["stock_items"] += 1
+        ssum = sum(max(s["sum"], 0) for s in sp.values()) or 1
+        sups = [{"name": k, **v, "profit": v["sum"] - v["cost"] if v["cost"] else None,
+                 "margin": (v["sum"] - v["cost"]) / v["sum"] if v["cost"] and v["sum"] > 0 else None,
+                 "share": max(v["sum"], 0) / ssum} for k, v in sp.items()]
+        sups.sort(key=lambda r: (-r["sum"], -r["stock"]))
+
+        # birga sotiladigan tovarlar (bitta chekda)
+        pc, pairs = {}, {}
+        for a in aggs:
+            for sn, m in (a.get("pc") or {}).items():
+                if shop and sn != shop:
+                    continue
+                for pid, n in m.items():
+                    pc[pid] = pc.get(pid, 0) + n
+            for sn, m in (a.get("pairs") or {}).items():
+                if shop and sn != shop:
+                    continue
+                for k, n in m.items():
+                    pairs[k] = pairs.get(k, 0) + n
+        minc = 3 if len(days) > 3 else 2
+        basket = []
+        for k, n in sorted(pairs.items(), key=lambda kv: -kv[1]):
+            if n < minc or len(basket) >= 60:
+                break
+            a_, b_ = k.split("|", 1)
+            ca, cb = pc.get(a_) or n, pc.get(b_) or n
+            lift = n * checks / (ca * cb) if checks and ca and cb else None
+            if lift is not None and lift <= 1:
+                continue
+            basket.append({"a": pname(a_), "b": pname(b_), "n": n, "ab": n / ca, "ba": n / cb, "lift": lift})
+        return {"connected": True, "from": days[0], "to": days[-1], "shop": shop, "total": total if ranked else 0,
+                "products": abc_n, "abc": abc, "rows": rows, "ret_shops": rshops, "ret_products": rprods[:300],
+                "suppliers": sups[:300], "basket": basket, "checks": checks,
+                "shops": sorted({sn for a in aggs for sn in (a.get("by_shop") or {})}),
+                "fetched": fmt_time(now_local())}
+    return billz_cached(("prodan", d1, d2, shop), load, ttl=120)
 
 
 def _search_body(status, limit=1, page=1, statistics=False):
@@ -4882,7 +5171,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, tg_public())
             if p == "/api/billz":
                 return self.send(200, billz_public())
-            if p in ("/api/sales", "/api/sales/stock", "/api/sales/debts", "/api/sales/expenses", "/api/sales/compare", "/api/sales/plan"):
+            if p in ("/api/sales", "/api/sales/stock", "/api/sales/debts", "/api/sales/expenses", "/api/sales/compare", "/api/sales/plan",
+                     "/api/sales/stockplus", "/api/sales/products"):
                 if not billz_cfg()["secret"]:
                     return self.send(200, {"connected": False})
                 try:
@@ -4891,6 +5181,16 @@ class Handler(BaseHTTPRequestHandler):
                         if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mo):
                             return self.send(400, {"error": "Oy noto'g'ri"})
                         return self.send(200, sales_plan(mo, (qs.get("shop") or "").strip()[:100] or None))
+                    if p == "/api/sales/stockplus":
+                        return self.send(200, stock_plus())
+                    if p == "/api/sales/products":
+                        d1 = qs.get("from") or today
+                        d2 = min(qs.get("to") or d1, today)
+                        if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", d1) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d2)) or d2 < d1:
+                            return self.send(400, {"error": "Sana noto'g'ri"})
+                        if (datetime.strptime(d2, "%Y-%m-%d") - datetime.strptime(d1, "%Y-%m-%d")).days >= EXPORT_MAX_DAYS:
+                            return self.send(400, {"error": f"Davr juda uzun (ko'pi bilan {EXPORT_MAX_DAYS} kun)"})
+                        return self.send(200, product_analytics(d1, d2, (qs.get("shop") or "").strip()[:100] or None))
                     if p == "/api/sales/compare":
                         d1 = qs.get("from") or today
                         d2 = qs.get("to") or d1

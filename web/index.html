@@ -79,6 +79,18 @@ svg{flex:none}
 .btn.full{width:100%;margin-top:6px}
 .btn.ghost{background:var(--g2);color:var(--text);border:1px solid var(--line)}
 .btn.sm{padding:7px 12px;border-radius:11px;font-size:13px}
+#svTabs{max-width:100%;overflow-x:auto;scrollbar-width:none}
+#svTabs::-webkit-scrollbar{display:none}
+#svTabs button{flex-shrink:0}
+.stat.pick{cursor:pointer;transition:box-shadow .15s}
+.stat.pick.on{box-shadow:inset 0 0 0 2px currentColor}
+.stat .sub b{color:var(--text);font-weight:600}
+.abc{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;font-size:12px;font-weight:700}
+.abc.A{color:var(--green);background:rgba(120,220,140,.14)} .abc.B{color:var(--orange);background:rgba(255,179,94,.14)} .abc.C{color:var(--muted);background:var(--g2)}
+.anote{font-size:13px;color:var(--muted);margin:-4px 4px 12px;line-height:1.5}
+.anote b{color:var(--text);font-weight:600}
+.pshopbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.moreline{padding:10px 14px;font-size:12.5px;color:var(--muted);text-align:center}
 .xlist{margin:4px 0 12px;padding-left:18px;font-size:13px;color:var(--muted);line-height:1.5}
 .xlist b{color:var(--text);font-weight:600}
 .xper{display:flex;width:100%}
@@ -684,7 +696,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
       <div class="banner warn" id="bzNot" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
         <span>BILLZ hali ulanmagan. <a id="bzGo">Sozlamalar → BILLZ</a> bo'limida integratsiya kalitini kiriting.</span></div>
       <div class="toolbar">
-        <div class="seg" id="svTabs"><button data-sv="sales" class="on">Savdo</button><button data-sv="shops">Do'konlar</button><button data-sv="stock">Ombor</button><button data-sv="debts">Qarzlar</button><button data-sv="exp">Rasxodlar</button></div>
+        <div class="seg" id="svTabs"><button data-sv="sales" class="on">Savdo</button><button data-sv="shops">Do'konlar</button><button data-sv="prod">Tovarlar</button><button data-sv="stock">Ombor</button><button data-sv="debts">Qarzlar</button><button data-sv="exp">Rasxodlar</button></div>
         <span id="perBox" style="display:contents">
           <div class="seg" id="perSeg"><button data-per="today" class="on">Bugun</button><button data-per="yday">Kecha</button><button data-per="week">7 kun</button><button data-per="month">Shu oy</button></div>
           <input class="dinput" type="date" id="sFrom"><span class="muted">—</span><input class="dinput" type="date" id="sTo">
@@ -1472,12 +1484,13 @@ $("bzGo").onclick = () => showSettings("billz");
 let salesSeq = 0;
 async function loadSales(fresh){
   if (sv === "shops") return loadShops(fresh);
-  $("perBox").style.display = sv === "sales" || sv === "exp" ? "contents" : "none";
+  $("perBox").style.display = sv === "sales" || sv === "exp" || sv === "prod" ? "contents" : "none";
   $("sXls").hidden = sv !== "sales" && sv !== "stock";
   $("bxFilt").style.display = sv === "exp" ? "contents" : "none";
   const seq = ++salesSeq;
-  $("sUpd").textContent = sv === "stock" ? "Yuklanmoqda… (ombor birinchi marta ~20 soniya)" : (sv === "sales" && $("sFrom").value !== $("sTo").value ? "Yuklanmoqda… (birinchi marta biroz vaqt oladi)" : "Yuklanmoqda…");
+  $("sUpd").textContent = sv === "stock" ? "Yuklanmoqda… (ombor birinchi marta ~20 soniya)" : sv === "prod" ? "Yuklanmoqda… (birinchi marta 1–2 daqiqa)" : (sv === "sales" && $("sFrom").value !== $("sTo").value ? "Yuklanmoqda… (birinchi marta biroz vaqt oladi)" : "Yuklanmoqda…");
   const url = sv === "sales" ? `/api/sales?from=${$("sFrom").value}&to=${$("sTo").value}`
+    : sv === "prod" ? `/api/sales/products?from=${$("sFrom").value}&to=${$("sTo").value}${prodShop ? "&shop=" + encodeURIComponent(prodShop) : ""}`
     : sv === "exp" ? `/api/sales/expenses?from=${$("sFrom").value}&to=${$("sTo").value}${fresh ? "&fresh=1" : ""}` : `/api/sales/${sv}`;
   try{
     const d = await j(url);
@@ -1489,6 +1502,7 @@ async function loadSales(fresh){
     renderSales();
     if (sv === "sales" && d.connected !== false && !d.error)
       salesExtras(() => seq === salesSeq && SD && SD.kind === "sales", $("sFrom").value, $("sTo").value, null);
+    if (sv === "stock" && d.connected !== false && !d.error) stockExtras(() => seq === salesSeq && SD && SD.kind === "stock");
   }catch(e){ if (seq === salesSeq){ $("sUpd").textContent = ""; } }
 }
 const qm = (...v) => { const q = $("q").value.trim().toLowerCase(); return !q || v.some(x => String(x || "").toLowerCase().includes(q)); };
@@ -1499,6 +1513,7 @@ function renderSales0(){
   if (!d || d.connected === false || d.error){ box.innerHTML = ""; return; }
   if (d.kind === "sales") return renderSalesMain(d, box);
   if (d.kind === "stock") return renderStock(d, box);
+  if (d.kind === "prod") return renderProd(d, box);
   if (d.kind === "debts") return renderDebts(d, box);
   if (d.kind === "shops") return shopSel ? renderShop(d, box) : renderShops(d, box);
   if (d.kind === "exp"){
@@ -1806,7 +1821,114 @@ function renderStock(d, box){
         <td class="num">${qty(p.sold7)} ${esc(p.unit)}</td>
         <td><div class="chips">${p.shops.filter(s => s.name).map(s => `<span class="pill p-term">${esc(s.name)}: ${qty(s.qty)}</span>`).join("") || '<span class="muted">—</span>'}</div></td></tr>`).join("")
         || `<tr class="empty"><td colspan="5">${d.small_left ? "Qidiruvga mos mahsulot yo'q" : "Kam qolgan mahsulot yo'q ✓"}</td></tr>`}
+    </tbody></table></div></div>
+    <div id="stPlus">${d.plus ? "" : `<div class="secttl">Sotilmay yotgan tovarlar · ko'chirish takliflari</div><div class="card pad muted" style="font-size:13px">${d.plusErr ? esc(d.plusErr) : "Oxirgi 90 kunlik savdo yuklanmoqda… (birinchi marta 1–2 daqiqa)"}</div>`}</div>`;
+  if (d.plus) renderStockPlus(d.plus, $("stPlus"));
+}
+/* --- ombor: sotilmay yotgan tovarlar va do'konlar orasida ko'chirish */
+let stBucket = "30";
+async function stockExtras(ok){
+  let p = null, err = "";
+  try{ p = await j("/api/sales/stockplus"); if (p.error){ err = p.error; p = null; } }catch(e){ err = "Yuklab bo'lmadi"; }
+  if (!ok()) return;
+  SD.plus = p; SD.plusErr = err; renderSales();
+}
+const daysAgo = n => n >= 90 ? "90+ kun" : `${n} kun`;
+function renderStockPlus(P, box){
+  const B = P.buckets, lim = 200;
+  const dead = P.dead.filter(r => r.idle >= +stBucket && qm(r.name, r.sku, r.shop, r.supplier));
+  const card = (k, lbl, col) => `<div class="card stat pick${stBucket === k ? " on" : ""}" data-b="${k}" style="color:var(${col})" tabindex="0" role="button">
+      <div class="l">${lbl}</div><div class="v sm">${short(B[k].value)}<small>so'm</small></div>
+      <div class="sub" style="margin-top:6px"><b>${sum(B[k].count)}</b> ta tovar · ${qty(B[k].qty)} dona · sotuv narxida ${short(B[k].retail)}</div></div>`;
+  const lastTxt = r => r.last ? `${ddmm(r.last)}<small>${daysAgo(r.idle)} oldin</small>` : `<span class="muted">sotilmagan</span><small>${r.new ? `qo'shilganiga ${r.idle} kun` : "90 kundan beri"}</small>`;
+  const moves = P.moves.filter(m => qm(m.name, m.sku, m.from, m.to));
+  const rate = v => v >= 1 ? `kuniga ~${qty(Math.round(v * 10) / 10)}` : `oyiga ~${qty(Math.round(v * 30))}`;
+  box.innerHTML = `
+    <div class="secttl">Sotilmay yotgan tovarlar</div>
+    <p class="anote">Do'konda qoldig'i bor, lekin shuncha kundan beri bitta ham sotilmagan tovarlar. Ularga qancha pul bog'lanib qolgani tannarxda ko'rsatilgan. Hisob oxirgi 90 kunlik savdo bo'yicha.</p>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+      ${card("30", "30+ kun sotilmagan", "--orange")}${card("60", "60+ kun sotilmagan", "--red")}${card("90", "90+ kun sotilmagan", "--red")}
+    </div>
+    <div class="chips" style="margin:0 2px 12px">${P.shop_dead.map(s => `<span class="pill p-term">${esc(s.name)}: ${sum(s.count)} ta · ${short(s.value)}</span>`).join("")}</div>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar</th><th>Do'kon</th><th>Qoldiq</th><th>Tannarxda</th><th>Oxirgi sotuv</th><th>Yetkazib beruvchi</th></tr></thead><tbody>
+      ${dead.slice(0, lim).map(r => `<tr><td>${esc(r.name)}<small class="muted">${esc(r.sku)}</small></td><td>${tpill(r.shop)}</td>
+        <td class="num">${qty(r.qty)} ${esc(r.unit)}</td><td class="num strong">${sum(r.value)}<small>so'm</small></td>
+        <td class="num">${lastTxt(r)}</td><td class="muted">${esc(r.supplier)}</td></tr>`).join("")
+        || `<tr class="empty"><td colspan="6">${P.dead.length ? "Qidiruvga mos tovar yo'q" : "Sotilmay yotgan tovar yo'q ✓"}</td></tr>`}
+    </tbody></table></div>${dead.length > lim ? `<div class="moreline">Eng qimmat ${lim} tasi ko'rsatildi, jami ${sum(dead.length)} ta. Qidiruv orqali do'kon yoki yetkazib beruvchi bo'yicha toraytiring.</div>` : ""}</div>
+
+    <div class="secttl">Do'konlar orasida ko'chirish taklifi</div>
+    <p class="anote">Bir do'konda tovar 3 kunga ham yetmaydi (yoki tugagan), boshqasida esa bir oylik savdosidan ortiq turibdi. Ko'chirish soni 2 haftalik ehtiyojga qarab hisoblangan. Jami <b>${sum(P.moves_total)}</b> ta taklif.</p>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar</th><th>Qayerdan</th><th>Qayerga</th><th>Ko'chirish</th><th>Tannarxda</th></tr></thead><tbody>
+      ${moves.slice(0, lim).map(m => `<tr><td>${esc(m.name)}<small class="muted">${esc(m.sku)}</small></td>
+        <td>${tpill(m.from)}<small>${qty(m.from_qty)} ${esc(m.unit)} bor · ${rate(m.from_rate)}</small></td>
+        <td>${tpill(m.to)}<small style="color:${m.to_qty <= 0 ? "var(--red)" : "var(--orange)"}">${m.to_qty <= 0 ? "tugagan" : qty(m.to_qty) + " " + esc(m.unit) + " qoldi"} · ${rate(m.to_rate)}</small></td>
+        <td class="num strong">${qty(m.qty)} ${esc(m.unit)}</td><td class="num">${sum(m.value)}<small>so'm</small></td></tr>`).join("")
+        || `<tr class="empty"><td colspan="5">${P.moves.length ? "Qidiruvga mos tovar yo'q" : "Hozircha ko'chirish kerak emas ✓"}</td></tr>`}
+    </tbody></table></div>${moves.length > lim ? `<div class="moreline">Eng shoshilinch ${lim} tasi ko'rsatildi, jami ${sum(moves.length)} ta.</div>` : ""}</div>`;
+  box.querySelectorAll("[data-b]").forEach(el => { const go = () => { stBucket = el.dataset.b; renderSales(); };
+    el.onclick = go; el.onkeydown = ev => { if (ev.key === "Enter") go(); }; });
+}
+/* --- tovarlar: ABC, qaytarishlar, yetkazib beruvchilar, birga sotiladigan tovarlar */
+let prodShop = "", prodCls = "A";
+const pc1 = v => v == null ? "—" : (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + "%";
+function renderProd(d, box){
+  const A = d.abc, lim = 200, rng = `${ddmm(d.from)} — ${ddmm(d.to)}`;
+  const rows = d.rows.filter(r => r.cls === prodCls && qm(r.name, r.sku, r.supplier));
+  const card = (k, lbl, col) => `<div class="card stat pick${prodCls === k ? " on" : ""}" data-c="${k}" style="color:var(${col})" tabindex="0" role="button">
+      <div class="l">${lbl}</div><div class="v sm">${sum(A[k].count)}<small>tovar</small></div>
+      <div class="sub" style="margin-top:6px">savdoning <b>${pc1(A[k].share)}</b> · ${short(A[k].sum)} · foyda ${short(A[k].profit)}<br>qoldiq tannarxda ${short(A[k].stock)}</div></div>`;
+  const aShare = d.products ? A.A.count / d.products : 0;
+  const rs = d.ret_shops.filter(r => qm(r.name)), rp = d.ret_products.filter(r => qm(r.name, r.sku));
+  const sups = d.suppliers.filter(r => qm(r.name)), bk = d.basket.filter(r => qm(r.a, r.b));
+  const smax = Math.max(1e-9, ...d.suppliers.map(s => s.share));
+  const bad = v => v != null && v > .03 ? ' style="color:var(--red)"' : "";
+  box.innerHTML = `
+    <div class="pshopbar"><select class="sel" id="prShop"><option value="">Hamma do'konlar</option>${d.shops.map(n => `<option value="${esc(n)}" ${n === prodShop ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      <span class="muted" style="font-size:13px">${esc(rng)} · ${sum(d.checks)} chek</span></div>
+
+    <div class="secttl">ABC tahlili</div>
+    <p class="anote">${d.products ? `Sotilgan <b>${sum(d.products)}</b> ta tovardan <b>${sum(A.A.count)}</b> tasi (${pc1(aShare)}) savdoning 80% ini beradi — bular A. Keyingi 15% B, oxirgi 5% C. Ro'yxatni ko'rish uchun kartani bosing.` : "Bu davrda savdo yo'q."}</p>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)">${card("A", "A — asosiy tovarlar", "--green")}${card("B", "B — o'rtacha", "--orange")}${card("C", "C — kam sotiladi", "--teal")}</div>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>#</th><th>Tovar</th><th></th><th>Sof savdo</th><th>Ulushi</th><th>Jamg'arma</th><th>Sotildi</th><th>Foyda</th><th>Marja</th><th>Qoldiq</th></tr></thead><tbody>
+      ${rows.slice(0, lim).map(r => `<tr><td class="num muted">${r.rank}</td><td>${esc(r.name)}<small class="muted">${esc(r.sku)}${r.supplier ? " · " + esc(r.supplier) : ""}</small></td>
+        <td><span class="abc ${r.cls}">${r.cls}</span></td><td class="num strong">${sum(r.sum)}</td><td class="num">${pc1(r.share)}</td><td class="num muted">${pc1(r.cum)}</td>
+        <td class="num">${qty(r.qty)} ${esc(r.unit)}</td><td class="num">${r.profit == null ? "—" : sum(r.profit)}</td><td class="num">${pc1(r.margin)}</td>
+        <td class="num"${r.stock <= 0 && r.cls === "A" ? ' style="color:var(--red)"' : ""}>${qty(r.stock)}</td></tr>`).join("")
+        || `<tr class="empty"><td colspan="10">${d.products ? "Qidiruvga mos tovar yo'q" : "Savdo yo'q"}</td></tr>`}
+    </tbody></table></div>${rows.length > lim ? `<div class="moreline">Birinchi ${lim} tasi ko'rsatildi, jami ${sum(rows.length)} ta. Qidiruv bilan toraytiring.</div>` : ""}</div>
+
+    <div class="secttl">Qaytarish ulushi</div>
+    <p class="anote">Sotilgan donaga nisbatan qaytgan dona. 3% dan yuqorisi qizil.</p>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Do'kon</th><th>Sotildi</th><th>Qaytdi</th><th>Ulushi</th><th>Qaytarish summasi</th><th>Savdoga nisbatan</th></tr></thead><tbody>
+      ${rs.map(r => `<tr><td>${tpill(r.name)}</td><td class="num">${qty(r.sold)}</td><td class="num">${qty(r.ret)}</td><td class="num strong"${bad(r.rate)}>${pc1(r.rate)}</td>
+        <td class="num">${sum(r.ret_sum)}<small>so'm</small></td><td class="num"${bad(r.sum_rate)}>${pc1(r.sum_rate)}</td></tr>`).join("") || '<tr class="empty"><td colspan="6">—</td></tr>'}
+    </tbody></table></div></div>
+    <div class="card tablecard" style="margin-top:12px"><div class="tablewrap"><table><thead><tr><th>Ko'p qaytgan tovarlar</th><th>Sotildi</th><th>Qaytdi</th><th>Ulushi</th><th>Summa</th><th>Qaysi do'konda</th></tr></thead><tbody>
+      ${rp.slice(0, 100).map(r => `<tr><td>${esc(r.name)}<small class="muted">${esc(r.sku)}</small></td><td class="num">${qty(r.sold)}</td><td class="num">${qty(r.ret)} ${esc(r.unit)}</td>
+        <td class="num strong"${bad(r.rate)}>${pc1(r.rate)}</td><td class="num">${sum(r.ret_sum)}<small>so'm</small></td>
+        <td><div class="chips">${r.shops.map(([n, q]) => `<span class="pill p-term">${esc(n)}: ${qty(q)}</span>`).join("")}</div></td></tr>`).join("")
+        || `<tr class="empty"><td colspan="6">${d.ret_products.length ? "Qidiruvga mos tovar yo'q" : "Bu davrda qaytarish yo'q ✓"}</td></tr>`}
+    </tbody></table></div></div>
+
+    <div class="secttl">Yetkazib beruvchilar</div>
+    <p class="anote">Tovar BILLZ'da qaysi yetkazib beruvchiga biriktirilgan bo'lsa, shunga yoziladi. Foyda va marja hozirgi tannarx bo'yicha (taxminiy).</p>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Yetkazib beruvchi</th><th>Sotilgan turlar</th><th>Sof savdo</th><th>Ulushi</th><th>Foyda</th><th>Marja</th><th>Qoldiq (tannarxda)</th></tr></thead><tbody>
+      ${sups.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="num">${sum(r.products)}</td><td class="num strong">${sum(r.sum)}</td>
+        <td><div class="share"><div class="tr"><i style="width:${r.share / smax * 100}%"></i></div><small class="muted">${pc1(r.share)}</small></div></td>
+        <td class="num">${r.profit == null ? "—" : sum(r.profit)}</td><td class="num">${pc1(r.margin)}</td><td class="num">${sum(r.stock)}<small>${sum(r.stock_items)} ta</small></td></tr>`).join("")
+        || '<tr class="empty"><td colspan="7">—</td></tr>'}
+    </tbody></table></div></div>
+
+    <div class="secttl">Birga sotiladigan tovarlar</div>
+    <p class="anote">Bitta chekda tez-tez birga olinadigan juftliklar. «A → B» — A ni olganlarning necha foizi B ni ham olgan. Yonma-yon qo'yish yoki to'plam qilish uchun.</p>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar A</th><th>Tovar B</th><th>Birga (chek)</th><th>A → B</th><th>B → A</th></tr></thead><tbody>
+      ${bk.map(r => `<tr><td>${esc(r.a)}</td><td>${esc(r.b)}</td><td class="num strong">${sum(r.n)}</td><td class="num">${pc1(r.ab)}</td><td class="num">${pc1(r.ba)}</td></tr>`).join("")
+        || `<tr class="empty"><td colspan="5">${d.basket.length ? "Qidiruvga mos juftlik yo'q" : "Hali yetarli ma'lumot yo'q — uzunroq davr tanlang"}</td></tr>`}
     </tbody></table></div></div>`;
+  box.querySelectorAll("[data-c]").forEach(el => { const go = () => { prodCls = el.dataset.c; renderSales(); };
+    el.onclick = go; el.onkeydown = ev => { if (ev.key === "Enter") go(); }; });
+  $("prShop").onchange = () => { prodShop = $("prShop").value; loadSales(); };
 }
 function renderDebts(d, box){
   const rows = d.rows.filter(r => qm(r.name, r.phone, r.shop));
