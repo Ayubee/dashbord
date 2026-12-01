@@ -2926,12 +2926,26 @@ def stock_plus():
         dead.sort(key=lambda r: -r["value"])
 
         # 2) do'konlar orasida ko'chirish: birida tugayapti (3 kunga yetmaydi), boshqasida oylik ehtiyojdan ortiq
-        by_pid = {}
+        # 3) SalesDoc ombori (sklad) — ulangan bo'lsa
+        sk, sk_un, sk_info, sk_err = {}, [], None, None
+        if sd_cfg()["username"]:
+            try:
+                sk, sk_un, sk_info = sklad_match(P)
+            except SalesDocError as e:
+                sk_err = str(e)
+        SKLAD = "__sklad__"
+        sname0 = sname
+        sname = lambda sid: "Sklad (SalesDoc)" if sid == SKLAD else sname0(sid)
+
+        by_pid, cost_any = {}, {}
         for (sid, pid), q in stock.items():
             by_pid.setdefault(pid, {})[sid] = q
+        for (sid, pid), v in price.items():
+            if v[0] and pid not in cost_any:
+                cost_any[pid] = v[0]
         moves = []
         for pid, shops in by_pid.items():
-            if len(shops) < 2:
+            if len(shops) < 2 and not (sk.get(pid) or {}).get("avail", 0) >= 1:
                 continue
             needs, extra = [], []
             for sid, q in shops.items():
@@ -2943,10 +2957,13 @@ def stock_plus():
                 sur = math.floor(q - math.ceil(rate * 30))
                 if sur >= 1:
                     extra.append([sid, sur, q, rate])
+            extra.sort(key=lambda x: -x[1])
+            sa = (sk.get(pid) or {}).get("avail", 0)
+            if sa >= 1:
+                extra.insert(0, [SKLAD, math.floor(sa), sa, 0])     # avval skladdan
             if not needs or not extra:
                 continue
             needs.sort(key=lambda x: -x[3])
-            extra.sort(key=lambda x: -x[1])
             for n in needs:
                 for e in extra:
                     if n[1] < 1:
@@ -2957,13 +2974,36 @@ def stock_plus():
                     n[1] -= m
                     e[1] -= m
                     cost = price.get((e[0], pid), (0, 0))[0]
-                    moves.append({"name": pname(pid), "sku": psku(pid), "unit": _unit(P.get(pid)),
+                    if e[0] == SKLAD:     # skladning narxi yo'q — do'konlardagi tannarx
+                        cost = cost_any.get(pid, 0)
+                    moves.append({"sklad": e[0] == SKLAD, "name": pname(pid), "sku": psku(pid), "unit": _unit(P.get(pid)),
                                   "from": sname(e[0]), "from_qty": e[2], "from_rate": round(e[3], 2),
                                   "to": sname(n[0]), "to_qty": n[2], "to_rate": round(n[3], 2),
                                   "to_days": round(max(n[2], 0) / n[3], 1) if n[3] else None,
                                   "qty": m, "value": m * cost})
         moves.sort(key=lambda r: (r["to_days"] if r["to_days"] is not None else 99, -r["to_rate"]))
-        return {"connected": True, "buckets": buckets, "dead": dead[:1500], "dead_total": len(dead),
+
+        sklad = None
+        if sk_info or sk_err:
+            rows = []
+            for pid, o in sk.items():
+                ps = by_pid.get(pid) or {}
+                shops_q = sorted(((sname0(s_), q) for s_, q in ps.items() if q), key=lambda x: -x[1])
+                rate = sum(s30.get((s_, pid), 0) for s_ in ps) / 30
+                sq = sum(max(q, 0) for _, q in shops_q)
+                cost = cost_any.get(pid, 0)
+                rows.append({"name": pname(pid), "sku": psku(pid), "unit": _unit(P.get(pid)), "qty": o["qty"],
+                             "reserved": o["reserved"], "avail": o["avail"], "by": o["by"],
+                             "sd_name": o["sd_names"][0] if o["sd_names"] else "", "shops": shops_q, "shops_qty": sq,
+                             "rate": round(rate, 2), "shop_days": round(sq / rate, 1) if rate else None,
+                             "all_days": round((sq + max(o["avail"], 0)) / rate, 1) if rate else None,
+                             "value": max(o["qty"], 0) * cost})
+            rows.sort(key=lambda r: (r["shop_days"] if r["shop_days"] is not None else 10 ** 6, -r["rate"], -r["avail"]))
+            sklad = {"error": sk_err, **(sk_info or {}), "rows": rows[:1500], "rows_total": len(rows),
+                     "qty": sum(max(r["qty"], 0) for r in rows), "value": sum(r["value"] for r in rows),
+                     "unmatched": sorted(sk_un, key=lambda r: -r["qty"])[:300], "unmatched_total": len(sk_un),
+                     "unmatched_qty": sum(max(r["qty"], 0) for r in sk_un)}
+        return {"connected": True, "sklad": sklad, "buckets": buckets, "dead": dead[:1500], "dead_total": len(dead),
                 "shop_dead": [{"name": k, **v} for k, v in sorted(shop_dead.items(), key=lambda kv: -kv[1]["value"])],
                 "moves": moves[:500], "moves_total": len(moves),
                 "since": days[0], "fetched": fmt_time(now_local())}
@@ -3453,8 +3493,10 @@ def sd_cfg():
     return c
 
 
-def _sd_http(host, method, path, form=None, cookies=None, timeout=60):
-    hdr = {"User-Agent": SD_UA, "Accept": "text/html,*/*"}
+def _sd_http(host, method, path, form=None, cookies=None, timeout=60, xhr=False):
+    hdr = {"User-Agent": SD_UA, "Accept": "application/json, text/plain, */*" if xhr else "text/html,*/*"}
+    if xhr:
+        hdr["X-Requested-With"] = "XMLHttpRequest"
     data = None
     if form is not None:
         from urllib.parse import urlencode
@@ -3609,6 +3651,119 @@ def sd_fetch(d1, d2):
                 return sd_parse(page)
             SD_SESS["cookies"] = {}  # sessiya eskirgan — qayta kiramiz
         raise SalesDocError(f"SalesDoc rasxodlar sahifasini bermadi (HTTP {st}).")
+
+
+def sd_get(path, what, xhr=False, timeout=120):
+    """SalesDoc sahifasi yoki JSON (faqat o'qish). Sessiya eskirgan bo'lsa bir marta qayta kiradi."""
+    c = sd_cfg()
+    if not c["username"]:
+        raise SalesDocError("SalesDoc ulanmagan. Sozlamalar → SalesDoc bo'limida login/parolni kiriting.")
+    with SD_LOCK:
+        if SD_SESS["user"] != c["username"] or SD_SESS["host"] != c["host"]:
+            SD_SESS.update(cookies={}, user=c["username"], host=c["host"])
+        st = 0
+        for attempt in range(2):
+            if not SD_SESS["cookies"]:
+                SD_SESS["cookies"] = sd_login(c["host"], c["username"], c["password"])
+            st, loc, ck, page = _sd_http(c["host"], "GET", path, cookies=SD_SESS["cookies"], timeout=timeout, xhr=xhr)
+            if st == 200 and not _sd_is_login(page):
+                return page
+            if st in (403, 404):
+                break
+            SD_SESS["cookies"] = {}
+        raise SalesDocError(f"SalesDoc {what} bermadi (HTTP {st})" + (" — bu foydalanuvchiga ruxsat yo'q bo'lishi mumkin." if st == 403 else "."))
+
+
+def _norm_pname(s):
+    s = (s or "").lower().replace("ё", "е")
+    for a in "ʻ’`ʼ‘":
+        s = s.replace(a, "'")
+    return re.sub(r"[^0-9a-zа-яўқғҳ]+", "", s)
+
+
+def _norm_bc(s):
+    s = re.sub(r"\D", "", str(s or "")).lstrip("0")
+    return s if len(s) >= 6 else ""
+
+
+def sd_stock():
+    """SalesDoc omboridagi qoldiq (tovar bo'yicha): haqiqiy qoldiq, yangi buyurtmalarga band, sotish mumkin + shtrix-kod."""
+    def load():
+        p = _SdTables()
+        p.feed(sd_get("/stock/stock/detail", "ombor qoldig'ini"))
+        tab = next((t for t in p.tables if "Ид" in t["head"]
+                    and any(h.startswith("Фактический остаток") for h in t["head"])), None)
+        if not tab:
+            raise SalesDocError("SalesDoc ombor qoldig'i jadvali topilmadi (sahifa tuzilishi o'zgargan bo'lishi mumkin).")
+        H = tab["head"]
+        ix = lambda pre: next((i for i, h in enumerate(H) if h.startswith(pre)), None)
+        i0, iid, iname = ix("#"), ix("Ид"), ix("Название")
+        ifact, inew, iav = ix("Фактический остаток"), ix("Новые заявки"), ix("Доступно")
+        cat = {}
+        try:
+            raw = json.loads(sd_get("/settings/api/get-products", "tovarlar ro'yxatini", xhr=True))
+            rows = list(raw.values()) if isinstance(raw, dict) else list(raw)
+            h = rows[0]
+            ci, cn = h.index("id"), h.index("name")
+            cbs = [h.index(k) for k in ("barcode", "piece_barcode", "gtin", "block_barcode", "box_barcode") if k in h]
+            for r in rows[1:]:
+                cat[str(r[ci])] = (r[cn] or "", [r[i] for i in cbs if r[i]])
+        except (SalesDocError, ValueError, IndexError, TypeError, AttributeError):
+            pass
+        items = []
+        for r in tab["rows"]:
+            c = r["cells"]
+            if ifact is None or len(c) <= ifact or c[ifact] == "" or (i0 is not None and c[i0].strip()):
+                continue                      # kategoriya qatori (raqamlangan) — jami, tovar emas
+            sid = c[iid] if iid is not None and iid < len(c) else ""
+            if cat and sid not in cat:
+                continue
+            fact = _sd_num(c[ifact])
+            new = _sd_num(c[inew]) if inew is not None and inew < len(c) else 0
+            av = _sd_num(c[iav]) if iav is not None and iav < len(c) else fact - new
+            if not (fact or av):
+                continue
+            name = (c[iname] if iname is not None and iname < len(c) else "") or cat.get(sid, ("", []))[0]
+            items.append({"id": sid, "name": name, "qty": fact, "reserved": new, "avail": av,
+                          "barcodes": [str(b) for b in cat.get(sid, ("", []))[1]]})
+        return {"items": items, "barcodes": bool(cat), "fetched": fmt_time(now_local())}
+    return billz_cached(("sdstock",), load, ttl=600)
+
+
+def sklad_match(P):
+    """SalesDoc ombori qoldig'ini BILLZ tovarlariga bog'laydi: avval shtrix-kod, keyin aynan bir xil nom.
+    -> ({billz_id: {...}}, [bog'lanmaganlar], ma'lumot)"""
+    sd = sd_stock()
+    by_bc, by_name = {}, {}
+    for pid, p in P.items():
+        for b in [p.get("barcode")] + list(p.get("additional_barcodes") or []):
+            nb = _norm_bc(b)
+            if nb:
+                by_bc.setdefault(nb, pid)
+        nn = _norm_pname(p.get("name"))
+        if nn:
+            by_name.setdefault(nn, []).append(pid)
+    out, un, how = {}, [], {"shtrix-kod": 0, "nomi": 0}
+    for it in sd["items"]:
+        pid, h = None, None
+        nb = next((n for n in map(_norm_bc, it["barcodes"]) if n in by_bc), None)
+        if nb:
+            pid, h = by_bc[nb], "shtrix-kod"
+        else:
+            c = by_name.get(_norm_pname(it["name"])) or []
+            if c:
+                pid, h = c[0], "nomi"
+        if not pid:
+            un.append({**it, "barcode": ", ".join(it["barcodes"][:2])})
+            continue
+        how[h] += 1
+        o = out.setdefault(pid, {"qty": 0, "reserved": 0, "avail": 0, "sd_names": [], "by": h})
+        o["qty"] += it["qty"]
+        o["reserved"] += it["reserved"]
+        o["avail"] += it["avail"]
+        o["sd_names"].append(it["name"])
+    return out, un, {"items": len(sd["items"]), "matched": len(sd["items"]) - len(un), "how": how,
+                     "barcodes": sd["barcodes"], "fetched": sd["fetched"]}
 
 
 def sd_store(d1, d2, rows):
