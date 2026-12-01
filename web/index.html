@@ -712,10 +712,10 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
       </div>
 
       <div class="stats" id="dayStats">
-        <div class="card stat" style="color:var(--teal)"><div class="l">Keldi</div><div class="v" id="sCame">0 / 0</div><div class="bar"><b id="bCame"></b></div></div>
-        <div class="card stat" style="color:var(--orange)"><div class="l" id="lateLbl">Kechikdi</div><div class="v" id="sLate">0</div><div class="bar"><b id="bLate"></b></div></div>
-        <div class="card stat" style="color:var(--red)"><div class="l" id="absLbl">Kelmadi</div><div class="v" id="sAbsent">0</div><div class="bar"><b id="bAbsent"></b></div></div>
-        <div class="card stat" style="color:var(--green)"><div class="l">Hozir ishda</div><div class="v" id="sInside">0</div><div class="bar"><b id="bInside"></b></div></div>
+        <div class="card stat pick" data-df="came" role="button" tabindex="0" title="Faqat kelganlarni ko'rsatish" style="color:var(--teal)"><div class="l">Keldi</div><div class="v" id="sCame">0 / 0</div><div class="bar"><b id="bCame"></b></div></div>
+        <div class="card stat pick" data-df="late" role="button" tabindex="0" title="Faqat kechikkanlarni ko'rsatish" style="color:var(--orange)"><div class="l" id="lateLbl">Kechikdi</div><div class="v" id="sLate">0</div><div class="bar"><b id="bLate"></b></div></div>
+        <div class="card stat pick" data-df="absent" role="button" tabindex="0" title="Faqat kelmaganlarni ko'rsatish" style="color:var(--red)"><div class="l" id="absLbl">Kelmadi</div><div class="v" id="sAbsent">0</div><div class="bar"><b id="bAbsent"></b></div></div>
+        <div class="card stat pick" data-df="inside" role="button" tabindex="0" title="Faqat hozir ishdagilarni ko'rsatish" style="color:var(--green)"><div class="l">Hozir ishda</div><div class="v" id="sInside">0</div><div class="bar"><b id="bInside"></b></div></div>
       </div>
 
       <div class="card tablecard"><div class="tablewrap" id="tableWrap"></div></div>
@@ -1378,6 +1378,19 @@ function absPill(r, dt){
   return `<span class="pill p-abs">✕ Kelmadi</span>`;
 }
 const match = r => { const q = $("q").value.trim().toLowerCase(); return !q || [r.name, r.code, r.dept].some(v => String(v||"").toLowerCase().includes(q)); };
+// kartochka bosilsa — jadval filtrlanadi; qayta bosilsa — hammasi
+let dayF = "";
+const DAYF = {
+  came:   {label: "Kelganlar",        row: () => true,          absent: false},
+  late:   {label: "Kechikkanlar",     row: r => r.late_min > 0, absent: false},
+  absent: {label: "Kelmaganlar",      row: () => false,         absent: true},
+  inside: {label: "Hozir ishdagilar", row: r => r.inside,       absent: false},
+};
+function setDayF(f){ dayF = dayF === f ? "" : f; renderDay(); }
+document.querySelectorAll("[data-df]").forEach(c => {
+  c.onclick = () => setDayF(c.dataset.df);
+  c.onkeydown = e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); setDayF(c.dataset.df); } };
+});
 function renderDay(){
   const d = data; if (!d || !d.stats) return;   // oy rejimiga o'tilgan-u, oylik javob hali kelmagan — eski jadvalga tegilmaydi
   const s = d.stats, pct = v => s.total ? Math.round(v / s.total * 100) + "%" : "0%";
@@ -1387,18 +1400,26 @@ function renderDay(){
   if (dt) $("dayBanner").innerHTML = `<span>${dt.kind === "holiday" ? "🎉 <b>Bayram</b>" : "🌿 <b>Dam olish kuni</b>"}${dt.name ? " — " + esc(dt.name) : ""}. Kelmaganlar hisobga olinmaydi.</span>`;
   $("absLbl").textContent = dt ? "Kelmadi (dam olish)" : s.excused ? `Kelmadi · ${s.excused} sababli` : "Kelmadi";
   $("bCame").style.width = pct(s.came); $("bLate").style.width = pct(s.late); $("bAbsent").style.width = pct(s.absent); $("bInside").style.width = pct(s.inside);
+  document.querySelectorAll("[data-df]").forEach(c => { c.classList.toggle("on", c.dataset.df === dayF); c.setAttribute("aria-pressed", c.dataset.df === dayF); });
+  const F = DAYF[dayF];
   const rows = [];
-  d.rows.filter(match).forEach(r => rows.push(`<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">
+  d.rows.filter(match).filter(r => !F || F.row(r)).forEach(r => rows.push(`<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">
     <td>${who(r)}</td><td>${esc(r.dept) || '<span class="muted">—</span>'}</td>
     <td class="num strong">${hm(r.first_in)}<small>${esc(r.first_term)}</small></td>
     <td class="num">${r.inside ? "—" : (hm(r.last_out) || "—")}${!r.inside && r.out_next_day ? `<sup class="nd" title="Ertasi kuni chiqqan">+1</sup>` : ""}${!r.inside && r.last_out_term ? `<small>${esc(r.last_out_term)}</small>` : ""}</td>
     <td class="num">${hmm(r.worked_min)}</td><td>${statusPills(r)}</td>
     <td><div class="chips">${r.terminals.map(tpill).join("")}</div></td>
     <td class="num">${r.count}</td><td style="text-align:right">${eyeBtn}</td></tr>`));
-  d.absent.filter(match).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
+  d.absent.filter(match).filter(() => !F || F.absent).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
     <td>${absPill(r, dt)}</td><td>—</td><td class="num">0</td><td></td></tr>`));
   $("tableWrap").innerHTML = `<table><thead><tr><th>Xodim</th><th>Bo'lim</th><th>Keldi</th><th>Ketdi</th><th>Ishladi</th><th>Holat</th><th>Terminal</th><th>O'tishlar</th><th></th></tr></thead>
-    <tbody>${rows.join("") || `<tr class="empty"><td colspan="9">Bu kunga ma'lumot yo'q</td></tr>`}</tbody></table>`;
+    <tbody>${rows.join("") || `<tr class="empty"><td colspan="9">${F ? `${F.label}: hech kim yo'q` : "Bu kunga ma'lumot yo'q"}</td></tr>`}</tbody></table>`;
+  if (F){
+    const n = document.createElement("div"); n.className = "banner"; n.style.marginBottom = "12px";
+    n.innerHTML = `<span>Faqat <b>${F.label.toLowerCase()}</b> ko'rsatilmoqda (${rows.length}) — <a class="link">hammasini ko'rsatish</a></span>`;
+    n.querySelector("a").onclick = () => setDayF("");
+    $("tableWrap").prepend(n);
+  }
   $("tableWrap").querySelectorAll("tr.row,tr.absent[data-key]").forEach(tr => tr.onclick = () => openPerson(tr.dataset.key, tr.dataset.name, d.date));
 }
 
