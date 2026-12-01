@@ -1350,6 +1350,113 @@ def export_csv(d1, d2, tid=None):
     return out.getvalue().encode("utf-8")
 
 
+WEEKDAYS_UZ = ("Dushanba", "Seshanba", "Chorshanba", "Payshanba", "Juma", "Shanba", "Yakshanba")
+
+
+def export_xlsx(d1, d2, tid=None):
+    """Davomat .xlsx: har kuni har bir xodim keldi/kelmadi, xodim bo'yicha jami va kunlar jadvali."""
+    try:
+        a, b = date.fromisoformat(d1), date.fromisoformat(d2)
+    except (TypeError, ValueError):
+        return None, "Sanalarni to'g'ri tanlang"
+    today = now_local().date()
+    b = min(b, today)
+    if b < a:
+        return None, "Kelajakdagi kun uchun hisobot yo'q"
+    if (b - a).days > 92:
+        return None, "Davr juda uzun — ko'pi bilan 93 kun (3 oy)"
+    d1, d2 = a.isoformat(), b.isoformat()
+    ctx = make_ctx()
+    wg = work_groups(d1, d2, ctx, tid)
+    cal, absn = cal_days(d1, d2), absences_in(d1, d2)
+    hm = lambda m: f"{m // 60}:{m % 60:02d}"
+    rows, people, grid, days = [], {}, {}, []
+    person = lambda pp: people.setdefault(pp["key"], {"p": pp, "work": 0, "came": 0, "abs": 0, "exc": 0, "unx": 0,
+                                                      "late_n": 0, "late": 0, "min": 0})
+    x = a
+    while x <= b:
+        ds = x.isoformat()
+        days.append(ds)
+        s = day_summary(ds, tid, ctx, wg.get(ds, {}), cal, absn)
+        dt = s["day_type"]
+        dtxt = (CAL_KINDS[dt["kind"]] + (": " + dt["name"] if dt["name"] else "")) if dt else "Ish kuni"
+        wd = WEEKDAYS_UZ[x.weekday()]
+        for r in s["rows"]:
+            p = person(r)
+            p["came"] += 1
+            p["min"] += r["worked_min"]
+            if r["late_min"]:
+                p["late_n"] += 1
+                p["late"] += r["late_min"]
+            if not dt:
+                p["work"] += 1
+            out_t = (r["last_out"][11:16] + (" (+1 kun)" if r["out_next_day"] else "")) if r["last_out"] \
+                else ("hali ishda" if r["inside"] else "")
+            rows.append([ds, wd, r["name"], r["code"], r["dept"], "Keldi", "", r["first_in"][11:16], r["first_term"],
+                         out_t, r["last_out_term"] or "", round(r["worked_min"] / 60, 2), hm(r["worked_min"]),
+                         r["late_min"] or None, ", ".join(r["terminals"]), dtxt])
+            grid[(r["key"], ds)] = r["first_in"][11:16]
+        for pp in s["absent"]:
+            if dt:
+                grid[(pp["key"], ds)] = "dam"
+                person(pp)
+                continue
+            p = person(pp)
+            ab = pp["absence"] or {}
+            if x == today and not ab:          # bugun: kun hali tugamagan
+                rows.append([ds, wd, pp["name"], pp["code"], pp["dept"], "Hali kelmagan", "", "", "", "", "", None, "",
+                             None, "", dtxt])
+                grid[(pp["key"], ds)] = "—"
+                continue
+            p["work"] += 1
+            p["abs"] += 1
+            if ab.get("kind") == "excused":
+                p["exc"] += 1
+                why, g = "Sababli" + (": " + ab["reason"] if ab.get("reason") else ""), "sababli"
+            elif ab.get("kind") == "unexcused":
+                p["unx"] += 1
+                why, g = "Sababsiz", "sababsiz"
+            else:
+                why, g = "Belgilanmagan", "kelmadi"
+            rows.append([ds, wd, pp["name"], pp["code"], pp["dept"], ("Kelmadi", "red"), why, "", "", "", "", None, "",
+                         None, "", dtxt])
+            grid[(pp["key"], ds)] = (g, "red") if g != "sababli" else g
+        x += timedelta(days=1)
+
+    order = sorted(people.values(), key=lambda v: (not v["p"].get("linked", True), (v["p"]["name"] or "").lower()))
+    summ = [[v["p"]["name"], v["p"]["code"], v["p"]["dept"], v["work"], v["came"], (v["abs"], "red") if v["abs"] else 0,
+             v["exc"], v["unx"], round(v["came"] / v["work"] * 100) if v["work"] else None,
+             v["late_n"], v["late"], round(v["min"] / 60, 2), hm(v["min"])] for v in order]
+    mat = [[v["p"]["name"], v["p"]["code"], v["p"]["dept"]] + [grid.get((v["p"]["key"], ds), "") for ds in days]
+           + [v["came"], v["abs"]] for v in order]
+    tname = next((t["name"] for t in terminals() if t["id"] == tid), "") if tid else "Hamma terminallar"
+    info = [["Davr", f"{a:%d.%m.%Y} — {b:%d.%m.%Y}"], ["Terminal", tname],
+            ["Ish boshlanishi", CFG.get("work_start", "09:00")],
+            ["Tayyorlangan", now_local().strftime("%d.%m.%Y %H:%M")], ["", ""],
+            ["Davomat", "Har kuni har bir xodim: Keldi yoki Kelmadi (sababli / sababsiz / belgilanmagan)."],
+            ["Jami", "Xodim bo'yicha: ish kunlari, kelgan va kelmagan kunlar, kechikish, ishlagan soat."],
+            ["Kunlar", "Jadval: kelgan kuni — kelgan vaqti, kelmagan kuni — sababi, dam olish/bayram — «dam», "
+                       "bugun hali kelmagan — «—»."],
+            ["", ""], ["Eslatma", "Ish kunlari — dam olish va bayram kunlarisiz. Dam olish kuni kelganlar ham «Keldi» "
+                                  "bo'lib yoziladi, lekin kelmaganlari hisoblanmaydi."]]
+    sheets = [
+        ("Davomat", [("Sana", "d", 11), ("Hafta kuni", "s", 12), ("Xodim", "s", 28), ("Tabel / ID", "s", 11),
+                     ("Bo'lim", "s", 16), ("Holat", "s", 10), ("Sabab", "s", 22), ("Keldi", "s", 8),
+                     ("Keldi (terminal)", "s", 16), ("Ketdi", "s", 14), ("Ketdi (terminal)", "s", 16),
+                     ("Ishlagan (soat)", "n", 10), ("Ishlagan (s:daq)", "s", 10), ("Kechikish (daq)", "n", 10),
+                     ("Terminallar", "s", 20), ("Kun turi", "s", 16)], rows),
+        ("Jami", [("Xodim", "s", 28), ("Tabel / ID", "s", 11), ("Bo'lim", "s", 16), ("Ish kunlari", "n", 9),
+                  ("Keldi (kun)", "n", 9), ("Kelmadi (kun)", "n", 10), ("Sababli", "n", 9), ("Sababsiz", "n", 9),
+                  ("Davomat %", "n", 10), ("Kechikkan kunlar", "n", 10), ("Kechikish jami (daq)", "n", 11),
+                  ("Ishlagan (soat)", "n", 10), ("Ishlagan (s:daq)", "s", 11)], summ),
+        ("Kunlar", [("Xodim", "s", 28), ("Tabel / ID", "s", 11), ("Bo'lim", "s", 16)]
+         + [(f"{date.fromisoformat(ds):%d.%m}", "s", 9) for ds in days]
+         + [("Keldi", "n", 7), ("Kelmadi", "n", 8)], mat),
+        ("Izoh", [(None, "s", 18), (None, "s", 90)], info),
+    ]
+    return xlsx_bytes(sheets), None
+
+
 def feed(after):
     if after <= 0:
         evs = db.q("SELECT id, terminal_id, time, date, emp, name FROM events ORDER BY time DESC, id DESC LIMIT 40")
@@ -5705,6 +5812,13 @@ class Handler(BaseHTTPRequestHandler):
                 stamp = now_local().strftime("%Y-%m-%d_%H%M")
                 return self.send(200, data, "application/zip",
                                  {"Content-Disposition": f'attachment; filename="davomat_zaxira_{stamp}.zip"',
+                                  "Cache-Control": "no-store"})
+            if p == "/api/export.xlsx":
+                data, err = export_xlsx(qs.get("from") or today, qs.get("to") or qs.get("from") or today, tid)
+                if err:
+                    return self.send(400, {"error": err})
+                return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": f'attachment; filename="davomat_{qs.get("from") or today}_{qs.get("to") or today}.xlsx"',
                                   "Cache-Control": "no-store"})
             if p == "/api/export.csv":
                 d1, d2 = qs.get("from") or today, qs.get("to") or today

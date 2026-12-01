@@ -1084,12 +1084,13 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 <!-- Excel -->
 <div class="modal" id="mReport"><div class="mbox sm">
   <div class="mhead"><h3>Excel hisobot</h3><button class="x" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 16px">Keldi/ketdi, qaysi terminal, ishlagan vaqt va kechikish CSV faylda yuklanadi (Excel'da ochiladi).</p>
+  <p class="muted" style="margin:0 0 16px">Excel (.xlsx) fayl: har kuni har bir xodim <b>keldi / kelmadi</b> (sababi bilan), kelgan va ketgan vaqti, terminal, ishlagan soat, kechikish; xodim bo'yicha jami va kunlar jadvali. Ko'pi bilan 3 oy.</p>
   <div class="row2">
     <label class="field"><span>Boshlanish</span><input type="date" id="from"></label>
     <label class="field"><span>Tugash</span><input type="date" id="to"></label>
   </div>
   <label class="field"><span>Terminal</span><select id="rTerm"><option value="">Hamma terminallar</option></select></label>
+  <div class="ferr" id="rErr"></div>
   <button class="btn full" id="exportBtn">Yuklab olish</button>
 </div></div>
 
@@ -1640,7 +1641,26 @@ function openExcel(){
   $("rTerm").value = tid; openModal("mReport");
 }
 $("btnExcel").onclick = openExcel;
-$("exportBtn").onclick = () => { const f = $("from").value || today, t = $("to").value || f, r = $("rTerm").value; location.href = `/api/export.csv?from=${f}&to=${t}${r ? "&terminal=" + r : ""}`; };
+$("exportBtn").onclick = async () => {
+  showErr("rErr", "");
+  const f = $("from").value || today, t = $("to").value || f, r = $("rTerm").value;
+  if (t < f) return showErr("rErr", "Tugash sanasi boshlanishdan oldin bo'lmasin");
+  if (f > today) return showErr("rErr", "Kelajakdagi kun uchun hisobot yo'q");
+  if ((new Date(t) - new Date(f)) / 864e5 >= 93) return showErr("rErr", "Davr juda uzun — ko'pi bilan 93 kun (3 oy)");
+  const btn = $("exportBtn"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Tayyorlanmoqda…";
+  try{
+    const res = await api(`/api/export.xlsx?from=${f}&to=${t}${r ? "&terminal=" + r : ""}`);
+    if (!res.ok || !(res.headers.get("Content-Type") || "").includes("spreadsheet")){
+      const d = await res.json().catch(() => ({})); throw new Error(d.error || ("Xato " + res.status));
+    }
+    const url = URL.createObjectURL(await res.blob()), a = document.createElement("a");
+    a.href = url; a.download = `davomat_${f}_${t}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    closeModal($("mReport")); toast("Excel fayl yuklandi");
+  }catch(e){ if (e.message !== "auth") showErr("rErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
 
 /* ================= SAVDO (BILLZ) ================= */
 let sv = "sales", per = "today", SD = null;
