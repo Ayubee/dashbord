@@ -739,6 +739,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
         <span class="muted" id="sUpd"></span>
         <button class="link" id="sRefresh">↻ Yangilash</button>
         <button class="btn ghost sm" id="sXls" type="button" title="Tanlangan sanalar bo'yicha savdo, qoldiq va qaytarishlarni Excel faylga yuklab olish">↓ Excel</button>
+        <button class="btn ghost sm" id="dXls" type="button" hidden title="Qarzdor mijozlar ro'yxatini Excel faylga yuklab olish: ism, telefon, qarz summasi, qachon olgani">↓ Excel</button>
       </div>
       <div class="banner warn" id="sErr" hidden></div>
       <div id="salesBody"></div>
@@ -1697,6 +1698,7 @@ async function loadSales(fresh){
   if (sv === "shops") return loadShops(fresh);
   $("perBox").style.display = sv === "sales" || sv === "exp" || sv === "prod" ? "contents" : "none";
   $("sXls").hidden = sv !== "sales" && sv !== "stock";
+  $("dXls").hidden = sv !== "debts";
   $("bxFilt").style.display = sv === "exp" ? "contents" : "none";
   const seq = ++salesSeq;
   $("sUpd").textContent = sv === "stock" ? "Yuklanmoqda… (ombor birinchi marta ~20 soniya)" : sv === "prod" ? "Yuklanmoqda… (birinchi marta 1–2 daqiqa)" : (sv === "sales" && $("sFrom").value !== $("sTo").value ? "Yuklanmoqda… (birinchi marta biroz vaqt oladi)" : "Yuklanmoqda…");
@@ -1872,6 +1874,22 @@ $("xlsForm").onsubmit = async ev => {
   }catch(e){ if (e.message !== "auth") showErr("xlErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
   finally{ btn.disabled = false; btn.textContent = old; }
 };
+/* ---------- qarzlar: Excel eksport */
+$("dXls").onclick = async () => {
+  const btn = $("dXls"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Tayyorlanmoqda…";
+  try{
+    const r = await api("/api/sales/debts.xlsx");
+    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
+      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
+    }
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = `qarzdorliklar_${today}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast("Excel fayl yuklandi");
+  }catch(e){ if (e.message !== "auth") toast(e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
 async function salesExtras(ok, f, t, shop){
   const sq = shop ? "&shop=" + encodeURIComponent(shop) : "";
   const [c, p] = await Promise.all([j(`/api/sales/compare?from=${f}&to=${t}${sq}`).catch(() => null),
@@ -1944,7 +1962,7 @@ function payMix(ps, total){
 }
 let shopSeq = 0;
 async function loadShops(fresh){
-  $("perBox").style.display = "contents"; $("sXls").hidden = false;
+  $("perBox").style.display = "contents"; $("sXls").hidden = false; $("dXls").hidden = true;
   $("bxFilt").style.display = shopSel ? "contents" : "none";
   const seq = ++shopSeq, f = $("sFrom").value, t = $("sTo").value;
   $("sUpd").textContent = "Yuklanmoqda…";
