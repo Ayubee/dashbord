@@ -2430,7 +2430,9 @@ def sales_plan_save(b):
 # ---------------------------------------------------------- savdo: Excel eksport (kunlik tovarlar, qoldiq, qaytarish)
 def xlsx_bytes(sheets):
     """Kutubxonasiz .xlsx. sheets = [(nom, [(sarlavha, tur, kenglik)], qatorlar)].
-    tur: s — matn, n — son, m — pul (#,##0), d — sana ("YYYY-MM-DD"). Qiymat (qiymat, "red") bo'lsa — qizil fon."""
+    tur: s — matn, n — son, m — pul (#,##0), d — sana ("YYYY-MM-DD"). Qiymat (qiymat, "red") bo'lsa — qizil fon.
+    Varaqqa 4-element berilsa (nom, ustunlar, qatorlar, jami_qatorlar) — jadval ostida bitta bo'sh qatordan keyin
+    qalin "Jami" qatorlari yoziladi (filtr va saralashga kirmaydi)."""
     import zipfile
     bad = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
     esc = lambda v: bad.sub("", str(v)).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -2445,7 +2447,7 @@ def xlsx_bytes(sheets):
     style = {"s": 0, "n": 0, "m": 2, "d": 3}
     red = {"s": 4, "n": 5, "m": 6, "d": 7}
     names, used = [], set()
-    for nm, _, _ in sheets:
+    for nm, *_ in sheets:
         nm = re.sub(r"[\[\]:*?/\\]", " ", nm)[:31] or "Varaq"
         while nm in used:
             nm = nm[:28] + f"_{len(used)}"
@@ -2490,19 +2492,23 @@ def xlsx_bytes(sheets):
                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                    '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                    '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd.mm.yyyy"/></numFmts>'
-                   '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
-                   '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts>'
+                   '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font>'
+                   '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+                   '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
                    '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
                    '<fill><patternFill patternType="solid"><fgColor rgb="FF2F5597"/><bgColor indexed="64"/></patternFill></fill>'
                    '<fill><patternFill patternType="solid"><fgColor rgb="FFFFD7D7"/><bgColor indexed="64"/></patternFill></fill></fills>'
                    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
                    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-                   '<cellXfs count="9">' + xf(0) + xf(0, 2, 1, True) + xf(3) + xf(164)
-                   + xf(0, 3) + xf(0, 3) + xf(3, 3) + xf(164, 3) + xf(0, 0, 0, True) + '</cellXfs>'
+                   '<cellXfs count="12">' + xf(0) + xf(0, 2, 1, True) + xf(3) + xf(164)
+                   + xf(0, 3) + xf(0, 3) + xf(3, 3) + xf(164, 3) + xf(0, 0, 0, True)
+                   + xf(0, 0, 2) + xf(3, 0, 2) + xf(164, 0, 2) + '</cellXfs>'
                    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
                    '</styleSheet>')
         base = date(1899, 12, 30)
-        for i, (nm, cols, rows) in enumerate(sheets):
+        bold = {"s": 9, "n": 10, "m": 10, "d": 11}
+        for i, (nm, cols, rows, *foot) in enumerate(sheets):
+            foot = foot[0] if foot else []
             out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
                    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                    '<sheetViews><sheetView workbookViewId="0">'
@@ -2513,11 +2519,12 @@ def xlsx_bytes(sheets):
             if cols and cols[0][0] is not None:
                 out.append('<row r="1">' + "".join(f'<c r="{col(k)}1" t="inlineStr" s="1"><is><t>{esc(h)}</t></is></c>'
                                                    for k, (h, _, _) in enumerate(cols)) + '</row>')
-            for r, row in enumerate(rows, start=2):
+            for r, row in [*enumerate(rows, start=2), *enumerate(foot, start=len(rows) + 3)]:
+                is_foot = r > len(rows) + 1
                 cells = []
                 for k, v in enumerate(row):
                     kind = cols[k][1] if k < len(cols) else "s"
-                    st = style[kind]
+                    st = bold[kind] if is_foot else style[kind]
                     if isinstance(v, tuple):
                         v, st = v[0], red[kind]
                     if v is None or v == "":
@@ -3325,6 +3332,94 @@ def debts_report():
         return {"connected": True, "customers": count or 0, "debtors": len(out),
                 "total": sum(r["debt"] for r in out), "rows": out, "fetched": fmt_time(now_local())}
     return billz_cached(("debts",), load, ttl=300)
+
+
+def _billz_debts():
+    """BILLZ qarzlar ro'yxati (/v1/debt): har bir qarz — summa, to'langani, qachon olingani, qaytarish muddati."""
+    out, page = [], 1
+    while page <= 100:
+        j = _ok(*billz_get("/v1/debt", {"limit": 100, "page": page}), "qarzlar")
+        lst = j.get("data") or []
+        out += lst
+        if not lst or len(out) >= (j.get("count") or 0):
+            break
+        page += 1
+    return out
+
+
+def _fmt_phone(p):
+    d = re.sub(r"\D", "", p or "")
+    if len(d) == 9:
+        d = "998" + d
+    if len(d) == 12 and d.startswith("998"):
+        return f"+{d[:3]} {d[3:5]} {d[5:8]} {d[8:10]} {d[10:]}"
+    return (p or "").strip()
+
+
+def debts_export():
+    """Qarzdorlar Excel: 1-varaq — mijoz bo'yicha (ism, telefon, qarz, qachon olgan); 2-varaq — har bir to'lanmagan qarz."""
+    custs, page = {}, 1
+    while page <= 40:
+        j = _ok(*billz_get("/v1/customers-list", {"limit": 100, "page": page}), "mijozlar")
+        lst = j.get("customers") or []
+        for c in lst:
+            custs[c.get("id")] = c
+        if not lst or page * 100 >= (j.get("count") or 0):
+            break
+        page += 1
+    day = lambda s: s[:10] if re.match(r"\d{4}-\d{2}-\d{2}", s or "") else ""
+    open_debts = {}
+    for d in _billz_debts():
+        left = (d.get("amount") or 0) - (d.get("paid_amount") or 0)
+        if d.get("deleted_at") or left <= 0 or d.get("status") == "fully_paid":
+            continue
+        cid = (d.get("customer") or {}).get("id") or ""
+        open_debts.setdefault(cid, []).append({
+            "taken": day(d.get("created_at_tz") or d.get("created_at")), "due": day(d.get("repayment_at_tz") or d.get("repayment_date")),
+            "amount": d.get("amount") or 0, "paid": d.get("paid_amount") or 0, "left": left,
+            "shop": (d.get("shop") or {}).get("name") or "", "check": d.get("order_number") or "",
+            "phones": d.get("contact_phones") or [], "name": (d.get("customer") or {}).get("name") or ""})
+    for lst in open_debts.values():
+        lst.sort(key=lambda x: x["taken"] or "9999")
+
+    def who(cid, deb):
+        c = custs.get(cid) or {}
+        name = " ".join(x for x in (c.get("first_name"), c.get("last_name")) if x).strip() or (deb[0]["name"] if deb else "") or "—"
+        phone = (c.get("phone_numbers") or [""])[0] or next((p for x in deb for p in x["phones"] if p), "")
+        return name, _fmt_phone(phone)
+
+    rows = []
+    for cid, c in custs.items():
+        debt = c.get("debt_amount") or 0
+        if debt <= 0:
+            continue
+        deb = open_debts.get(cid, [])
+        name, phone = who(cid, deb)
+        dues = [x["due"] for x in deb if x["due"]]
+        rows.append([name, phone, debt, deb[0]["taken"] if deb else "", min(dues) if dues else "",
+                     len(deb) or "", (c.get("registered_shop") or {}).get("name") or (deb[0]["shop"] if deb else "")])
+    rows.sort(key=lambda r: -r[2])
+    rows = [[i + 1, *r] for i, r in enumerate(rows)]
+
+    det = []
+    for cid, deb in open_debts.items():
+        name, phone = who(cid, deb)
+        for x in deb:
+            det.append([name, phone, x["taken"], x["amount"], x["paid"], x["left"], x["due"], x["shop"], x["check"]])
+    det.sort(key=lambda r: (r[2] or "9999", r[0]))
+    det = [[i + 1, *r] for i, r in enumerate(det)]
+
+    total = sum(r[3] for r in rows)
+    sheets = [
+        ("Qarzdorlar", [("№", "n", 6), ("Mijoz ismi", "s", 30), ("Telefon raqami", "s", 19), ("Qarz summasi (so'm)", "m", 20),
+                        ("Qarz olingan sana", "d", 18), ("Qaytarish muddati", "d", 18), ("Qarzlar soni", "n", 13), ("Do'kon", "s", 22)],
+         rows, [["", "JAMI", f"{len(rows)} ta mijoz", total]]),
+        ("Qarzlar tafsiloti", [("№", "n", 6), ("Mijoz ismi", "s", 30), ("Telefon raqami", "s", 19), ("Qarz olingan sana", "d", 18),
+                               ("Qarz summasi (so'm)", "m", 20), ("To'langan (so'm)", "m", 18), ("Qolgan qarz (so'm)", "m", 19),
+                               ("Qaytarish muddati", "d", 18), ("Do'kon", "s", 22), ("Chek raqami", "s", 16)],
+         det, [["", "JAMI", "", "", sum(r[4] for r in det), sum(r[5] for r in det), sum(r[6] for r in det)]]),
+    ]
+    return xlsx_bytes(sheets)
 
 
 def billz_link_seller(b):
@@ -5743,6 +5838,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, stock_report() if p.endswith("stock") else debts_report())
                 except BillzError as e:
                     return self.send(200, {"connected": True, "error": str(e)})
+            if p == "/api/sales/debts.xlsx":
+                if not billz_cfg()["secret"]:
+                    return self.send(400, {"error": "BILLZ ulanmagan"})
+                try:
+                    data = debts_export()
+                except BillzError as e:
+                    return self.send(502, {"error": str(e)})
+                return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": f'attachment; filename="qarzdorliklar_{today}.xlsx"',
+                                  "Cache-Control": "no-store"})
             if p == "/api/sales/export.xlsx":
                 if not billz_cfg()["secret"]:
                     return self.send(400, {"error": "BILLZ ulanmagan"})
