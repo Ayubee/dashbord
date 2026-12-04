@@ -2866,6 +2866,31 @@ def sales_export(d1, d2, shop=None):
             c[i] += v
     prod_rows.sort(key=lambda r: (r[0], r[1], r[2]))
 
+    # 2b) do'konlar qoldig'i: tovar bitta qatorda, har do'kon alohida ustunda
+    st_shops = sorted({sname(sid) for sid, _ in keys})
+    piv = {}
+    for sid, pid in keys:
+        cq = current.get((sid, pid))
+        x = piv.setdefault(pid, {"q": {}, "val": 0, "net": 0})
+        x["q"][sname(sid)] = cq
+        cost = prices(sid, pid)[0]
+        if cq and cq > 0 and cost:
+            x["val"] += cq * cost
+        t = tot.get((sid, pid))
+        if t:
+            x["net"] += t[0] - t[2]
+    stock_rows = []
+    for pid, x in piv.items():
+        cat, name, sku, bc = pinfo(pid)
+        qs = [x["q"].get(sn) for sn in st_shops]
+        have = [q for q in qs if q is not None]
+        total = sum(q for q in have if q > 0)
+        out = [sn for sn, q in zip(st_shops, qs) if q is not None and q <= 0]
+        stock_rows.append([cat, name, sku, bc]
+                          + [((q, "red") if q is not None and q <= 0 else q) for q in qs]
+                          + [total, x["val"] or None, x["net"], ", ".join(out)])
+    stock_rows.sort(key=lambda r: (r[0], r[1]))
+
     # 3) qaytarishlar
     rets = []
     for d in days:
@@ -2908,6 +2933,10 @@ def sales_export(d1, d2, shop=None):
                              "bu oraliqda tovar kirimi (prixod/ko'chirish) hisobga olinmaydi, shuning uchun 'taxminiy'."],
         ["0 qolgan kunlar", "Kun oxirida do'kondagi qoldiq 0 yoki undan kam bo'lgan kunlar. Tovar BILLZ'ga qo'shilishidan "
                             "oldingi kunlar sanalmaydi."],
+        ["Do'konlar qoldig'i", "Har bir tovar bitta qatorda, har do'kondagi hozirgi qoldiq alohida ustunda (BILLZ'dan, "
+                               "fayl tayyorlangan paytdagi). Qizil — shu do'konda tugagan (0 yoki minus), "
+                               "holbuki davrda u yerda sotilgan yoki qoldig'i bo'lgan. Bo'sh katak — davrda shu do'konda "
+                               "na savdo, na qoldiq bo'lgan."],
         ["Tovarlar varag'i", "Davrda sotilgan/qaytgan, yoki do'konda qoldig'i bo'lgan tovarlar. Butun davr davomida "
                              "qoldig'i 0 bo'lib, harakati bo'lmagan tovarlar kiritilmagan."],
         ["Kategoriya", f"BILLZ'dagi kategoriya. {no_cat} ta qatorda tovarga BILLZ'da kategoriya biriktirilmagan "
@@ -2926,6 +2955,10 @@ def sales_export(d1, d2, shop=None):
                       ("Tannarx jami", M, 14), ("Foyda (taxminiy)", M, 14), ("Hozirgi qoldiq", N, 10),
                       ("Qoldiq (tannarxda)", M, 14), ("0 qolgan kunlar", N, 9), ("0 qolgan sanalar", S, 30),
                       ("Qoldiq tarixi", S, 11)], prod_rows),
+        ("Do'konlar qoldig'i", [("Kategoriya", S, 18), ("Tovar", S, 40), ("SKU", S, 12), ("Shtrix-kod", S, 15)]
+         + [(sn, N, max(9, min(16, len(sn) + 2))) for sn in st_shops]
+         + [("Jami qoldiq (dona)", N, 11), ("Jami qoldiq (tannarxda)", M, 15), ("Davrda sotildi (sof dona)", N, 11),
+            ("0 qolgan do'konlar", S, 24)], stock_rows),
         ("Qaytarishlar", [("Sana", D, 11), ("Vaqt", S, 7), ("Do'kon", S, 16), ("Kategoriya", S, 18), ("Tovar", S, 40),
                           ("SKU", S, 12), ("Dona", N, 7), ("Summa", M, 13), ("Sotuvchi", S, 24), ("Chek raqami", S, 15)], rets),
         ("Do'konlar", [("Do'kon", S, 18), ("Savdo (cheklar bo'yicha)", M, 16), ("Cheklar", N, 9), ("Sotilgan dona", N, 10),
