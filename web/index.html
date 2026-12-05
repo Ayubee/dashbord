@@ -740,6 +740,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
         <button class="link" id="sRefresh">↻ Yangilash</button>
         <button class="btn ghost sm" id="sXls" type="button" title="Tanlangan sanalar bo'yicha savdo, qoldiq va qaytarishlarni Excel faylga yuklab olish">↓ Excel</button>
         <button class="btn ghost sm" id="dXls" type="button" hidden title="Qarzdor mijozlar ro'yxatini Excel faylga yuklab olish: ism, telefon, qarz summasi, qachon olgani">↓ Excel</button>
+        <button class="btn ghost sm" id="dStaff" type="button" hidden title="BILLZ → Moliya: «Oylik Xodimlar» toifasidan xodimlarga berilgan pul — kim, qaysi sana, qancha, qaysi do'kon">↓ Xodimlar olgan pul</button>
       </div>
       <div class="banner warn" id="sErr" hidden></div>
       <div id="salesBody"></div>
@@ -1159,6 +1160,18 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 </form></div>
 
 <!-- savdo: Excel eksport -->
+<div class="modal" id="mStDebt"><form class="mbox sm" id="stForm" autocomplete="off">
+  <div class="mhead"><h3>Xodimlar olgan pul — Excel</h3><button class="x" type="button" data-close>×</button></div>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">BILLZ → Moliya: «Oylik Xodimlar» toifasidan xodimlarga berilgan pul — xodim ism-familiyasi, qaysi sana, qancha, qaysi do'kondan.</p>
+  <div class="seg xper" id="stPer" style="margin-bottom:12px"><button type="button" data-x="month">Shu oy</button><button type="button" data-x="pmonth">O'tgan oy</button><button type="button" data-x="all">Hammasi</button></div>
+  <div class="row2">
+    <label class="field"><span>Boshlanish</span><input type="date" id="stFrom" required></label>
+    <label class="field"><span>Tugash</span><input type="date" id="stTo" required></label>
+  </div>
+  <button class="btn full" type="submit" id="stBtn">↓ Yuklab olish</button>
+  <div class="ferr" id="stErr"></div>
+</form></div>
+
 <div class="modal" id="mXls"><form class="mbox sm" id="xlsForm" autocomplete="off">
   <div class="mhead"><h3>Savdo — Excel</h3><button class="x" type="button" data-close>×</button></div>
   <p class="muted" style="margin:0 0 14px;font-size:13px">Tanlangan kunlar bo'yicha BILLZ ma'lumoti bitta .xlsx faylga yuklanadi.</p>
@@ -1700,6 +1713,7 @@ async function loadSales(fresh){
   $("perBox").style.display = sv === "sales" || sv === "exp" || sv === "prod" ? "contents" : "none";
   $("sXls").hidden = sv !== "sales" && sv !== "stock";
   $("dXls").hidden = sv !== "debts";
+  $("dStaff").hidden = sv !== "exp";
   $("bxFilt").style.display = sv === "exp" ? "contents" : "none";
   const seq = ++salesSeq;
   $("sUpd").textContent = sv === "stock" ? "Yuklanmoqda… (ombor birinchi marta ~20 soniya)" : sv === "prod" ? "Yuklanmoqda… (birinchi marta 1–2 daqiqa)" : (sv === "sales" && $("sFrom").value !== $("sTo").value ? "Yuklanmoqda… (birinchi marta biroz vaqt oladi)" : "Yuklanmoqda…");
@@ -1889,6 +1903,40 @@ $("dXls").onclick = async () => {
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
     toast("Excel fayl yuklandi");
   }catch(e){ if (e.message !== "auth") toast(e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
+/* ---------- xodimlar olgan pul (BILLZ → Moliya → «Oylik Xodimlar»): Excel */
+function stdPer(k){
+  if (k === "all") return ["2020-01-01", today];
+  return xlsPer(k);
+}
+function stMark(){
+  const f = $("stFrom").value, t = $("stTo").value;
+  $$("#stPer button").forEach(b => { const [a, e] = stdPer(b.dataset.x); b.classList.toggle("on", a === f && e === t); });
+}
+$$("#stPer button").forEach(b => b.onclick = () => { const [a, e] = stdPer(b.dataset.x); $("stFrom").value = a; $("stTo").value = e; stMark(); });
+for (const id of ["stFrom", "stTo"]) $(id).onchange = () => { if ($("stTo").value && $("stTo").value < $("stFrom").value) $("stTo").value = $("stFrom").value; stMark(); };
+$("dStaff").onclick = () => {
+  $("stFrom").max = $("stTo").max = today;
+  $("stFrom").value = $("sFrom").value || stdPer("month")[0]; $("stTo").value = $("sTo").value || today; stMark();
+  showErr("stErr", ""); openModal("mStDebt");
+};
+$("stForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("stErr", "");
+  const f = $("stFrom").value, t = $("stTo").value;
+  if (!f || !t || t < f) return showErr("stErr", "Sanalarni to'g'ri tanlang");
+  const btn = $("stBtn"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Tayyorlanmoqda…";
+  try{
+    const r = await api(`/api/sales/staff-debts.xlsx?from=${f}&to=${t}`);
+    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
+      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
+    }
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = `xodimlar_olgan_pul_${f}_${t}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    closeModal($("mStDebt")); toast("Excel fayl yuklandi");
+  }catch(e){ if (e.message !== "auth") showErr("stErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
   finally{ btn.disabled = false; btn.textContent = old; }
 };
 async function salesExtras(ok, f, t, shop){

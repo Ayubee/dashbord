@@ -3455,6 +3455,136 @@ def debts_export():
     return xlsx_bytes(sheets)
 
 
+# ---------------------------------------------------------- xodimlar olgan pul (BILLZ → Moliya → «Oylik Xodimlar»)
+# BILLZ'da xodimga berilgan pul xarajat sifatida «Oylik Xodimlar / <ism>» toifasiga yoziladi: ism — quyi toifa,
+# do'kon va sana — tranzaksiyaning o'zida. Manba: panel logini orqali v1/gl-transaction (bzx_fetch).
+STAFF_FUND_RE = re.compile(r"oyli[kgq]|xodim|hodim|zarplat|ish\s*haq|avans", re.I)
+STAFF_TITLES = {"apa", "opa", "aka", "amaki", "xola", "hola", "ota", "ona", "ustoz", "brat", "uka"}
+
+
+def _nm_key(s):
+    """Ismni solishtirish uchun: kichik harf, x/h va q/k farqisiz, faqat harflar."""
+    s = (s or "").lower().replace("ʼ", "").replace("’", "").replace("'", "").replace("`", "")
+    s = s.replace("x", "h").replace("q", "k").replace("yu", "u").replace("ya", "a")
+    return re.sub(r"[^a-zа-я]", "", s)
+
+
+def _staff_full_names():
+    """[(ism kaliti, to'liq ism)] — dashboard xodimlari, keyin BILLZ foydalanuvchilari."""
+    out = []
+    for r in db.q("SELECT name FROM staff"):
+        nm = " ".join((r["name"] or "").split())
+        if len(nm.split()) >= 2:
+            out.append((_nm_key(nm.split()[0]), nm))
+    try:
+        for u in billz_cached(("users",), lambda: _ok(*billz_get("/v1/user", {"limit": 100, "page": 1}),
+                                                      "foydalanuvchilar").get("users") or [], ttl=3600):
+            f, l = (u.get("first_name") or "").strip(), (u.get("last_name") or "").strip()
+            if f and l:
+                out.append((_nm_key(f.split()[0]), f"{f} {l}"))
+    except BillzError:
+        pass
+    return out
+
+
+def _staff_resolver():
+    """BILLZ toifasidagi ism («Dilnoza apa») → to'liq ism-familiya, agar xodimlar orasida bittagina mos kelsa."""
+    names = _staff_full_names()
+    memo = {}
+
+    def full(art):
+        if art in memo:
+            return memo[art]
+        w = [t for t in art.split() if _nm_key(t) and _nm_key(t) not in STAFF_TITLES]
+        res = art
+        if w and len(w) == 1:
+            k = _nm_key(w[0])
+            hit = {_nm_key(n): n for f, n in names if f == k}
+            if not hit and len(k) >= 5:
+                hit = {_nm_key(n): n for f, n in names if len(f) >= 5 and (f.startswith(k) or k.startswith(f))}
+            if len(hit) == 1:
+                res = next(iter(hit.values()))
+        memo[art] = res
+        return res
+    return full
+
+
+def staff_pay_rows(d1, d2):
+    c = bzp_cfg()
+    if not (c["phone"] and c["password"]):
+        raise BillzError("Xodimlar olgan pulni BILLZ «Moliya» bo'limidan olish uchun Sozlamalar → BILLZ da "
+                         "BILLZ panel logini (telefon va parol) ni kiriting.")
+    key = (d1, d2)
+    hit = BZX_CACHE.get(key)
+    if not hit or time.time() - hit[0] > 120:
+        BZX_CACHE[key] = hit = (time.time(), bzx_fetch(d1, d2))
+    full = _staff_resolver()
+    out = []
+    for r in hit[1]:
+        if not STAFF_FUND_RE.search(r["fund"]):
+            continue
+        art = r["article"] if r["article"] != "—" else ""
+        cur = r["currency"]
+        out.append({**r, "name": full(art) if art else "(ism ko'rsatilmagan)", "billz_name": art or "—",
+                    "usd": cur == "Доллар США"})
+    out.sort(key=lambda r: (r["date"], r["time"], r["name"]))
+    return out
+
+
+def staff_debt_export(d1, d2):
+    """Xodimlar olgan pul: kim (ism familiya), qaysi sana, qancha, qaysi do'kon — BILLZ «Oylik Xodimlar» xarajatlari."""
+    rows = staff_pay_rows(d1, d2)
+    if not rows:
+        return None, "Bu davrda BILLZ'da «Oylik Xodimlar» toifasida pul berilmagan"
+    shops = sorted({r["shop"] or "—" for r in rows})
+    det, per, mon = [], {}, {}
+    for i, r in enumerate(rows):
+        cm = r["comment"] + (" (USD)" if r["usd"] else "")
+        det.append([i + 1, r["name"], r["date"], r["amount"], r["shop"] or "—", r["time"], r["cashbox"],
+                    r["person"] or r["author"], r["billz_name"], cm.strip()])
+        p = per.setdefault(r["name"], {"n": 0, "sum": 0, "shop": {}, "a": "9999", "b": ""})
+        p["n"] += 1
+        p["sum"] += r["amount"]
+        p["shop"][r["shop"] or "—"] = p["shop"].get(r["shop"] or "—", 0) + r["amount"]
+        p["a"], p["b"] = min(p["a"], r["date"]), max(p["b"], r["date"])
+        m = mon.setdefault(r["name"], {})
+        m[r["date"][:7]] = m.get(r["date"][:7], 0) + r["amount"]
+    order = sorted(per, key=lambda k: -per[k]["sum"])
+    summ = [[i + 1, k, per[k]["n"], per[k]["sum"], *[per[k]["shop"].get(s, 0) for s in shops], per[k]["a"], per[k]["b"]]
+            for i, k in enumerate(order)]
+    total = sum(r["amount"] for r in rows)
+    months = sorted({r["date"][:7] for r in rows})
+    mn = ["Yan", "Fev", "Mar", "Apr", "May", "Iyun", "Iyul", "Avg", "Sen", "Okt", "Noy", "Dek"]
+    mlab = [f"{mn[int(m[5:7]) - 1]} {m[:4]}" for m in months]
+    mrows = [[i + 1, k, *[mon[k].get(m, 0) for m in months], per[k]["sum"]] for i, k in enumerate(order)]
+    fd = lambda s: f"{s[8:10]}.{s[5:7]}.{s[:4]}"
+    sheets = [
+        ("Xodimlar olgan pul", [("№", "n", 6), ("Xodim (ism familiya)", "s", 28), ("Sana", "d", 12),
+                                ("Summa (so'm)", "m", 15), ("Do'kon", "s", 14), ("Vaqt", "s", 7), ("Kassa", "s", 18),
+                                ("Kim berdi (kassir)", "s", 22), ("BILLZ'dagi nomi", "s", 18), ("Izoh", "s", 28)],
+         det, [["", "JAMI", "", total]]),
+        ("Xodim bo'yicha jami", [("№", "n", 6), ("Xodim (ism familiya)", "s", 28), ("Necha marta", "n", 11),
+                                 ("Jami olgan (so'm)", "m", 17), *[(s, "m", 14) for s in shops],
+                                 ("Birinchi sana", "d", 12), ("Oxirgi sana", "d", 12)],
+         summ, [["", "JAMI", len(rows), total, *[sum(r["amount"] for r in rows if (r["shop"] or "—") == s) for s in shops]]]),
+        ("Oylar bo'yicha", [("№", "n", 6), ("Xodim (ism familiya)", "s", 28), *[(m, "m", 14) for m in mlab],
+                            ("Jami (so'm)", "m", 16)],
+         mrows, [["", "JAMI", *[sum(r["amount"] for r in rows if r["date"][:7] == m) for m in months], total]]),
+        ("Izoh", [("Nima", "s", 22), ("Tushuntirish", "s", 100)], [
+            ["Davr", f"{fd(d1)} — {fd(d2)}"],
+            ["Tayyorlangan", now_local().strftime("%d.%m.%Y %H:%M")],
+            ["Manba", "BILLZ → Moliya → Moliyaviy tranzaksiyalar: «Oylik Xodimlar» toifasidagi xarajatlar "
+                      "(xodimga oylik hisobidan berilgan pul)."],
+            ["Xodim", "BILLZ'da quyi toifa nomi (masalan «Oylik Xodimlar / Ayubxon»). Ism dashboard xodimlari yoki "
+                      "BILLZ foydalanuvchilaridan bittasiga aniq mos kelsa, to'liq ism-familiya yoziladi; asl nomi "
+                      "«BILLZ'dagi nomi» ustunida."],
+            ["Sana / Do'kon", "Pul kassadan chiqarilgan vaqt va shu kassa turgan do'kon."],
+            ["Kim berdi", "Xarajatni BILLZ'ga kiritgan kassir."],
+        ]),
+    ]
+    return xlsx_bytes(sheets), None
+
+
 def billz_link_seller(b):
     name = str(b.get("name") or "").strip()
     if not name:
@@ -5871,6 +6001,21 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200, stock_report() if p.endswith("stock") else debts_report())
                 except BillzError as e:
                     return self.send(200, {"connected": True, "error": str(e)})
+            if p == "/api/sales/staff-debts.xlsx":
+                if not billz_cfg()["secret"]:
+                    return self.send(400, {"error": "BILLZ ulanmagan"})
+                try:
+                    d1, d2 = qs.get("from") or today, min(qs.get("to") or qs.get("from") or today, today)
+                    if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", d1) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d2)) or d2 < d1:
+                        return self.send(400, {"error": "Sana noto'g'ri"})
+                    data, err = staff_debt_export(d1, d2)
+                except BillzError as e:
+                    return self.send(502, {"error": str(e)})
+                if err:
+                    return self.send(400, {"error": err})
+                return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": f'attachment; filename="xodimlar_olgan_pul_{d1}_{d2}.xlsx"',
+                                  "Cache-Control": "no-store"})
             if p == "/api/sales/debts.xlsx":
                 if not billz_cfg()["secret"]:
                     return self.send(400, {"error": "BILLZ ulanmagan"})
