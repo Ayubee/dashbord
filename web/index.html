@@ -664,6 +664,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
     <button class="nav active" data-nav="day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 16v-4M12 16V8M16 16v-6"/></svg><span class="tip">Kunlik davomat</span></button>
     <button class="nav" data-nav="month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="4"/><path d="M3 10h18M8 2.5v4M16 2.5v4M8 14h2M14 14h2M8 17.5h2"/></svg><span class="tip">Oylik tabel</span></button>
     <button class="nav" data-nav="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1.3 11.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg><span class="tip">Savdo (BILLZ)</span></button>
+    <button class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></button>
     <button class="nav" data-nav="exp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M16 13.5h.01"/><path d="M4 9.5h16"/></svg><span class="tip">Rasxodlar (SalesDoc)</span></button>
     <button class="nav" data-nav="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.6"/><path d="M8.5 15.5c.9-1.3 2.1-2 3.5-2s2.6.7 3.5 2"/><path d="M10.5 18.5h3"/></svg><i class="badge-n" id="navTerm" hidden></i><span class="tip">Terminal holati</span></button>
     <button class="nav" data-nav="notif"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><i class="badge-n" id="navNotif" hidden></i><span class="tip">Bildirishnomalar</span></button>
@@ -761,6 +762,26 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
       </div>
       <div class="banner warn" id="exErr" hidden></div>
       <div id="expBody"></div>
+    </div>
+
+    <!-- ===== QARZDORLIK (SalesDoc + qo'lda) ===== -->
+    <div id="viewDq" hidden>
+      <div class="banner warn" id="dqNot" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+        <span>SalesDoc hali ulanmagan. <a id="dqGo">Sozlamalar → SalesDoc</a> bo'limida SalesDoc login va parolini kiriting.</span></div>
+      <div class="toolbar">
+        <select class="sel" id="dqJav" title="Javobgar bo'yicha"><option value="">Hamma javobgarlar</option></select>
+        <select class="sel" id="dqHol" title="Holat bo'yicha"><option value="">Hamma holatlar</option></select>
+        <select class="sel" id="dqSrc" title="Manba bo'yicha"><option value="">Hamma manbalar</option></select>
+        <select class="sel" id="dqCur" title="Valyuta"><option value="">So'm va $</option><option value="uzs">So'm</option><option value="usd">$</option></select>
+        <span class="sp"></span>
+        <span class="muted" id="dqUpd"></span>
+        <button class="link" id="dqRefresh">↻ Yangilash</button>
+        <button class="btn ghost sm" id="dqAdd" type="button" title="Qo'lda yuritiladigan qarz qo'shish (o'zimizning do'kon, xodim, Garnier, Linko)">+ Qarz</button>
+        <button class="btn ghost sm" id="dqImp" type="button" title="Qarzdorlik Excel'ini boshlang'ich holat qilib yuklash">Excel'dan yuklash</button>
+        <button class="btn ghost sm" id="dqXls" type="button" title="Kunlik / oylik / yillik uchirilgan qarzlar hisoboti — Excel">↓ Hisobot</button>
+      </div>
+      <div class="banner warn" id="dqErr" hidden></div>
+      <div id="dqBody"></div>
     </div>
 
     <!-- ===== TERMINAL HOLATI ===== -->
@@ -909,6 +930,11 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
                 <div class="chips" id="tgTerms" style="gap:14px;margin:0 4px 12px"></div>
                 <label class="check" style="margin:0 4px"><input type="checkbox" id="tgSkip"> Takroriy o'tishlarni yubormaslik (bir daqiqa ichida qayta o'tsa)</label>
                 <label class="check" style="margin:8px 4px 0"><input type="checkbox" id="tgAlerts"> Tanilmagan yuz (rasmi bilan) va terminal korpusi ochilganda ogohlantirish yuborish</label>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 4px 0">
+                  <label class="check" style="margin:0"><input type="checkbox" id="tgSdDebt"> Har kuni uchirilgan qarzlar hisobotini (SalesDoc, Excel bilan) yuborish, soat</label>
+                  <input class="dinput" type="time" id="tgSdTime" style="width:110px">
+                  <button class="link" id="tgSdNow" type="button">Hozir yuborish</button>
+                </div>
 
                 <div style="display:flex;gap:10px;margin-top:20px;flex-wrap:wrap">
                   <button class="btn" id="tgSave" type="button">Saqlash</button>
@@ -1172,6 +1198,72 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   <div class="ferr" id="stErr"></div>
 </form></div>
 
+<div class="modal" id="mSdPaid"><form class="mbox sm" id="spForm" autocomplete="off">
+  <div class="mhead"><h3>Uchirilgan qarzlar — Excel</h3><button class="x" type="button" data-close>×</button></div>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">Davr boshidagi umumiy qarzdorlik, shu davrda qancha uchirilgani va foizi — umumiy, javobgar, holat, manba va mijoz bo'yicha; so'm va dollar alohida. SalesDoc avtomatik, qo'lda yuritiladiganlar — kiritilgan summalar bo'yicha.</p>
+  <div class="seg xper" id="spPer" style="margin-bottom:12px"><button type="button" data-x="today">Bugun</button><button type="button" data-x="yday">Kecha</button><button type="button" data-x="week">7 kun</button><button type="button" data-x="month">Shu oy</button><button type="button" data-x="pmonth">O'tgan oy</button><button type="button" data-x="year">Shu yil</button></div>
+  <div class="row2">
+    <label class="field"><span>Boshlanish</span><input type="date" id="spFrom" required></label>
+    <label class="field"><span>Tugash</span><input type="date" id="spTo" required></label>
+  </div>
+  <div class="muted" id="spInfo" style="font-size:12.5px;margin:-4px 0 12px"></div>
+  <button class="btn full" type="submit" id="spBtn">↓ Yuklab olish</button>
+  <div class="ferr" id="spErr"></div>
+</form></div>
+
+<div class="modal" id="mDq"><form class="mbox sm" id="dqForm" autocomplete="off">
+  <div class="mhead"><div><h3 id="dqTitle"></h3><div class="muted" id="dqSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
+  <label class="field"><span>Javobgar</span><input id="dqfJav" list="dqJavList" maxlength="100" placeholder="Agent yoki dostavshik"></label>
+  <div class="row2">
+    <label class="field"><span>Holati</span><select id="dqfHol"><option value="">—</option></select></label>
+    <label class="field"><span>Beriladigan sana</span><input type="date" id="dqfProm"></label>
+  </div>
+  <label class="field"><span>Izoh (mijozning hamma qarziga)</span><textarea class="inp" id="dqfCom" rows="3" maxlength="2000" style="resize:vertical;font:inherit;color:inherit"></textarea></label>
+  <button class="btn full" type="submit" id="dqfBtn">Saqlash</button>
+  <div class="ferr" id="dqfErr"></div>
+  <div id="dqPayBox" hidden>
+    <div class="sec" style="margin-top:18px">Uchirildi (qo'lda kiritish)</div>
+    <div class="row2">
+      <label class="field"><span id="dqpAmtL">Summa</span><input id="dqpAmt" inputmode="decimal" placeholder="200 000"></label>
+      <label class="field"><span>Sana</span><input type="date" id="dqpDate"></label>
+    </div>
+    <label class="field"><span>Izoh (ixtiyoriy)</span><input id="dqpNote" maxlength="500"></label>
+    <button class="btn ghost full" type="button" id="dqpBtn">+ Uchirilgan summani kiritish</button>
+    <div class="ferr" id="dqpErr"></div>
+    <ul class="ulist" id="dqpList" style="margin-top:10px"></ul>
+  </div>
+</form></div>
+<datalist id="dqJavList"></datalist>
+
+<div class="modal" id="mDqAdd"><form class="mbox sm" id="dqaForm" autocomplete="off">
+  <div class="mhead"><h3>Qo'lda yuritiladigan qarz</h3><button class="x" type="button" data-close>×</button></div>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">SalesDoc'dagi qarzlar avtomatik olinadi. Bu yerga SalesDoc'da yo'q qarzlar kiritiladi: o'zimizning do'kon va xodimlar, Garnier, Linko.</p>
+  <label class="field"><span>Mijoz</span><input id="dqaName" maxlength="200" required></label>
+  <div class="row2">
+    <label class="field"><span>Manba</span><select id="dqaSrc"><option value="qolda">Qo'lda</option><option value="garnier">Garnier</option><option value="linko">Linko</option></select></label>
+    <label class="field"><span>Valyuta</span><select id="dqaCur"><option value="uzs">So'm</option><option value="usd">$</option></select></label>
+  </div>
+  <div class="row2">
+    <label class="field"><span>Qarz summasi</span><input id="dqaAmt" inputmode="decimal" required></label>
+    <label class="field"><span>Sana</span><input type="date" id="dqaDate"></label>
+  </div>
+  <label class="field"><span>Javobgar</span><input id="dqaJav" list="dqJavList" maxlength="100"></label>
+  <button class="btn full" type="submit" id="dqaBtn">Qo'shish</button>
+  <div class="ferr" id="dqaErr"></div>
+</form></div>
+
+<div class="modal" id="mDqImp"><form class="mbox sm" id="dqiForm" autocomplete="off">
+  <div class="mhead"><h3>Excel'dan boshlang'ich holat</h3><button class="x" type="button" data-close>×</button></div>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">Qarzdorlik Excel'i («Название клиента», «Агент», «Holati», «Javobgar», «Beriladigan sana», «Способ оплаты», «Дата», «Остаток долга» ustunli varaq). SalesDoc qatorlari SalesDoc bilan solishtiriladi, qolganlari qo'lda yuritiladigan qarz bo'ladi; javobgar, holat va beriladigan sana mijozlarga bog'lanadi.</p>
+  <label class="field"><span>Excel fayl (.xlsx)</span><input type="file" id="dqiFile" accept=".xlsx" required></label>
+  <label class="field"><span>Bu qaysi kun boshidagi holat? (masalan, 12.12 kechqurun bo'lsa — 13.12)</span><input type="date" id="dqiDate" required></label>
+  <label class="field"><span>Izoh</span><input id="dqiLabel" maxlength="60" placeholder="12.12.2026 kechqurun (Excel)"></label>
+  <div class="banner warn" style="margin:0 0 10px;font-size:12.5px">Qayta yuklansa, oldin qo'lda kiritilgan qarzlar va uchirilgan summalar o'chadi va hisob shu kundan qaytadan boshlanadi. Izohlar saqlanib qoladi.</div>
+  <button class="btn full" type="submit" id="dqiBtn">Yuklash</button>
+  <div class="ferr" id="dqiErr"></div>
+  <div class="muted" id="dqiRes" style="font-size:13px;line-height:1.6;margin-top:10px"></div>
+</form></div>
+
 <div class="modal" id="mXls"><form class="mbox sm" id="xlsForm" autocomplete="off">
   <div class="mhead"><h3>Savdo — Excel</h3><button class="x" type="button" data-close>×</button></div>
   <p class="muted" style="margin:0 0 14px;font-size:13px">Tanlangan kunlar bo'yicha BILLZ ma'lumoti bitta .xlsx faylga yuklanadi.</p>
@@ -1298,6 +1390,7 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
   if (n === "settings") return showSettings();
   if (n === "sales") return showSales();
   if (n === "exp") return showExp();
+  if (n === "dq") return showDq();
   if (n === "term") return showTerm();
   if (n === "notif") return showNotif();
   showDash(n);
@@ -1305,12 +1398,12 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
 function showDash(m){
   const fresh = view !== "dash";
   view = "dash"; if (fresh) qReset();
-  $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Davomat (Face ID)";
   if (m) setMode(m); else setNav(mode);
 }
 function showSettings(tab){
-  view = "settings"; $("viewDash").hidden = true; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
+  view = "settings"; $("viewDash").hidden = true; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Sozlamalar"; setNav("settings");
   openTab(tab || curTab);
 }
@@ -1497,7 +1590,7 @@ $("date").onchange = () => { viewDate = $("date").value || today; load(); };
 $("month").onchange = () => { viewMonth = $("month").value || today.slice(0,7); load(); };
 $("tfilter").onchange = () => { tid = $("tfilter").value; load(); };
 $("refresh").onclick = () => { pollState(); load(); };
-const reQ = () => view === "sales" ? renderSales() : view === "exp" ? renderExp() : mode === "day" ? renderDay() : renderMonth();
+const reQ = () => view === "sales" ? renderSales() : view === "exp" ? renderExp() : view === "dq" ? renderDq() : mode === "day" ? renderDay() : renderMonth();
 $("q").oninput = () => { if ($("q").value && isAutofilled($("q"))) return dropAutofill(); $("qClr").hidden = !$("q").value; reQ(); };
 $("qClr").onclick = () => { $("q").value = ""; $("qClr").hidden = true; qTyped = false; reQ(); };
 $("qForm").onsubmit = e => { e.preventDefault(); $("q").blur(); };   // Enter / telefondagi "Qidirish" tugmasi sahifani qayta yuklamasin
@@ -1506,6 +1599,7 @@ $("qForm").onsubmit = e => { e.preventDefault(); $("q").blur(); };   // Enter / 
 function qPh(){
   if (view === "sales") return shopSel ? "Sotuvchi yoki rasxod..." : ({sales: "Sotuvchi yoki mahsulot...", shops: "Do'kon...", stock: "Mahsulot yoki SKU...", debts: "Mijoz, telefon yoki do'kon...", exp: "Kategoriya, turi yoki izoh..."})[sv] || "Qidirish...";
   if (view === "exp") return "Fond, statya, izoh yoki muallif...";
+  if (view === "dq") return "Mijoz, javobgar, telefon yoki izoh...";
   return "Xodim, tabel raqami yoki bo'lim...";
 }
 function qReset(){ const q = $("q"); q.value = ""; $("qClr").hidden = true; qTyped = false; q.placeholder = qPh(); }
@@ -1685,7 +1779,7 @@ const short = n => { n = n || 0; const a = Math.abs(n);
 const qty = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU").replace(/[  ]/g, " ");
 function showSales(){
   const fresh = view !== "sales";
-  view = "sales"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  view = "sales"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Savdo (BILLZ)"; setNav("sales");
   if (!$("sFrom").value) setPer(per, true);
   loadSales();
@@ -1937,6 +2031,201 @@ $("stForm").onsubmit = async ev => {
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
     closeModal($("mStDebt")); toast("Excel fayl yuklandi");
   }catch(e){ if (e.message !== "auth") showErr("stErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
+/* ---------- QARZDORLIK sahifasi */
+let DQ = null, dqSeq = 0, dqCur = null;
+const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
+const usd = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2}).replace(/[  ]/g, " ");
+const mny = (n, c) => c === "usd" ? usd(n) + " $" : sum(n) + " so'm";
+const dqPc = (p, s) => s ? (p / s * 100).toFixed(1).replace(".", ",") + "%" : "—";
+function showDq(){
+  const fresh = view !== "dq";
+  view = "dq"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("viewDq").hidden = false; $("searchChip").hidden = false;
+  $("pageTitle").textContent = "Qarzdorlik"; setNav("dq");
+  loadDq();
+}
+async function loadDq(){
+  const seq = ++dqSeq;
+  $("dqUpd").textContent = "Yuklanmoqda… (SalesDoc'dan o'qilmoqda)";
+  try{
+    const d = await j("/api/dq");
+    if (seq !== dqSeq) return;
+    DQ = d;
+    $("dqNot").hidden = d.connected !== false;
+    $("dqErr").hidden = !d.error; $("dqErr").textContent = d.error || "";
+    $("dqUpd").textContent = d.end_at ? `Hisob: ${esc(fmtDT2(d.start_at))} → ${hm(d.end_at)}` : "";
+    fillSel("dqJav", "Hamma javobgarlar", [...new Set(d.clients.map(c => c.javobgar))].sort((a, b) => a.localeCompare(b)));
+    fillSel("dqHol", "Hamma holatlar", [...new Set(d.clients.map(c => c.holat || "— (ko'rsatilmagan)"))].sort());
+    fillSel("dqSrc", "Hamma manbalar", [...new Set(d.clients.map(c => SRC_N[c.source] || c.source))].sort());
+    $("dqJavList").innerHTML = (d.javobgars || []).map(n => `<option value="${esc(n)}">`).join("");
+    $("dqfHol").innerHTML = '<option value="">—</option>' + (d.holats || []).map(h => `<option>${esc(h)}</option>`).join("");
+    renderDq();
+  }catch(e){ if (seq === dqSeq){ $("dqUpd").textContent = ""; $("dqErr").hidden = false; $("dqErr").textContent = e.message; } }
+}
+const fmtDT2 = t => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(t || "") ? `${t.slice(8,10)}.${t.slice(5,7)} ${t.slice(11,16)}` : (t || "");
+function dqRows(){
+  if (!DQ) return [];
+  const jv = $("dqJav").value, hl = $("dqHol").value, sr = $("dqSrc").value, cu = $("dqCur").value;
+  return DQ.clients.filter(c => (!jv || c.javobgar === jv) && (!hl || (c.holat || "— (ko'rsatilmagan)") === hl)
+    && (!sr || (SRC_N[c.source] || c.source) === sr) && (!cu || c.currency === cu) && qm(c.client, c.javobgar, c.tel, c.comment));
+}
+function renderDq(){
+  const box = $("dqBody");
+  if (!DQ || DQ.connected === false || DQ.error){ box.innerHTML = ""; return; }
+  const rows = dqRows(), T = {uzs: [0, 0, 0], usd: [0, 0, 0]};
+  rows.forEach(c => { const t = T[c.currency]; t[0] += c.start; t[1] += c.paid; t[2] += c.left + c.new; });
+  const card = (cur, col) => `<div class="card stat" style="color:var(--${col})"><div class="l">Umumiy qarz · ${cur === "usd" ? "$" : "so'm"}</div><div class="v sm">${cur === "usd" ? usd(T[cur][2]) : short(T[cur][2])}<small>${cur === "usd" ? "$" : "so'm"}</small></div><div class="bar"><b style="width:100%"></b></div></div>
+    <div class="card stat" style="color:var(--teal)"><div class="l">Bugun uchdi · ${cur === "usd" ? "$" : "so'm"}</div><div class="v sm">${cur === "usd" ? usd(T[cur][1]) : short(T[cur][1])}<small>${dqPc(T[cur][1], T[cur][0])}</small></div><div class="bar"><b style="width:${T[cur][0] ? Math.min(100, T[cur][1] / T[cur][0] * 100 * 5) : 0}%"></b></div></div>`;
+  const shown = rows.slice(0, 400);
+  box.innerHTML = `<div class="stats">${card("uzs", "red")}${card("usd", "orange")}</div>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Manba</th><th>Javobgar</th><th>Holati</th><th>Qarz</th><th>Bugun uchdi</th><th>Beriladigan sana</th><th>Izoh</th></tr></thead><tbody>
+      ${shown.map((c, i) => { const late = c.promise && c.promise < today && c.left + c.new > 0.005;
+        return `<tr data-dq="${DQ.clients.indexOf(c)}" style="cursor:pointer" title="Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}">
+        <td><b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}</td>
+        <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : `<span class="pill p-term">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
+        <td>${c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
+        <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="num strong" style="color:var(--red)">${mny(c.left + c.new, c.currency)}</td>
+        <td class="num">${c.paid > 0.005 ? `<b style="color:var(--teal)">${mny(c.paid, c.currency)}</b> <span class="muted">${dqPc(c.paid, c.start)}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="num ${late ? "bad" : ""}">${c.promise ? ddmm(c.promise) + (late ? " ⚠" : "") : '<span class="muted">—</span>'}</td>
+        <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; }).join("")
+        || `<tr class="empty"><td colspan="8">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
+    </tbody></table></div>${rows.length > shown.length ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${rows.length - shown.length} ta — qidiruv yoki filtr bilan toping.</div>` : ""}</div>`;
+  box.querySelectorAll("[data-dq]").forEach(tr => tr.onclick = () => openDq(DQ.clients[+tr.dataset.dq]));
+}
+for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur"]) $(id).onchange = () => renderDq();
+$("dqRefresh").onclick = () => loadDq();
+$("dqGo").onclick = () => showSettings("salesdoc");
+async function openDq(c){
+  dqCur = c;
+  $("dqTitle").textContent = c.client;
+  $("dqSub").textContent = `${SRC_N[c.source] || c.source} · ${c.currency === "usd" ? "$" : "so'm"} · qarz ${mny(c.left + c.new, c.currency)}${c.tel ? " · " + c.tel : ""}`;
+  $("dqfJav").value = c.javobgar.startsWith("—") ? "" : c.javobgar; $("dqfHol").value = c.holat || ""; $("dqfProm").value = c.promise || ""; $("dqfCom").value = c.comment || "";
+  showErr("dqfErr", ""); showErr("dqpErr", "");
+  const manual = c.source !== "salesdoc";
+  $("dqPayBox").hidden = !manual;
+  if (manual){
+    $("dqpAmt").value = ""; $("dqpNote").value = ""; $("dqpDate").value = today; $("dqpDate").max = today;
+    $("dqpAmtL").textContent = `Uchirilgan summa (${c.currency === "usd" ? "$" : "so'm"})`;
+    dqPays();
+  }
+  openModal("mDq");
+}
+async function dqPays(){
+  const c = dqCur; $("dqpList").innerHTML = "";
+  try{
+    const h = await j(`/api/dq/history?ckey=${encodeURIComponent(c.ckey)}`);
+    const ps = h.pays.filter(p => p.source === c.source && p.currency === c.currency);
+    $("dqpList").innerHTML = ps.map(p => `<li><span style="font-size:16px">✓</span><b>${mny(p.amount, p.currency)} <span class="tp">· ${ddmm(p.date)}${p.note ? " · " + esc(p.note) : ""} · ${esc(p.by || "")}</span></b><button class="btn danger sm" type="button" data-pdel="${p.id}">O'chirish</button></li>`).join("")
+      || `<li><span class="muted">Hali uchirilgan summa kiritilmagan.</span></li>`;
+    $("dqpList").querySelectorAll("[data-pdel]").forEach(b => b.onclick = async () => {
+      if (!confirm("Bu yozuvni o'chirasizmi?")) return;
+      try{ await post("/api/dq/pay/del", {id: +b.dataset.pdel}); dqPays(); loadDq(); }catch(e){ showErr("dqpErr", e.message); }
+    });
+  }catch(e){}
+}
+$("dqForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("dqfErr", "");
+  const c = dqCur, btn = $("dqfBtn");
+  btn.disabled = true;
+  try{
+    await post("/api/dq/meta", {ckey: c.ckey, client: c.client, javobgar: $("dqfJav").value, holat: $("dqfHol").value,
+      promise: $("dqfProm").value, comment: $("dqfCom").value});
+    closeModal($("mDq")); toast("Saqlandi"); loadDq();
+  }catch(e){ if (e.message !== "auth") showErr("dqfErr", e.message); }
+  finally{ btn.disabled = false; }
+};
+$("dqpBtn").onclick = async () => {
+  showErr("dqpErr", ""); const c = dqCur, btn = $("dqpBtn");
+  btn.disabled = true;
+  try{
+    await post("/api/dq/pay", {ckey: c.ckey, source: c.source, currency: c.currency, amount: $("dqpAmt").value, date: $("dqpDate").value, note: $("dqpNote").value});
+    $("dqpAmt").value = ""; $("dqpNote").value = ""; toast("Uchirilgan summa kiritildi"); dqPays(); loadDq();
+  }catch(e){ if (e.message !== "auth") showErr("dqpErr", e.message); }
+  finally{ btn.disabled = false; }
+};
+$("dqAdd").onclick = () => {
+  for (const id of ["dqaName", "dqaAmt", "dqaJav"]) $(id).value = "";
+  $("dqaDate").value = today; $("dqaDate").max = today; showErr("dqaErr", ""); openModal("mDqAdd");
+};
+$("dqaForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("dqaErr", ""); const btn = $("dqaBtn"); btn.disabled = true;
+  try{
+    await post("/api/dq/manual", {client: $("dqaName").value, source: $("dqaSrc").value, currency: $("dqaCur").value,
+      amount: $("dqaAmt").value, date: $("dqaDate").value, javobgar: $("dqaJav").value});
+    closeModal($("mDqAdd")); toast("Qarz qo'shildi (ertangi hisobdan boshlab umumiy qarzga kiradi)"); loadDq();
+  }catch(e){ if (e.message !== "auth") showErr("dqaErr", e.message); }
+  finally{ btn.disabled = false; }
+};
+$("dqImp").onclick = () => {
+  $("dqiFile").value = ""; $("dqiDate").value = today; $("dqiDate").max = addDays(today, 1); $("dqiLabel").value = "";
+  showErr("dqiErr", ""); $("dqiRes").innerHTML = ""; openModal("mDqImp");
+};
+$("dqiForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("dqiErr", ""); $("dqiRes").innerHTML = "";
+  const f = $("dqiFile").files[0];
+  if (!f) return showErr("dqiErr", "Excel faylni tanlang");
+  if (!confirm("Boshlang'ich holat qayta yuklansinmi? Oldin qo'lda kiritilgan qarzlar va uchirilgan summalar o'chadi.")) return;
+  const btn = $("dqiBtn"), old = btn.textContent; btn.disabled = true; btn.textContent = "Yuklanmoqda… (SalesDoc bilan solishtirilmoqda, ~1 daqiqa)";
+  try{
+    const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Fayl o'qilmadi")); r.readAsDataURL(f); });
+    const d = await post("/api/dq/import", {file: b64, date: $("dqiDate").value, label: $("dqiLabel").value});
+    $("dqiRes").innerHTML = `<b class="ok">✓ Yuklandi</b> — «${esc(d.sheet)}» varag'i, ${d.rows} qator, ${d.clients} mijoz.<br>`
+      + Object.entries(d.sources).map(([k, v]) => `${esc(k)}: ${v.rows} qator · ${sum(v.uzs)} so'm · ${usd(v.usd)} $`).join("<br>")
+      + `<br>Excel'da yo'q, lekin SalesDoc'da ochiq eski buyurtmalar: ${d.extra_open} ta (hozirgi holati bilan qo'shildi).`
+      + (d.odd_count ? `<br><span class="bad">SalesDoc'da mijozi bor, lekin sanasi mos kelmagan ${d.odd_count} qator — qo'lda yuritiladigan qilib qo'shildi, tekshiring:</span><br>` + d.odd.map(esc).join("<br>") : "");
+    loadDq();
+  }catch(e){ if (e.message !== "auth") showErr("dqiErr", e.message); }
+  finally{ btn.disabled = false; btn.textContent = old; }
+};
+
+/* ---------- SalesDoc: uchirilgan qarzlar Excel */
+function spPer(k){
+  let a = today, b = today;
+  if (k === "yday") a = b = addDays(today, -1);
+  if (k === "week") a = addDays(today, -6);
+  if (k === "month") a = today.slice(0, 7) + "-01";
+  if (k === "pmonth"){ b = addDays(today.slice(0, 7) + "-01", -1); a = b.slice(0, 7) + "-01"; }
+  if (k === "year") a = today.slice(0, 4) + "-01-01";
+  return [a, b];
+}
+function spMark(){
+  const f = $("spFrom").value, t = $("spTo").value;
+  $$("#spPer button").forEach(b => { const [a, e] = spPer(b.dataset.x); b.classList.toggle("on", a === f && e === t); });
+}
+$$("#spPer button").forEach(b => b.onclick = () => { const [a, e] = spPer(b.dataset.x); $("spFrom").value = a; $("spTo").value = e; spMark(); });
+for (const id of ["spFrom", "spTo"]) $(id).onchange = () => { if ($("spTo").value && $("spTo").value < $("spFrom").value) $("spTo").value = $("spFrom").value; spMark(); };
+const openSdPaid = async () => {
+  $("spFrom").max = $("spTo").max = today; $("spFrom").value = $("spTo").value = today; spMark();
+  showErr("spErr", ""); $("spInfo").textContent = ""; openModal("mSdPaid");
+  try{
+    const d = await j("/api/sdpaid");
+    if (!d.connected) return $("spInfo").innerHTML = `<span class="bad">SalesDoc ulanmagan — Sozlamalar → SalesDoc.</span>`;
+    if (d.first) $("spTo").min = d.first;
+    $("spInfo").innerHTML = d.first ? `Hisob ${ddmm(d.first)} dan boshlab bor (dashboard har kuni 00:05 da qarzlar nusxasini oladi).`
+      : `Dashboard hali birinchi nusxani olmagan — server ishga tushgandan bir necha daqiqa keyin olinadi.`;
+    if (d.error) $("spInfo").innerHTML += `<br><span class="bad">Oxirgi xato: ${esc(d.error)}</span>`;
+  }catch(e){}
+};
+$("dqXls").onclick = openSdPaid;
+$("spForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("spErr", "");
+  const f = $("spFrom").value, t = $("spTo").value;
+  if (!f || !t || t < f) return showErr("spErr", "Sanalarni to'g'ri tanlang");
+  if (t > today) return showErr("spErr", "Kelajakdagi kunni tanlab bo'lmaydi");
+  const btn = $("spBtn"), old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Tayyorlanmoqda… (SalesDoc'dan o'qilmoqda)";
+  try{
+    const r = await api(`/api/sdpaid.xlsx?from=${f}&to=${t}`);
+    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
+      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
+    }
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = `uchirilgan_qarzlar_${f}${t !== f ? "_" + t : ""}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    closeModal($("mSdPaid")); toast("Excel fayl yuklandi");
+  }catch(e){ if (e.message !== "auth") showErr("spErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
   finally{ btn.disabled = false; btn.textContent = old; }
 };
 async function salesExtras(ok, f, t, shop){
@@ -2266,7 +2555,7 @@ const curOf = c => { c = c || "";
 const ddmm = d => d ? d.slice(8,10) + "." + d.slice(5,7) + "." + d.slice(0,4) : "";
 function showExp(){
   const fresh = view !== "exp";
-  view = "exp"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  view = "exp"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Rasxodlar"; setNav("exp");
   if (!$("exFrom").value) setExPer(exPer || "month", true);
   loadExp();
@@ -2770,7 +3059,7 @@ function notifBadge(s){
   }
 }
 function showNotif(){
-  view = "notif"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
+  view = "notif"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Bildirishnomalar"; setNav("notif");
   loadNotif();
 }
@@ -2822,7 +3111,7 @@ const DOOR_ASK = {open:"Eshik bir martaga ochilsin (bir necha soniyadan keyin o'
   alwaysOpen:"Eshik DOIM OCHIQ holatga o'tsinmi? Uni qaytarmaguningizcha hamma kira oladi.",
   alwaysClose:"Eshik DOIM YOPIQ holatga o'tsinmi? Uni qaytarmaguningizcha hech kim (Face ID bilan ham) kira olmaydi."};
 function showTerm(){
-  view = "term"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewNotif").hidden = true; $("searchChip").hidden = true;
+  view = "term"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Terminal holati"; setNav("term");
   tmMore = 40; loadTerm();
 }
@@ -2935,6 +3224,7 @@ let TG = null;
 const fmtDT = t => t ? `${t.slice(8,10)}.${t.slice(5,7)} ${t.slice(11,16)}` : "";
 function tgForm(){
   return {enabled: $("tgOn").checked, chats: TG.chats, skip_repeat: $("tgSkip").checked, alerts: $("tgAlerts").checked,
+    sd_debt: $("tgSdDebt").checked, sd_debt_time: $("tgSdTime").value || "21:00",
     terminals: (() => { const b = [...$("tgTerms").querySelectorAll("input")]; const on = b.filter(x => x.checked).map(x => +x.value);
       return on.length === b.length ? [] : on; })()};
 }
@@ -2949,6 +3239,7 @@ function paintTg(){
   const all = !TG.terminals.length;
   $("tgTerms").innerHTML = (S ? S.terminals : []).map(t => `<label class="check"><input type="checkbox" value="${t.id}" ${all || TG.terminals.includes(t.id) ? "checked" : ""}> ${esc(t.name)}</label>`).join("") || `<span class="muted">Terminal yo'q</span>`;
   $("tgSkip").checked = TG.skip_repeat; $("tgAlerts").checked = TG.alerts !== false;
+  $("tgSdDebt").checked = TG.sd_debt !== false; $("tgSdTime").value = TG.sd_debt_time || "21:00";
   const warn = TG.enabled && (!TG.has_token || !TG.chats.length);
   $("stTg").hidden = !warn;
   $("tgStat").innerHTML = [
@@ -2958,6 +3249,13 @@ function paintTg(){
     warn ? `<span class="bad">Bot yoqilgan, lekin ${!TG.has_token ? "token" : "chat"} kiritilmagan.</span>` : ""].filter(Boolean).join("<br>");
 }
 async function loadTg(){ TG = await j("/api/telegram"); $("tgFound").innerHTML = ""; paintTg(); }
+$("tgSdNow").onclick = async () => {
+  showErr("tgErr", ""); const b = $("tgSdNow"), old = b.textContent; b.disabled = true; b.textContent = "Yuborilmoqda…";
+  try{ if (await saveTg()){ const d = await post("/api/sdpaid/send", {date: today});
+    showOk("tgOk", `✓ Bugungi uchirilgan qarzlar hisoboti ${d.sent} ta chatga yuborildi`); if (d.error) showErr("tgErr", d.error); } }
+  catch(e){ if (e.message !== "auth") showErr("tgErr", e.message); }
+  finally{ b.disabled = false; b.textContent = old; }
+};
 async function saveTg(okMsg, extra){
   showErr("tgErr", "");
   try{ const d = await post("/api/telegram/save", {...tgForm(), ...(extra || {})}); TG = d; paintTg(); if (okMsg) showOk("tgOk", okMsg); return true; }
