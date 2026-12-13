@@ -665,6 +665,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
     <button class="nav" data-nav="month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="16.5" rx="4"/><path d="M3 10h18M8 2.5v4M16 2.5v4M8 14h2M14 14h2M8 17.5h2"/></svg><span class="tip">Oylik tabel</span></button>
     <button class="nav" data-nav="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1.3 11.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg><span class="tip">Savdo (BILLZ)</span></button>
     <button class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></button>
+    <button class="nav" data-nav="qz" id="navQz" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.9-4.8 5.5-4.8s4.9 1.8 5.5 4.8"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 14.5c1.3.7 2.2 2.2 2.5 4.5"/></svg><span class="tip">Agentlar qarzdorligi</span></button>
     <button class="nav" data-nav="exp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M16 13.5h.01"/><path d="M4 9.5h16"/></svg><span class="tip">Rasxodlar (SalesDoc)</span></button>
     <button class="nav" data-nav="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.6"/><path d="M8.5 15.5c.9-1.3 2.1-2 3.5-2s2.6.7 3.5 2"/><path d="M10.5 18.5h3"/></svg><i class="badge-n" id="navTerm" hidden></i><span class="tip">Terminal holati</span></button>
     <button class="nav" data-nav="notif"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><i class="badge-n" id="navNotif" hidden></i><span class="tip">Bildirishnomalar</span></button>
@@ -782,6 +783,25 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
       </div>
       <div class="banner warn" id="dqErr" hidden></div>
       <div id="dqBody"></div>
+    </div>
+
+    <!-- ===== AGENTLAR QARZDORLIGI (alohida sayt, faqat admin) ===== -->
+    <div id="viewQz" hidden>
+      <div class="toolbar">
+        <span class="muted" id="qzInfo" style="font-size:13px">Alohida sayt — o'z bazasi va loginlari bilan</span>
+        <span class="sp"></span>
+        <button class="link" id="qzReload">↻ Yangilash</button>
+        <a class="link" id="qzOpen" href="/qz/" target="_blank" rel="noopener">Yangi oynada ochish ↗</a>
+        <button class="btn ghost sm" id="qzSet" type="button">Manzil</button>
+      </div>
+      <form class="card" id="qzForm" hidden autocomplete="off" style="padding:20px;max-width:560px">
+        <div class="sec" style="margin-top:0">«Agentlar qarzdorligi» sayti manzili</div>
+        <p class="muted" style="margin:0 0 12px;font-size:13px">Internetda ishlab turgan saytning linki (masalan, Railway'dagi). Sahifa shu saytning o'zini ko'rsatadi — agentlar, dostavshiklar va Android ilova o'sha saytda ishlashda davom etadi.</p>
+        <label class="field"><span>Manzil</span><input id="qzUrl" placeholder="https://....up.railway.app" spellcheck="false" autocapitalize="off"></label>
+        <button class="btn" type="submit" id="qzSave">Saqlash</button>
+        <div class="ferr" id="qzErr"></div>
+      </form>
+      <iframe id="qzFrame" title="Agentlar qarzdorligi" hidden style="width:100%;height:calc(100vh - 170px);min-height:520px;border:1px solid var(--line);border-radius:22px;background:var(--g2)"></iframe>
     </div>
 
     <!-- ===== TERMINAL HOLATI ===== -->
@@ -1391,6 +1411,7 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
   if (n === "sales") return showSales();
   if (n === "exp") return showExp();
   if (n === "dq") return showDq();
+  if (n === "qz") return showQz();
   if (n === "term") return showTerm();
   if (n === "notif") return showNotif();
   showDash(n);
@@ -1398,12 +1419,12 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
 function showDash(m){
   const fresh = view !== "dash";
   view = "dash"; if (fresh) qReset();
-  $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  $("viewDash").hidden = false; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewQz").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Davomat (Face ID)";
   if (m) setMode(m); else setNav(mode);
 }
 function showSettings(tab){
-  view = "settings"; $("viewDash").hidden = true; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
+  view = "settings"; $("viewDash").hidden = true; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewQz").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Sozlamalar"; setNav("settings");
   openTab(tab || curTab);
 }
@@ -1779,7 +1800,7 @@ const short = n => { n = n || 0; const a = Math.abs(n);
 const qty = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU").replace(/[  ]/g, " ");
 function showSales(){
   const fresh = view !== "sales";
-  view = "sales"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  view = "sales"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewQz").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Savdo (BILLZ)"; setNav("sales");
   if (!$("sFrom").value) setPer(per, true);
   loadSales();
@@ -2033,6 +2054,30 @@ $("stForm").onsubmit = async ev => {
   }catch(e){ if (e.message !== "auth") showErr("stErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
   finally{ btn.disabled = false; btn.textContent = old; }
 };
+/* ---------- AGENTLAR QARZDORLIGI — alohida sayt, faqat admin */
+let isAdmin = false;
+function paintAdmin(){ $("navQz").hidden = !isAdmin; }
+async function showQz(){
+  if (!isAdmin) return showDash(mode);
+  view = "qz"; qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("viewDq").hidden = true; $("viewQz").hidden = false; $("searchChip").hidden = true;
+  $("pageTitle").textContent = "Agentlar qarzdorligi"; setNav("qz");
+  showErr("qzErr", "");
+  try{
+    const d = await j("/api/qz");
+    $("qzUrl").value = d.url || "";
+    $("qzForm").hidden = !!d.url; $("qzFrame").hidden = !d.url; $("qzOpen").hidden = !d.url; $("qzReload").hidden = !d.url;
+    if (d.url && !$("qzFrame").getAttribute("src")) $("qzFrame").src = "/qz/";
+  }catch(e){ $("qzForm").hidden = false; showErr("qzErr", e.message); }
+}
+$("qzSet").onclick = () => { $("qzForm").hidden = !$("qzForm").hidden; };
+$("qzReload").onclick = () => { $("qzFrame").src = "/qz/"; };
+$("qzForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("qzErr", ""); const btn = $("qzSave"); btn.disabled = true;
+  try{ await post("/api/qz/save", {url: $("qzUrl").value}); $("qzFrame").removeAttribute("src"); toast("Saqlandi"); showQz(); }
+  catch(e){ if (e.message !== "auth") showErr("qzErr", e.message); }
+  finally{ btn.disabled = false; }
+};
+
 /* ---------- QARZDORLIK sahifasi */
 let DQ = null, dqSeq = 0, dqCur = null;
 const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
@@ -2041,7 +2086,7 @@ const mny = (n, c) => c === "usd" ? usd(n) + " $" : sum(n) + " so'm";
 const dqPc = (p, s) => s ? (p / s * 100).toFixed(1).replace(".", ",") + "%" : "—";
 function showDq(){
   const fresh = view !== "dq";
-  view = "dq"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("viewDq").hidden = false; $("searchChip").hidden = false;
+  view = "dq"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("viewQz").hidden = true; $("viewDq").hidden = false; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Qarzdorlik"; setNav("dq");
   loadDq();
 }
@@ -2555,7 +2600,7 @@ const curOf = c => { c = c || "";
 const ddmm = d => d ? d.slice(8,10) + "." + d.slice(5,7) + "." + d.slice(0,4) : "";
 function showExp(){
   const fresh = view !== "exp";
-  view = "exp"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  view = "exp"; if (fresh) qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewQz").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Rasxodlar"; setNav("exp");
   if (!$("exFrom").value) setExPer(exPer || "month", true);
   loadExp();
@@ -3018,8 +3063,13 @@ $("bkFile").onchange = async () => {
 async function loadUsers(){
   const d = await j("/api/users");
   $("uList").innerHTML = d.users.map(u => `<li><div class="av">${av("u" + u.username, u.username, "data:,")}</div>
-    <b>${esc(u.username)}${u.username === d.me ? ' <span class="muted">(siz)</span>' : ""}</b>
+    <b>${esc(u.username)}${u.username === d.me ? ' <span class="muted">(siz)</span>' : ""}${u.admin ? ' <span class="pill">admin</span>' : ""}</b>
+    ${d.me_admin ? `<button class="btn ghost sm" data-uadm="${esc(u.username)}" data-on="${u.admin ? 0 : 1}" title="Admin «Agentlar qarzdorligi» sahifasini ko'radi va adminlarni belgilaydi">${u.admin ? "Admin emas qilish" : "Admin qilish"}</button>` : ""}
     ${u.username === d.me ? "" : `<button class="btn danger sm" data-udel="${esc(u.username)}">O'chirish</button>`}</li>`).join("");
+  isAdmin = !!d.me_admin; paintAdmin();
+  $("uList").querySelectorAll("[data-uadm]").forEach(b => b.onclick = async () => {
+    try{ await post("/api/users/admin", {username: b.dataset.uadm, admin: b.dataset.on === "1"}); loadUsers(); }catch(e){ showErr("uErr", e.message); }
+  });
   $("uList").querySelectorAll("[data-udel]").forEach(b => b.onclick = async () => {
     if (!confirm(`"${b.dataset.udel}" foydalanuvchisini o'chirasizmi?`)) return;
     try{ await post("/api/users/delete", {username: b.dataset.udel}); loadUsers(); }catch(e){ showErr("uErr", e.message); }
@@ -3059,7 +3109,7 @@ function notifBadge(s){
   }
 }
 function showNotif(){
-  view = "notif"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
+  view = "notif"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewQz").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Bildirishnomalar"; setNav("notif");
   loadNotif();
 }
@@ -3111,7 +3161,7 @@ const DOOR_ASK = {open:"Eshik bir martaga ochilsin (bir necha soniyadan keyin o'
   alwaysOpen:"Eshik DOIM OCHIQ holatga o'tsinmi? Uni qaytarmaguningizcha hamma kira oladi.",
   alwaysClose:"Eshik DOIM YOPIQ holatga o'tsinmi? Uni qaytarmaguningizcha hech kim (Face ID bilan ham) kira olmaydi."};
 function showTerm(){
-  view = "term"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
+  view = "term"; $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewQz").hidden = true; $("viewDq").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Terminal holati"; setNav("term");
   tmMore = 40; loadTerm();
 }
@@ -3446,6 +3496,8 @@ $("genForm").onsubmit = async ev => {
 /* ---------- ishga tushirish */
 async function startApp(){
   $("auth").hidden = true; $("app").hidden = false; requestAnimationFrame(pinCalc);
+  isAdmin = false; paintAdmin();
+  fetch("/api/auth/status", {cache: "no-store"}).then(r => r.json()).then(s => { isAdmin = !!s.admin; paintAdmin(); }).catch(() => {});
   $("meAv").textContent = (me || "?")[0]; $("meAv").title = me || "";
   stopTimers();
   view = "dash"; qReset();   // qayta kirganda oldingi qidiruv qolib ketmasin

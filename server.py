@@ -259,6 +259,12 @@ class DB:
                 date TEXT, amount REAL, note TEXT, by TEXT, at TEXT);
             CREATE INDEX IF NOT EXISTS dqp_ckey ON dq_pay(ckey, date);
             """)
+            if "admin" not in [r[1] for r in c.execute("PRAGMA table_info(accounts)")]:
+                c.execute("ALTER TABLE accounts ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
+            if not c.execute("SELECT 1 FROM accounts WHERE admin=1").fetchone():
+                # admin hali yo'q — eng birinchi yaratilgan akkaunt admin bo'ladi
+                c.execute("UPDATE accounts SET admin=1 WHERE username=(SELECT username FROM accounts "
+                          "ORDER BY created, username LIMIT 1)")
             jcols = [r[1] for r in c.execute("PRAGMA table_info(jobs)")]
             for col, typ in (("attempts", "INTEGER NOT NULL DEFAULT 0"), ("note", "TEXT"), ("by", "TEXT"),
                              ("finished", "REAL"), ("retry_at", "REAL")):   # navbat: urinishlar soni, nima kutilyapti, kim qo'shgan
@@ -5312,8 +5318,54 @@ def check_pw(username, pw):
 
 def add_account(username, pw):
     salt, h = hash_pw(pw)
-    db.x("INSERT INTO accounts(username, salt, hash, created) VALUES(?,?,?,?)",
-         (username, salt, h, fmt_time(now_local())))
+    first = not db.q("SELECT 1 FROM accounts WHERE admin=1")     # birinchi akkaunt — admin
+    db.x("INSERT INTO accounts(username, salt, hash, created, admin) VALUES(?,?,?,?,?)",
+         (username, salt, h, fmt_time(now_local()), 1 if first else 0))
+
+
+def is_admin(username):
+    r = db.q("SELECT admin FROM accounts WHERE username=?", (username,)) if username else []
+    return bool(r and r[0]["admin"])
+
+
+# ----------------------------------------------------------------- Agentlar qarzdorligi (alohida ilova)
+# U alohida sayt (o'z bazasi, loginlari, boti bilan). Dashboard uni o'zgartirmaydi va ma'lumotini olmaydi —
+# faqat admin uchun /qz/ manzilida o'sha saytni o'zini ko'rsatadi (so'rovlarni unga uzatadi).
+QZ_RE = re.compile(rb"""(["'`])/(api/|icons/|app/|manifest\.webmanifest)""")
+QZ_MAX_BODY = 32 * 1024 * 1024
+
+
+def qz_url():
+    return str((CFG.get("qarzdorli") or {}).get("url") or "").strip().rstrip("/")
+
+
+def qz_save(b):
+    url = str(b.get("url") or "").strip().rstrip("/")
+    if url:
+        if not re.match(r"^https?://", url, re.I):
+            url = "https://" + url
+        u = urlsplit(url)
+        if u.scheme.lower() not in ("http", "https") or not u.hostname or not HOST_RE.match(u.hostname) \
+                or u.query or u.fragment or u.username:
+            return 400, {"error": "Manzil noto'g'ri. Masalan: https://qarzdorlik.up.railway.app"}
+        try:
+            c = (http.client.HTTPSConnection if u.scheme.lower() == "https" else http.client.HTTPConnection)(
+                u.hostname, u.port, timeout=20)
+            c.request("GET", (u.path or "") + "/api/state", headers={"Host": u.netloc, "User-Agent": "davomat-dashboard"})
+            r = c.getresponse()
+            raw = r.read()
+            c.close()
+        except Exception as e:
+            return 502, {"error": f"Saytga ulanib bo'lmadi: {e}"}
+        try:
+            ok = r.status == 200 and {"setup_needed", "storage_warning"} <= set(json.loads(raw))
+        except Exception:
+            ok = False
+        if not ok:     # o'sha saytning /api/state'i kirmasdan ham shu maydonlarni qaytaradi
+            return 400, {"error": f"Bu manzil «Agentlar qarzdorligi» saytiga o'xshamaydi (javob: HTTP {r.status})"}
+    CFG["qarzdorli"] = {"url": url}
+    save_config(CFG)
+    return 200, {"ok": True, "url": url}
 
 
 def validate_new(username, pw):
@@ -6585,6 +6637,64 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return c["dsid"].value if "dsid" in c else None
 
+    def qz_proxy(self, method, path, query):
+        user = self.session_user()
+        if not is_admin(user):
+            if method == "GET" and (self.headers.get("Accept") or "").startswith("text/html"):
+                return self.send(302, b"", "text/plain", {"Location": "/"})
+            return self.send(403 if user else 401, {"error": "Bu sahifa faqat admin uchun" if user else "Avval tizimga kiring"})
+        base = qz_url()
+        if not base:
+            return self.send(404, {"error": "«Agentlar qarzdorligi» sayti manzili kiritilmagan"})
+        if path == "/qz":
+            return self.send(302, b"", "text/plain", {"Location": "/qz/"})
+        u = urlsplit(base)
+        target = (u.path or "") + (path[3:] or "/") + ("?" + query if query else "")
+        n = int(self.headers.get("Content-Length") or 0)
+        if n < 0 or n > QZ_MAX_BODY:
+            return self.send(413, {"error": "Fayl juda katta"})
+        body = self.rfile.read(n) if n else None
+        hdr = {"Host": u.netloc, "Accept-Encoding": "identity", "User-Agent": "davomat-dashboard",
+               "Accept": self.headers.get("Accept") or "*/*"}
+        if self.headers.get("Content-Type"):
+            hdr["Content-Type"] = self.headers.get("Content-Type")
+        # faqat o'sha saytning cookie'si (aq_...) uzatiladi — dashboard sessiyasi tashqariga chiqmaydi
+        ck = [x.strip() for x in (self.headers.get("Cookie") or "").split(";") if x.strip().startswith("aq_")]
+        if ck:
+            hdr["Cookie"] = "; ".join(ck)
+        try:
+            c = (http.client.HTTPSConnection if u.scheme.lower() == "https" else http.client.HTTPConnection)(
+                u.hostname, u.port, timeout=180)
+            c.request(method, target, body=body, headers=hdr)
+            r = c.getresponse()
+            data = r.read()
+            c.close()
+        except Exception as e:
+            return self.send(502, {"error": f"«Agentlar qarzdorligi» saytiga ulanib bo'lmadi: {e}"})
+        ctype = r.getheader("Content-Type") or "application/octet-stream"
+        if ctype.startswith("text/html"):
+            data = QZ_RE.sub(rb"\1/qz/\2", data)
+        self.send_response(r.status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for k in ("Content-Disposition", "Cache-Control"):
+            if r.getheader(k):
+                self.send_header(k, r.getheader(k))
+        loc = r.getheader("Location")
+        if loc:
+            if loc.startswith(base):
+                loc = loc[len(base):] or "/"
+            self.send_header("Location", "/qz" + loc if loc.startswith("/") else loc)
+        for sc in r.msg.get_all("Set-Cookie") or []:
+            sc = re.sub(r"(?i)\bpath=/(?=;|$)", "Path=/qz/", sc)
+            if not CLOUD:
+                sc = re.sub(r"(?i);\s*secure\b", "", sc)    # ofisda http://localhost — Secure cookie saqlanmasdi
+            self.send_header("Set-Cookie", sc)
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'self'")
+        self.end_headers()
+        self.wfile.write(data)
+
     def session_user(self):
         tok = self.token()
         if not tok:
@@ -6602,10 +6712,12 @@ class Handler(BaseHTTPRequestHandler):
             if p in ("/", "/index.html"):
                 with open(os.path.join(WEB, "index.html"), "rb") as f:
                     return self.send(200, f.read(), "text/html; charset=utf-8", {"Cache-Control": "no-cache"})
+            if p == "/qz" or p.startswith("/qz/"):
+                return self.qz_proxy("GET", p, u.query)
             user = self.session_user()
             if p == "/api/auth/status":
                 has = bool(db.q("SELECT 1 FROM accounts LIMIT 1"))
-                return self.send(200, {"authed": bool(user), "user": user, "setup_needed": not has})
+                return self.send(200, {"authed": bool(user), "user": user, "admin": is_admin(user), "setup_needed": not has})
             if not user:
                 return self.send(401, {"error": "Avval tizimga kiring"})
             today = now_local().strftime("%Y-%m-%d")
@@ -6770,8 +6882,12 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/calendar":
                 return self.send(200, calendar_info())
             if p == "/api/users":
-                return self.send(200, {"users": db.q("SELECT username, created FROM accounts ORDER BY username"),
-                                       "me": user})
+                return self.send(200, {"users": db.q("SELECT username, created, admin FROM accounts ORDER BY username"),
+                                       "me": user, "me_admin": is_admin(user)})
+            if p == "/api/qz":
+                if not is_admin(user):
+                    return self.send(403, {"error": "Bu sahifa faqat admin uchun"})
+                return self.send(200, {"url": qz_url()})
             if p == "/api/feed":
                 return self.send(200, feed(int(qs.get("after", 0))))
             if p == "/api/day":
@@ -6831,6 +6947,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlsplit(self.path).path
+        if p == "/qz" or p.startswith("/qz/"):
+            try:
+                return self.qz_proxy("POST", p, urlsplit(self.path).query)
+            except Exception as e:
+                return self.send(500, {"error": str(e)})
         if p == "/api/backup/restore":
             return self.restore_upload()
         m = re.fullmatch(r"/hook/(\d+)/([0-9a-f]{32})/(forward|status|users|jobs|jobresult|log)", p)
@@ -6908,8 +7029,22 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/users/delete":
                 if username == me:
                     return self.send(400, {"error": "O'zingizni o'chira olmaysiz"})
+                if is_admin(username) and not is_admin(me):
+                    return self.send(403, {"error": "Adminni faqat admin o'chira oladi"})
                 db.x("DELETE FROM accounts WHERE username=?", (username,))
                 db.x("DELETE FROM sessions WHERE username=?", (username,))
+                return self.send(200, {"ok": True})
+            if p in ("/api/users/admin", "/api/qz/save"):
+                if not is_admin(me):
+                    return self.send(403, {"error": "Buni faqat admin qila oladi"})
+                if p == "/api/qz/save":
+                    return self.send(*qz_save(body))
+                if not db.q("SELECT 1 FROM accounts WHERE username=?", (username,)):
+                    return self.send(404, {"error": "Bunday foydalanuvchi yo'q"})
+                on = body.get("admin") is True
+                if not on and db.q("SELECT COUNT(*) n FROM accounts WHERE admin=1 AND username<>?", (username,))[0]["n"] == 0:
+                    return self.send(400, {"error": "Kamida bitta admin qolishi kerak"})
+                db.x("UPDATE accounts SET admin=? WHERE username=?", (1 if on else 0, username))
                 return self.send(200, {"ok": True})
             if p == "/api/users/password":
                 if not check_pw(me, str(body.get("old_password") or "")):
