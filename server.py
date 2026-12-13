@@ -247,6 +247,17 @@ class DB:
             CREATE INDEX IF NOT EXISTS tlog_time ON term_log(terminal_id, time);
             CREATE TABLE IF NOT EXISTS notices(id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, ok INTEGER,
                 title TEXT, text TEXT, job_id INTEGER, seen INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS sd_debt_days(date TEXT PRIMARY KEY, taken TEXT, rows INTEGER, sent TEXT);
+            CREATE TABLE IF NOT EXISTS sd_debt_snap(date TEXT, oid TEXT, client_id TEXT, client TEXT, tel TEXT,
+                agent TEXT, exp TEXT, currency TEXT, odate TEXT, summa REAL, debt REAL, PRIMARY KEY(date, oid));
+            CREATE TABLE IF NOT EXISTS dq_meta(ckey TEXT PRIMARY KEY, name TEXT, javobgar TEXT, holat TEXT, promise TEXT,
+                comment TEXT, updated TEXT, by TEXT);
+            CREATE TABLE IF NOT EXISTS dq_manual(id INTEGER PRIMARY KEY AUTOINCREMENT, ckey TEXT, client TEXT, source TEXT,
+                currency TEXT, odate TEXT, since TEXT, amount REAL, agent TEXT, tel TEXT, note TEXT, by TEXT, at TEXT);
+            CREATE INDEX IF NOT EXISTS dqm_ckey ON dq_manual(ckey);
+            CREATE TABLE IF NOT EXISTS dq_pay(id INTEGER PRIMARY KEY AUTOINCREMENT, ckey TEXT, source TEXT, currency TEXT,
+                date TEXT, amount REAL, note TEXT, by TEXT, at TEXT);
+            CREATE INDEX IF NOT EXISTS dqp_ckey ON dq_pay(ckey, date);
             """)
             jcols = [r[1] for r in c.execute("PRAGMA table_info(jobs)")]
             for col, typ in (("attempts", "INTEGER NOT NULL DEFAULT 0"), ("note", "TEXT"), ("by", "TEXT"),
@@ -1637,7 +1648,8 @@ CHAT_RE = re.compile(r"^(-?\d{3,20}|@\w{4,64})$")
 
 
 def tg_cfg():
-    c = {"enabled": False, "token": "", "bot": "", "chats": [], "terminals": [], "skip_repeat": True, "alerts": True}
+    c = {"enabled": False, "token": "", "bot": "", "chats": [], "terminals": [], "skip_repeat": True, "alerts": True,
+         "sd_debt": True, "sd_debt_time": "21:00"}
     c.update(CFG.get("telegram") or {})
     return c
 
@@ -1843,7 +1855,7 @@ def tg_public():
     tok = c["token"]
     return {"enabled": c["enabled"], "has_token": bool(tok), "token_hint": (tok.split(":")[0] + ":…" + tok[-4:]) if tok else "",
             "bot": c["bot"], "chats": c["chats"], "terminals": c["terminals"], "skip_repeat": c["skip_repeat"],
-            "alerts": c["alerts"], "queue": TG_Q.qsize(), **TG_STATE}
+            "alerts": c["alerts"], "sd_debt": c["sd_debt"], "sd_debt_time": c["sd_debt_time"], "queue": TG_Q.qsize(), **TG_STATE}
 
 
 def tg_save(b):
@@ -1868,6 +1880,11 @@ def tg_save(b):
     c["terminals"] = [int(t) for t in (b.get("terminals", c["terminals"]) or []) if str(t).isdigit()]
     c["skip_repeat"] = bool(b.get("skip_repeat", c["skip_repeat"]))
     c["alerts"] = bool(b.get("alerts", c["alerts"]))
+    c["sd_debt"] = bool(b.get("sd_debt", c["sd_debt"]))
+    tm = str(b.get("sd_debt_time") or c["sd_debt_time"])
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", tm):
+        return 400, {"error": "Qarzlar hisoboti vaqti HH:MM ko'rinishida bo'lsin"}
+    c["sd_debt_time"] = tm
     c["enabled"] = bool(b.get("enabled", c["enabled"]))
     if c["enabled"] and not c["token"]:
         return 400, {"error": "Avval bot tokenini kiriting"}
@@ -2430,7 +2447,7 @@ def sales_plan_save(b):
 # ---------------------------------------------------------- savdo: Excel eksport (kunlik tovarlar, qoldiq, qaytarish)
 def xlsx_bytes(sheets):
     """Kutubxonasiz .xlsx. sheets = [(nom, [(sarlavha, tur, kenglik)], qatorlar)].
-    tur: s — matn, n — son, m — pul (#,##0), d — sana ("YYYY-MM-DD"). Qiymat (qiymat, "red") bo'lsa — qizil fon.
+    tur: s — matn, n — son, m — pul (#,##0), u — pul kasr bilan (#,##0.00), d — sana ("YYYY-MM-DD"). Qiymat (qiymat, "red") bo'lsa — qizil fon.
     Varaqqa 4-element berilsa (nom, ustunlar, qatorlar, jami_qatorlar) — jadval ostida bitta bo'sh qatordan keyin
     qalin "Jami" qatorlari yoziladi (filtr va saralashga kirmaydi)."""
     import zipfile
@@ -2444,8 +2461,8 @@ def xlsx_bytes(sheets):
             i, r = divmod(i - 1, 26)
             s = chr(65 + r) + s
         return s
-    style = {"s": 0, "n": 0, "m": 2, "d": 3}
-    red = {"s": 4, "n": 5, "m": 6, "d": 7}
+    style = {"s": 0, "n": 0, "m": 2, "d": 3, "u": 12}
+    red = {"s": 4, "n": 5, "m": 6, "d": 7, "u": 13}
     names, used = [], set()
     for nm, *_ in sheets:
         nm = re.sub(r"[\[\]:*?/\\]", " ", nm)[:31] or "Varaq"
@@ -2500,13 +2517,13 @@ def xlsx_bytes(sheets):
                    '<fill><patternFill patternType="solid"><fgColor rgb="FFFFD7D7"/><bgColor indexed="64"/></patternFill></fill></fills>'
                    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
                    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-                   '<cellXfs count="12">' + xf(0) + xf(0, 2, 1, True) + xf(3) + xf(164)
+                   '<cellXfs count="15">' + xf(0) + xf(0, 2, 1, True) + xf(3) + xf(164)
                    + xf(0, 3) + xf(0, 3) + xf(3, 3) + xf(164, 3) + xf(0, 0, 0, True)
-                   + xf(0, 0, 2) + xf(3, 0, 2) + xf(164, 0, 2) + '</cellXfs>'
+                   + xf(0, 0, 2) + xf(3, 0, 2) + xf(164, 0, 2) + xf(4) + xf(4, 3) + xf(4, 0, 2) + '</cellXfs>'
                    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
                    '</styleSheet>')
         base = date(1899, 12, 30)
-        bold = {"s": 9, "n": 10, "m": 10, "d": 11}
+        bold = {"s": 9, "n": 9, "m": 10, "d": 11, "u": 14}
         for i, (nm, cols, rows, *foot) in enumerate(sheets):
             foot = foot[0] if foot else []
             out = ['<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -2535,7 +2552,7 @@ def xlsx_bytes(sheets):
                     if kind == "d" and isinstance(v, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
                         cells.append(f'<c r="{ref}" s="{st}"><v>{(date.fromisoformat(v) - base).days}</v></c>')
                     elif isinstance(v, (int, float)) and not isinstance(v, bool) and kind != "s":
-                        cells.append(f'<c r="{ref}" s="{st}"><v>{round(v, 2 if kind == "m" else 3) if isinstance(v, float) else v}</v></c>')
+                        cells.append(f'<c r="{ref}" s="{st}"><v>{round(v, 2 if kind in ("m", "u") else 3) if isinstance(v, float) else v}</v></c>')
                     else:
                         if kind == "s" and cols[k][2] >= 60:
                             st = 8 if not st else st
@@ -4209,6 +4226,665 @@ def sd_save(b):
         SD_SESS.update(cookies=cookies, user=user, host=host)
     SD_CACHE.clear()
     return 200, {"ok": True, **sd_public()}
+
+
+# ----------------------------------------------------------------- Qarzdorlik: SalesDoc + qo'lda yuritiladigan qarzlar
+# SalesDoc "Долги по заказам" (/clients/computation) har buyurtma bo'yicha faqat JAMI yopilgan summani beradi —
+# qaysi kuni yopilgani yo'q. Shuning uchun har kuni ertalab (00:05) yopilmagan buyurtmalar nusxasi bazaga yoziladi.
+# Davr hisoboti: davr boshidagi nusxa bilan davr oxiridagi nusxa (bugun bo'lsa — hozirgi holat) solishtiriladi.
+# Solishtirish kaliti — mijoz + valyuta + buyurtma sanasi (Excel'da bitta kunning qarzi bitta qatorda bo'ladi).
+# Eski qarz kamaygan bo'lsa — shuncha uchirilgan; ro'yxatdan chiqib ketgani (yopilgan yoki o'chirilgan) to'liq uchirilgan.
+# Qo'lda yuritiladigan qarzlar (o'zimizning do'kon va xodimlar, Garnier, Linko): boshlang'ich summa Excel'dan,
+# uchirilgani dashboard'da qo'lda kiritiladi. Mijozga javobgar, holat, beriladigan sana va izoh dashboard'da saqlanadi.
+# SalesDoc'dagi ma'lumot o'zgarmaydi (faqat o'qiladi).
+SD_DEBT_PATH = ("/clients/computation/AjaxIndex?type=debt&length=-1&status={st}&page=index&noFormatting=y"
+                "&search[value]=&search[regex]=false&datestart=&endstart=&datestart_srok=&endstart_srok=")
+SD_DEBT_SNAP_AT = (0, 5)          # har kuni 00:05 dan keyin kun boshi nusxasi
+SD_DEBT_KEEP_DAYS = 400
+SD_DEBT_STATE = {"try_at": 0, "send_try": 0, "error": None}
+SD_OPEN_CACHE = {}
+DQ_HOLAT = ["Unadigan", "Unmaydigon", "Nomalum"]
+DQ_SRC = {"salesdoc": "SalesDoc", "qolda": "Qo'lda", "garnier": "Garnier", "linko": "Linko"}
+DQ_NONE = "— (belgilanmagan)"
+
+
+def _sd_cur(c):
+    return "usd" if re.search(r"доллар|usd|\$", c or "", re.I) else "uzs"
+
+
+def dq_ckey(name):
+    """Mijoz kaliti: kichik harf, faqat harf va raqamlar (Excel va SalesDoc'dagi yozilishi bir xil bo'lsin)."""
+    s = (name or "").lower().replace("ё", "е")
+    for a in "ʻ’`ʼ‘'\\":
+        s = s.replace(a, "")
+    return re.sub(r"[\W_]+", "", s)
+
+
+def _sd_debt_rows(status, timeout=240):
+    raw = sd_get(SD_DEBT_PATH.format(st=status), "qarzlar ro'yxatini", xhr=True, timeout=timeout)
+    try:
+        data = json.loads(raw).get("data")
+    except (ValueError, AttributeError):
+        data = None
+    if not isinstance(data, list):
+        raise SalesDocError("SalesDoc qarzlar ro'yxati tushunarsiz ko'rinishda keldi (sahifa tuzilishi o'zgargan bo'lishi mumkin).")
+    return [r for r in data if isinstance(r, dict) and r.get("id")]
+
+
+def sd_open_debts(max_age=0):
+    """SalesDoc'dagi yopilmagan buyurtmalar (qarzlar) — hozirgi holat. {buyurtma_id: {...}}"""
+    hit = SD_OPEN_CACHE.get("v")
+    if max_age and hit and time.time() - hit[0] < max_age:
+        return hit[1]
+    out = {}
+    for r in _sd_debt_rows(2):
+        dolg = float(r.get("dolg") or 0)
+        if dolg >= -0.005:            # manfiy — mijoz qarzi; 0 yoki musbat — qarz yo'q (ortiqcha to'lov)
+            continue
+        out[str(r["id"])] = {"client_id": str(r.get("client_id") or ""), "client": (r.get("client") or "").strip(),
+                             "tel": _fmt_phone(r.get("tel")), "agent": (r.get("agent") or "").strip(),
+                             "exp": (r.get("exp") or "").strip(), "currency": _sd_cur(r.get("currency")),
+                             "odate": _sd_date(r.get("date"))[:10], "summa": -float(r.get("summa") or 0), "debt": -dolg}
+    SD_OPEN_CACHE["v"] = (time.time(), out)
+    return out
+
+
+def _snap_insert(c, day, rows):
+    c.executemany("INSERT OR REPLACE INTO sd_debt_snap(date, oid, client_id, client, tel, agent, exp, currency, odate, summa, debt) "
+                  "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                  [(day, k, r["client_id"], r["client"], r["tel"], r["agent"], r["exp"], r["currency"], r["odate"],
+                    r["summa"], r["debt"]) for k, r in rows.items()])
+
+
+def sd_debt_snapshot(day):
+    rows = sd_open_debts()
+    taken = fmt_time(now_local())
+    with db.lock:
+        c = db.conn
+        c.execute("DELETE FROM sd_debt_snap WHERE date=?", (day,))
+        _snap_insert(c, day, rows)
+        c.execute("INSERT OR REPLACE INTO sd_debt_days(date, taken, rows, sent) VALUES(?,?,?,"
+                  "(SELECT sent FROM sd_debt_days WHERE date=?))", (day, taken, len(rows), day))
+        old = (now_local().date() - timedelta(days=SD_DEBT_KEEP_DAYS)).isoformat()
+        c.execute("DELETE FROM sd_debt_snap WHERE date<?", (old,))
+        c.execute("DELETE FROM sd_debt_days WHERE date<?", (old,))
+        c.commit()
+    return len(rows)
+
+
+def _sd_snap(day):
+    return {r["oid"]: r for r in db.q("SELECT * FROM sd_debt_snap WHERE date=?", (day,))}
+
+
+def dq_meta():
+    return {r["ckey"]: r for r in db.q("SELECT * FROM dq_meta")}
+
+
+def _jkey(n):
+    return " ".join((n or "").lower().split())
+
+
+def dq_jav_name(name):
+    """Javobgar nomi: katta-kichik harf yoki bo'shliq farqi bilan yozilgan bo'lsa ham — bazadagi yozilishi bilan bitta."""
+    name = " ".join((name or "").split())[:100]
+    for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''"):
+        if _jkey(r["javobgar"]) == _jkey(name):
+            return r["javobgar"]
+    return name
+
+
+def sd_paid_info():
+    days = db.q("SELECT date, taken, rows, sent FROM sd_debt_days ORDER BY date")
+    return {"connected": bool(sd_cfg()["username"]), "days": days,
+            "first": days[0]["date"] if days else None, "error": SD_DEBT_STATE["error"],
+            "manual": db.q("SELECT COUNT(*) n FROM dq_manual")[0]["n"]}
+
+
+def _next_day(d):
+    return (date.fromisoformat(d) + timedelta(days=1)).isoformat()
+
+
+def sd_paid_report(d1, d2, live_age=0):
+    """Davr (d1..d2) ichida uchirilgan qarzlar — mijoz bo'yicha. (natija, None) yoki (None, xato_matni)."""
+    today = now_local().date().isoformat()
+    start = db.q("SELECT date, taken FROM sd_debt_days WHERE date=?", (d1,)) or \
+        db.q("SELECT date, taken FROM sd_debt_days WHERE date>? AND date<=? ORDER BY date LIMIT 1", (d1, d2))
+    if start:
+        d1 = start[0]["date"]       # oy/yil boshida hali hisob yo'q edi — birinchi nusxadan boshlab
+    else:
+        first = db.q("SELECT MIN(date) d FROM sd_debt_days")[0]["d"]
+        return None, (f"{d1[8:]}.{d1[5:7]}.{d1[:4]} uchun kun boshi nusxasi yo'q. "
+                      + (f"Hisob {first[8:]}.{first[5:7]}.{first[:4]} dan boshlab bor." if first
+                         else "Dashboard hali birorta nusxa olmagan (Excel'dan boshlang'ich holatni yuklang)."))
+    s = _sd_snap(d1)
+    nxt = db.q("SELECT date, taken FROM sd_debt_days WHERE date>? ORDER BY date LIMIT 1", (d2,))
+    if nxt:
+        e, end_at = _sd_snap(nxt[0]["date"]), nxt[0]["taken"]
+    elif d2 >= today:
+        e, end_at = sd_open_debts(live_age), fmt_time(now_local())
+    else:
+        return None, "Davr oxiri uchun nusxa yo'q (dashboard o'sha kunlari o'chiq bo'lgan bo'lishi mumkin)."
+    meta = dq_meta()
+    clients = {}
+
+    def cl(ck, cur, src, name, tel=""):
+        k = (ck, cur, src)
+        if k not in clients:
+            m = meta.get(ck) or {}
+            clients[k] = {"ckey": ck, "client": name, "currency": cur, "source": src, "tel": tel,
+                          "javobgar": " ".join((m.get("javobgar") or "").split()) or DQ_NONE, "holat": m.get("holat") or "",
+                          "promise": m.get("promise") or "", "comment": m.get("comment") or "",
+                          "start": 0.0, "paid": 0.0, "left": 0.0, "new": 0.0}
+        c = clients[k]
+        if tel and not c["tel"]:
+            c["tel"] = tel
+        return c
+
+    def by_key(rows):
+        g = {}
+        for r in rows.values():
+            k = (dq_ckey(r["client"]), r["currency"], r["odate"])
+            x = g.setdefault(k, {"debt": 0.0, "client": r["client"], "tel": r.get("tel") or ""})
+            x["debt"] += r["debt"]
+        return g
+    gs, ge = by_key(s), by_key(e)
+    for k, a in gs.items():
+        now = ge[k]["debt"] if k in ge else 0.0
+        c = cl(k[0], k[1], "salesdoc", (ge.get(k) or a)["client"], a["tel"])
+        c["start"] += a["debt"]
+        c["left"] += min(now, a["debt"])
+        c["paid"] += max(a["debt"] - now, 0.0)
+        c["new"] += max(now - a["debt"], 0.0)     # shu sana bilan keyin qo'shilgan buyurtma — yangi qarz
+    for k, b in ge.items():
+        if k not in gs:
+            cl(k[0], k[1], "salesdoc", b["client"], b["tel"])["new"] += b["debt"]
+    # qo'lda yuritiladigan qarzlar: boshlang'ich (since <= d1), davrdagi yangi (d1 < since <= d2+1), to'lovlar
+    end_since = _next_day(d2)
+    for m in db.q("SELECT ckey, client, source, currency, tel, since, amount FROM dq_manual"):
+        c = cl(m["ckey"], m["currency"], m["source"], m["client"], m["tel"] or "")
+        if m["since"] <= d1:
+            c["start"] += m["amount"]
+        elif m["since"] <= end_since:
+            c["new"] += m["amount"]
+    for p in db.q("SELECT ckey, source, currency, date, amount FROM dq_pay WHERE date<=?", (d2,)):
+        k = (p["ckey"], p["currency"], p["source"])
+        if k not in clients:
+            continue
+        if p["date"] < d1:
+            clients[k]["start"] -= p["amount"]
+        else:
+            clients[k]["paid"] += p["amount"]
+    for c in clients.values():
+        if c["source"] != "salesdoc":
+            c["left"] = c["start"] - c["paid"]
+        for f in ("start", "paid", "left", "new"):
+            c[f] = round(c[f], 2)
+    lst = [c for c in clients.values() if c["start"] > 0.005 or c["new"] > 0.005 or abs(c["paid"]) > 0.005]
+    summ = {}
+    for c in lst:
+        t = summ.setdefault(c["currency"], {"start": 0.0, "paid": 0.0, "left": 0.0, "new": 0.0, "clients": 0})
+        for f in ("start", "paid", "left", "new"):
+            t[f] += c[f]
+        t["clients"] += c["paid"] > 0.005
+
+    def group(field, label=None):
+        g = {}
+        for c in lst:
+            nm = c[field] or "— (ko'rsatilmagan)"
+            nm = label(nm) if label else nm
+            x = g.setdefault(" ".join(nm.lower().split()), {"name": nm, "uzs": [0.0, 0.0, 0.0, 0.0], "usd": [0.0, 0.0, 0.0, 0.0], "clients": 0})
+            v = x[c["currency"]]
+            v[0] += c["start"]
+            v[1] += c["paid"]
+            v[2] += c["left"]
+            v[3] += c["new"]
+            x["clients"] += c["paid"] > 0.005
+        return sorted(g.values(), key=lambda x: (-x["uzs"][1], -x["usd"][1], -x["uzs"][0], x["name"]))
+    lst.sort(key=lambda c: (-c["paid"], -c["start"], c["client"]))
+    return {"from": d1, "to": d2, "start_at": start[0]["taken"], "end_at": end_at, "summary": summ, "clients": lst,
+            "javobgar": group("javobgar"), "holat": group("holat"),
+            "source": group("source", lambda s: DQ_SRC.get(s, s))}, None
+
+
+SD_CUR_NAME = {"uzs": "so'm", "usd": "$"}
+
+
+def _sd_dt(t):
+    if t and re.match(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", t):
+        return f"{t[8:10]}.{t[5:7]}.{t[:4]} {t[11:16]}"
+    return t or ""
+
+
+def _pct(p, s):
+    return round(p / s * 100, 1) if s else 0
+
+
+def sd_paid_xlsx(rep):
+    sheets = []
+    per = f"{rep['from'][8:]}.{rep['from'][5:7]}.{rep['from'][:4]}" + \
+          (f" — {rep['to'][8:]}.{rep['to'][5:7]}.{rep['to'][:4]}" if rep["to"] != rep["from"] else "")
+    curs = [c for c in ("uzs", "usd") if c in rep["summary"]]
+    S = rep["summary"]
+    sheets.append(("Umumiy", [("Ko'rsatkich", "s", 44)] + [(SD_CUR_NAME[c], "u" if c == "usd" else "m", 22) for c in curs], [
+        ["Davr", *[per for _ in curs]],
+        ["Hisob boshlangan vaqt", *[_sd_dt(rep["start_at"]) for _ in curs]],
+        ["Hisob tugagan vaqt", *[_sd_dt(rep["end_at"]) for _ in curs]],
+        ["Davr boshidagi umumiy qarzdorlik", *[S[c]["start"] for c in curs]],
+        ["Uchirildi (to'landi / yopildi)", *[S[c]["paid"] for c in curs]],
+        ["Umumiy qarzdorlikdan uchdi, %", *[str(_pct(S[c]["paid"], S[c]["start"])).replace(".", ",") + "%" for c in curs]],
+        ["Shu qarzlardan qolgani", *[S[c]["left"] for c in curs]],
+        ["Davr ichida yangi qo'shilgan qarz (foizga kirmaydi)", *[S[c]["new"] for c in curs]],
+        ["Hozirgi umumiy qarzdorlik", *[S[c]["left"] + S[c]["new"] for c in curs]],
+        ["Qarzi uchirilgan mijozlar soni", *[str(S[c]["clients"]) for c in curs]],
+    ]))
+    for key, title, who in (("javobgar", "Javobgarlar", "Javobgar"), ("holat", "Holat bo'yicha", "Holati"),
+                            ("source", "Manba bo'yicha", "Manba")):
+        lst = rep[key]
+        cols, foot = [("№", "n", 6), (who, "s", 30)], ["", "JAMI"]
+        for c in curs:
+            k, nm = ("u" if c == "usd" else "m"), SD_CUR_NAME[c]
+            cols += [(f"Boshidagi qarz ({nm})", k, 20), (f"Uchirildi ({nm})", k, 18), (f"Uchdi % ({nm})", "n", 12),
+                     (f"Qolgan ({nm})", k, 18), (f"Yangi qarz ({nm})", k, 17)]
+            st, pd, lf, nw = (sum(x[c][i] for x in lst) for i in range(4))
+            foot += [st, pd, _pct(pd, st), lf, nw]
+        cols.append(("Uchirgan mijozlar", "n", 12))
+        rows = []
+        for i, x in enumerate(lst):
+            r = [i + 1, x["name"]]
+            for c in curs:
+                r += [x[c][0], x[c][1], _pct(x[c][1], x[c][0]), x[c][2], x[c][3]]
+            rows.append(r + [x["clients"]])
+        sheets.append((title, cols, rows, [foot]))
+    for c in curs:
+        k, nm = ("u" if c == "usd" else "m"), SD_CUR_NAME[c]
+        cl = [x for x in rep["clients"] if x["currency"] == c]
+        sheets.append((f"Mijozlar ({nm})", [
+            ("№", "n", 6), ("Mijoz", "s", 32), ("Manba", "s", 11), ("Javobgar", "s", 24), ("Holati", "s", 12),
+            ("Telefon", "s", 17), (f"Boshidagi qarz ({nm})", k, 19), (f"Uchirildi ({nm})", k, 17), ("Uchdi, %", "n", 9),
+            (f"Qolgan ({nm})", k, 17), (f"Yangi qarz ({nm})", k, 16), ("Beriladigan sana", "d", 15), ("Izoh", "s", 40)],
+            [[i + 1, x["client"], DQ_SRC.get(x["source"], x["source"]), x["javobgar"], x["holat"], x["tel"], x["start"],
+              x["paid"], _pct(x["paid"], x["start"]), x["left"], x["new"], x["promise"], x["comment"]]
+             for i, x in enumerate(cl)],
+            [["", "JAMI", "", f"{len(cl)} ta mijoz", "", "", sum(x["start"] for x in cl), sum(x["paid"] for x in cl),
+              _pct(sum(x["paid"] for x in cl), sum(x["start"] for x in cl)), sum(x["left"] for x in cl),
+              sum(x["new"] for x in cl)]]))
+    return xlsx_bytes(sheets)
+
+
+def _money(v, cur):
+    s = f"{v:,.2f}" if cur == "usd" else f"{round(v):,}"
+    return s.replace(",", " ").replace(".", ",") + (" $" if cur == "usd" else " so'm")
+
+
+def sd_paid_caption(rep):
+    d = rep["from"]
+    pc = lambda p, s: str(_pct(p, s)).replace(".", ",") + "%"
+    lines = [f"📊 <b>Uchirilgan qarzlar — {d[8:]}.{d[5:7]}.{d[:4]}</b>", ""]
+    for c in ("uzs", "usd"):
+        t = rep["summary"].get(c)
+        if not t:
+            continue
+        lines += [f"{'💵' if c == 'uzs' else '💲'} <b>{SD_CUR_NAME[c]}</b>",
+                  f"Umumiy qarzdorlik: {_money(t['start'], c)}",
+                  f"Uchirildi: <b>{_money(t['paid'], c)}</b> ({pc(t['paid'], t['start'])})",
+                  f"Qoldi: {_money(t['left'] + t['new'], c)}" + (f" (yangi qarz {_money(t['new'], c)})" if t["new"] > 0.005 else ""),
+                  f"Uchirgan mijozlar: {t['clients']} ta", ""]
+    t0 = _sd_dt(rep["start_at"])
+    tail = f"🕒 {t0[-5:] if re.fullmatch(r'[\d.]+ \d\d:\d\d', t0) else html.escape(t0)} → {_sd_dt(rep['end_at'])[-5:]} · batafsil — Excel faylda"
+    top = [x for x in rep["javobgar"] if x["uzs"][1] > 0.005 or x["usd"][1] > 0.005]
+    jl = []
+    for x in top:
+        part = [f"{_money(x[c][1], c)} ({pc(x[c][1], x[c][0])})" for c in ("uzs", "usd") if x[c][1] > 0.005]
+        jl.append(f"• {html.escape(x['name'][:40])} — " + " · ".join(part))
+    while True:     # Telegram izohi 1024 belgidan oshmasin — sig'maganlar Excel'da
+        more = len(top) - len(jl)
+        body = lines + ((["👤 <b>Javobgarlar</b>"] + jl + ([f"… yana {more} ta — Excel'da"] if more else []) + [""]) if jl else [])
+        txt = "\n".join(body + [tail])
+        if len(txt) <= 1024 or not jl:
+            return txt[:1024]
+        jl.pop()
+
+
+def tg_send_doc(token, chat, caption, fname, data):
+    """Telegram'ga fayl yuborish. (ok, xato_matni, yangi_chat_id)"""
+    new_chat = None
+    for _ in range(4):
+        j = tg_call(token, "sendDocument", {"chat_id": chat, "caption": caption, "parse_mode": "HTML"},
+                    {"document": (fname, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                    timeout=90)
+        if j.get("ok"):
+            return True, None, new_chat
+        prm = j.get("parameters") or {}
+        if prm.get("migrate_to_chat_id"):
+            chat = new_chat = str(prm["migrate_to_chat_id"])
+            continue
+        if j.get("error_code") == 429 and prm.get("retry_after"):
+            time.sleep(min(int(prm["retry_after"]), 60) + 1)
+            continue
+        return False, j.get("description") or f"xato {j.get('error_code')}", new_chat
+    return False, "Telegram javob bermadi", new_chat
+
+
+def sd_paid_send(day):
+    """Kun hisobotini Telegram chatlariga yuboradi. (status, javob)"""
+    c = tg_cfg()
+    if not (c["token"] and c["chats"]):
+        return 400, {"error": "Telegram'da bot tokeni yoki chat yo'q"}
+    rep, err = sd_paid_report(day, day)
+    if err:
+        return 400, {"error": err}
+    data, cap = sd_paid_xlsx(rep), sd_paid_caption(rep)
+    sent, bad = 0, []
+    for ch in c["chats"]:
+        ok, e, new_chat = tg_send_doc(c["token"], ch["id"], cap, f"uchirilgan_qarzlar_{day}.xlsx", data)
+        if new_chat:
+            ch["id"] = new_chat
+            save_config(CFG)
+        if ok:
+            sent += 1
+        else:
+            bad.append(f"{ch.get('title') or ch['id']}: {e}")
+    if sent:
+        db.x("UPDATE sd_debt_days SET sent=? WHERE date=?", (fmt_time(now_local()), day))
+    if bad:
+        return 400 if not sent else 200, {"error": "Yuborilmadi — " + "; ".join(bad), "sent": sent}
+    return 200, {"ok": True, "sent": sent}
+
+
+# --- qarzdorlik sahifasi: ro'yxat, izoh, qo'lda to'lov va qarz
+def dq_list():
+    today = now_local().date().isoformat()
+    rep, err = sd_paid_report(today, today, live_age=120)
+    if err:
+        return {"connected": bool(sd_cfg()["username"]), "error": err, "clients": [], "summary": {}}
+    names = {}
+    for n in [x["name"] for x in rep["javobgar"] if x["name"] != DQ_NONE] + \
+            [r["javobgar"] for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''")]:
+        names.setdefault(_jkey(n), n)
+    names = sorted(names.values(), key=str.lower)
+    return {"connected": True, "clients": rep["clients"], "summary": rep["summary"], "start_at": rep["start_at"],
+            "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC}
+
+
+def _dq_date(v):
+    v = str(v or "").strip()
+    return v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else ""
+
+
+def dq_meta_save(b, by):
+    ck = dq_ckey(b.get("ckey") or b.get("client"))
+    if not ck:
+        return 400, {"error": "Mijoz ko'rsatilmagan"}
+    holat = str(b.get("holat") or "")
+    if holat and holat not in DQ_HOLAT:
+        return 400, {"error": "Holat noto'g'ri"}
+    promise = str(b.get("promise") or "").strip()
+    if promise and not _dq_date(promise):
+        return 400, {"error": "Beriladigan sana noto'g'ri"}
+    db.x("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by) VALUES(?,?,?,?,?,?,?,?)",
+         (ck, str(b.get("client") or "")[:200], dq_jav_name(b.get("javobgar")), holat, promise,
+          str(b.get("comment") or "").strip()[:2000], fmt_time(now_local()), by))
+    return 200, {"ok": True}
+
+
+def _dq_money(v):
+    try:
+        v = round(float(str(v).replace(" ", "").replace(",", ".")), 2)
+    except ValueError:
+        return None
+    return v if 0 < v < 1e13 else None
+
+
+def dq_pay_add(b, by):
+    ck, src, cur = dq_ckey(b.get("ckey")), str(b.get("source") or ""), str(b.get("currency") or "")
+    if not ck or src not in DQ_SRC or src == "salesdoc" or cur not in SD_CUR_NAME:
+        return 400, {"error": "SalesDoc qarzlari SalesDoc'ning o'zidan hisoblanadi — qo'lda faqat qo'lda yuritiladigan qarzga kiritiladi"}
+    amt, day = _dq_money(b.get("amount")), _dq_date(b.get("date")) or now_local().date().isoformat()
+    if not amt:
+        return 400, {"error": "Summani kiriting"}
+    if not db.q("SELECT 1 FROM dq_manual WHERE ckey=? AND source=? AND currency=?", (ck, src, cur)):
+        return 404, {"error": "Bu mijozning qo'lda yuritiladigan qarzi yo'q"}
+    db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES(?,?,?,?,?,?,?,?)",
+         (ck, src, cur, day, amt, str(b.get("note") or "").strip()[:500], by, fmt_time(now_local())))
+    return 200, {"ok": True}
+
+
+def dq_manual_add(b, by):
+    name, src, cur = str(b.get("client") or "").strip()[:200], str(b.get("source") or "qolda"), str(b.get("currency") or "")
+    if not dq_ckey(name):
+        return 400, {"error": "Mijoz nomini kiriting"}
+    if src not in DQ_SRC or src == "salesdoc" or cur not in SD_CUR_NAME:
+        return 400, {"error": "Manba yoki valyuta noto'g'ri"}
+    amt = _dq_money(b.get("amount"))
+    if not amt:
+        return 400, {"error": "Summani kiriting"}
+    day = _dq_date(b.get("date")) or now_local().date().isoformat()
+    db.x("INSERT INTO dq_manual(ckey, client, source, currency, odate, since, amount, agent, tel, note, by, at) "
+         "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+         (dq_ckey(name), name, src, cur, day, _next_day(day), amt, "", str(b.get("tel") or "")[:40],
+          str(b.get("note") or "").strip()[:500], by, fmt_time(now_local())))
+    if b.get("javobgar") and not db.q("SELECT 1 FROM dq_meta WHERE ckey=?", (dq_ckey(name),)):
+        dq_meta_save({"client": name, "javobgar": b.get("javobgar")}, by)
+    return 200, {"ok": True}
+
+
+def dq_history(ck):
+    ck = dq_ckey(ck)
+    return {"pays": db.q("SELECT id, source, currency, date, amount, note, by, at FROM dq_pay WHERE ckey=? ORDER BY date DESC, id DESC", (ck,)),
+            "manual": db.q("SELECT id, source, currency, odate, since, amount, note, by, at FROM dq_manual WHERE ckey=? ORDER BY odate", (ck,))}
+
+
+def dq_pay_del(b):
+    pid = int(b.get("id") or 0)
+    if not db.n("DELETE FROM dq_pay WHERE id=?", (pid,)):
+        return 404, {"error": "Topilmadi"}
+    return 200, {"ok": True}
+
+
+# --- Excel'dan boshlang'ich holat
+def xlsx_read(raw):
+    """Kutubxonasiz .xlsx o'qish: {varaq_nomi: [{ustun_harfi: qiymat}, ...]}"""
+    import zipfile
+    try:
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        names = z.namelist()
+        ss = []
+        if "xl/sharedStrings.xml" in names:
+            x = z.read("xl/sharedStrings.xml").decode("utf-8")
+            for si in re.findall(r"<si>(.*?)</si>", x, re.S):
+                ss.append(html.unescape("".join(re.findall(r"<t[^>]*>(.*?)</t>", si, re.S))))
+        wb = z.read("xl/workbook.xml").decode("utf-8")
+        rels = z.read("xl/_rels/workbook.xml.rels").decode("utf-8")
+    except Exception:
+        raise ValueError("Fayl .xlsx emas yoki buzilgan")
+    target = {i: t for i, t in re.findall(r'<Relationship [^>]*Id="([^"]+)"[^>]*Target="([^"]+)"', rels)}
+    target.update({i: t for t, i in re.findall(r'<Relationship [^>]*Target="([^"]+)"[^>]*Id="([^"]+)"', rels)})
+    out = {}
+    for tag in re.findall(r"<sheet [^>]*/>", wb):
+        nm = html.unescape((re.search(r'name="([^"]*)"', tag) or [None, ""])[1])
+        rid = (re.search(r'r:id="([^"]*)"', tag) or [None, ""])[1]
+        path = target.get(rid, "")
+        path = path.lstrip("/") if path.startswith("/") else "xl/" + path
+        if path not in names:
+            continue
+        x = z.read(path).decode("utf-8")
+        rows = []
+        for body in re.findall(r"<row[^>]*>(.*?)</row>", x, re.S):
+            d = {}
+            for col, attrs, inner in re.findall(r'<c r="([A-Z]+)\d+"([^>]*?)(?:/>|>(.*?)</c>)', body, re.S):
+                v = re.search(r"<v>(.*?)</v>", inner or "")
+                t = re.search(r't="(\w+)"', attrs)
+                val = html.unescape(v.group(1)) if v else html.unescape("".join(re.findall(r"<t[^>]*>(.*?)</t>", inner or "")))
+                if t and t.group(1) == "s" and v:
+                    val = ss[int(val)] if int(val) < len(ss) else ""
+                d[col] = val.strip()
+            rows.append(d)
+        out[nm] = rows
+    return out
+
+
+DQ_COLS = {"client": ("название клиента", "клиент"), "agent": ("агент",), "holat": ("holati",), "javobgar": ("javobgar",),
+           "promise": ("beriladigan sana",), "currency": ("способ оплаты",), "date": ("дата",),
+           "amount": ("остаток долга",), "tel": ("номер телефона", "телефон")}
+
+
+def _xl_date(v):
+    v = (v or "").strip()
+    if re.fullmatch(r"\d{5}(\.\d+)?", v):
+        return (date(1899, 12, 30) + timedelta(days=int(float(v)))).isoformat()
+    m = re.fullmatch(r"(\d{2})[./](\d{2})[./](\d{4}).*", v)
+    if m:
+        return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+    return v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else ""
+
+
+def dq_parse_excel(raw):
+    """Qarzdorlik Excel'idan qatorlar: mijoz, agent, holat, javobgar, beriladigan sana, valyuta, sana, qoldiq."""
+    sheets = xlsx_read(raw)
+    best = None
+    for nm, rows in sheets.items():
+        for i, r in enumerate(rows[:10]):
+            low = {c: v.lower().strip() for c, v in r.items()}
+            m = {f: next((c for c, v in low.items() if v in keys), None) for f, keys in DQ_COLS.items()}
+            if m["client"] and m["amount"] and m["currency"]:
+                score = sum(1 for v in m.values() if v) + (5 if nm.lower() == "sales" else 0)
+                if not best or score > best[0]:
+                    best = (score, nm, i, m)
+    if not best:
+        raise ValueError("Excel'da «Название клиента», «Способ оплаты» va «Остаток долга» ustunlari bor varaq topilmadi")
+    _, nm, hi, m = best
+    out = []
+    for r in sheets[nm][hi + 1:]:
+        g = lambda f: r.get(m[f], "") if m[f] else ""
+        try:
+            amt = abs(float(g("amount").replace(" ", "").replace(",", ".")))
+        except ValueError:
+            continue
+        if not g("client") or amt < 0.005:
+            continue
+        prom = g("promise")
+        out.append({"client": g("client"), "agent": g("agent"), "holat": g("holat"), "javobgar": g("javobgar"),
+                    "promise": _xl_date(prom), "promise_text": "" if _xl_date(prom) else prom,
+                    "currency": _sd_cur(g("currency")), "odate": _xl_date(g("date")), "amount": amt, "tel": g("tel")})
+    return nm, out
+
+
+def dq_import(raw, base_day, label, by):
+    """Excel — boshlang'ich holat (base_day kuni boshi). SalesDoc qatorlari kun boshi nusxasiga, qolganlari qo'lda
+    yuritiladigan qarzlarga yoziladi; javobgar, holat, beriladigan sana mijozga bog'lanadi. Oldingi qo'lda kiritilgan
+    qarzlar va to'lovlar o'chiriladi (yangi boshlang'ich holat)."""
+    sheet, rows = dq_parse_excel(raw)
+    if not rows:
+        raise ValueError(f"«{sheet}» varag'ida qarz qatori topilmadi")
+    all_keys, sd_names = set(), set()
+    for r in _sd_debt_rows(1, timeout=300):           # hamma buyurtmalar (yopilganlari ham) — qator SalesDoc'nikimi?
+        ck = dq_ckey(r.get("client"))
+        sd_names.add(ck)
+        all_keys.add((ck, _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]))
+    open_now = sd_open_debts()
+    snap, manual, meta, stat, odd = {}, [], {}, {}, []
+    for r in rows:
+        ck = dq_ckey(r["client"])
+        k = (ck, r["currency"], r["odate"])
+        ag = dq_ckey(r["agent"])
+        src = "garnier" if ag in ("garnier", "garner") else "linko" if ag == "linko" else \
+            "salesdoc" if k in all_keys else "qolda"
+        if src == "qolda" and ck in sd_names:
+            odd.append(f"{r['client']} ({r['odate'] or 'sanasiz'}, {_money(r['amount'], r['currency'])})")
+        st = stat.setdefault(DQ_SRC[src], {"rows": 0, "uzs": 0.0, "usd": 0.0})
+        st["rows"] += 1
+        st[r["currency"]] += r["amount"]
+        if src == "salesdoc":
+            oid = "xl:" + "|".join(k)
+            x = snap.setdefault(oid, {"client_id": "", "client": r["client"], "tel": r["tel"], "agent": r["agent"], "exp": "",
+                                      "currency": r["currency"], "odate": r["odate"], "summa": 0.0, "debt": 0.0})
+            x["debt"] += r["amount"]
+            x["summa"] += r["amount"]
+        else:
+            manual.append((ck, r["client"], src, r["currency"], r["odate"], base_day, r["amount"], r["agent"], r["tel"],
+                           r["promise_text"], by, fmt_time(now_local())))
+        mm = meta.setdefault(ck, {"name": r["client"], "jav": {}, "hol": {}, "prom": "", "txt": ""})
+        if r["javobgar"]:
+            mm["jav"][r["javobgar"]] = mm["jav"].get(r["javobgar"], 0) + 1
+        if r["holat"] in DQ_HOLAT:
+            mm["hol"][r["holat"]] = mm["hol"].get(r["holat"], 0) + 1
+        mm["prom"] = mm["prom"] or r["promise"]
+        mm["txt"] = mm["txt"] or r["promise_text"]
+    spell = {}
+    for r in rows:
+        if r["javobgar"]:
+            d = spell.setdefault(_jkey(r["javobgar"]), {})
+            nm = " ".join(r["javobgar"].split())
+            d[nm] = d.get(nm, 0) + 1
+    canon = {k: max(v, key=v.get) for k, v in spell.items()}
+    xl_keys = {tuple(o[3:].split("|")) for o in snap}
+    extra = 0
+    for oid, r in open_now.items():          # Excel'da yo'q, lekin SalesDoc'da ochiq eski buyurtmalar — hozirgi holati bilan
+        k = (dq_ckey(r["client"]), r["currency"], r["odate"])
+        if k not in xl_keys and r["odate"] < base_day:
+            snap[oid] = r
+            extra += 1
+    now = fmt_time(now_local())
+    with db.lock:
+        c = db.conn
+        c.execute("DELETE FROM sd_debt_snap WHERE date>=?", (base_day,))
+        c.execute("DELETE FROM sd_debt_days WHERE date>=?", (base_day,))
+        _snap_insert(c, base_day, snap)
+        c.execute("INSERT INTO sd_debt_days(date, taken, rows, sent) VALUES(?,?,?,NULL)", (base_day, label, len(snap)))
+        c.execute("DELETE FROM dq_manual")
+        c.execute("DELETE FROM dq_pay")
+        c.executemany("INSERT INTO dq_manual(ckey, client, source, currency, odate, since, amount, agent, tel, note, by, at) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", manual)
+        for ck, mm in meta.items():
+            old = c.execute("SELECT comment FROM dq_meta WHERE ckey=?", (ck,)).fetchone()
+            comment = (old[0] if old and old[0] else "") or mm["txt"]
+            c.execute("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by) "
+                      "VALUES(?,?,?,?,?,?,?,?)",
+                      (ck, mm["name"], canon[_jkey(max(mm["jav"], key=mm["jav"].get))] if mm["jav"] else "",
+                       max(mm["hol"], key=mm["hol"].get) if mm["hol"] else "", mm["prom"], comment, now, by))
+        c.commit()
+    SD_OPEN_CACHE.clear()
+    return {"ok": True, "sheet": sheet, "rows": len(rows), "sources": stat, "extra_open": extra, "clients": len(meta),
+            "odd": odd[:30], "odd_count": len(odd), "base_day": base_day}
+
+
+class SdDebtWorker(threading.Thread):
+    """Har kuni 00:05 da SalesDoc qarzlari nusxasi; belgilangan vaqtda kun hisobotini Telegram'ga yuborish.
+    Telegram'ni faqat ofis kompyuteri yuboradi (bulut nusxasi ham ishlasa, xabar ikki marta kelmasin)."""
+    daemon = True
+
+    def run(self):
+        time.sleep(60)
+        while True:
+            try:
+                self.tick()
+            except Exception as e:
+                SD_DEBT_STATE["error"] = f"{now_local().strftime('%d.%m %H:%M')} · {e}"
+                print(f"[salesdoc qarzlar] {e}", flush=True)
+            time.sleep(60)
+
+    @staticmethod
+    def tick():
+        if not sd_cfg()["username"]:
+            return
+        now = now_local()
+        day = now.date().isoformat()
+        row = db.q("SELECT taken, sent FROM sd_debt_days WHERE date=?", (day,))
+        if not row and (now.hour, now.minute) >= SD_DEBT_SNAP_AT and time.time() - SD_DEBT_STATE["try_at"] > 300:
+            SD_DEBT_STATE["try_at"] = time.time()
+            n = sd_debt_snapshot(day)
+            SD_DEBT_STATE["error"] = None
+            print(f"[salesdoc qarzlar] {day} kun boshi nusxasi: {n} ta buyurtma", flush=True)
+            return
+        c = tg_cfg()
+        if CLOUD or not (row and c["enabled"] and c["token"] and c["chats"] and c["sd_debt"]) or row[0]["sent"]:
+            return
+        if now.strftime("%H:%M") < c["sd_debt_time"] or time.time() - SD_DEBT_STATE["send_try"] < 600:
+            return
+        SD_DEBT_STATE["send_try"] = time.time()
+        st, res = sd_paid_send(day)
+        if st != 200 or res.get("error"):
+            raise TgError(res.get("error") or "yuborilmadi")
 
 
 # ----------------------------------------------------------------- Oyliklar API (boshqa dashboarddan o'tishlarni o'qish)
@@ -6054,6 +6730,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, r, "image/jpeg", {"Cache-Control": "private, max-age=86400"}) if r else self.send(404, b"", "text/plain")
             if p == "/api/salesdoc":
                 return self.send(200, sd_public())
+            if p == "/api/sdpaid":
+                return self.send(200, sd_paid_info())
+            if p == "/api/dq":
+                try:
+                    return self.send(200, dq_list())
+                except SalesDocError as e:
+                    return self.send(200, {"connected": True, "error": str(e), "clients": [], "summary": {}})
+            if p == "/api/dq/history":
+                return self.send(200, dq_history(qs.get("ckey") or ""))
+            if p == "/api/sdpaid.xlsx":
+                d1 = qs.get("from") or today
+                d2 = min(qs.get("to") or d1, today)
+                if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", d1) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", d2)) or d2 < d1:
+                    return self.send(400, {"error": "Sana noto'g'ri"})
+                if not sd_cfg()["username"]:
+                    return self.send(400, {"error": "SalesDoc ulanmagan. Sozlamalar → SalesDoc bo'limida login/parolni kiriting."})
+                try:
+                    rep, err = sd_paid_report(d1, d2)
+                except SalesDocError as e:
+                    return self.send(502, {"error": str(e)})
+                if err:
+                    return self.send(400, {"error": err})
+                return self.send(200, sd_paid_xlsx(rep), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": f'attachment; filename="uchirilgan_qarzlar_{d1}_{d2}.xlsx"',
+                                  "Cache-Control": "no-store"})
             if p == "/api/oyliklar":
                 return self.send(200, oy_public())
             if p == "/api/expenses":
@@ -6291,6 +6992,35 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(*sd_save(body))
                 except SalesDocError as e:
                     return self.send(400, {"error": str(e)})
+            if p in ("/api/dq/meta", "/api/dq/pay", "/api/dq/pay/del", "/api/dq/manual"):
+                fn = {"/api/dq/meta": lambda: dq_meta_save(body, me), "/api/dq/pay": lambda: dq_pay_add(body, me),
+                      "/api/dq/pay/del": lambda: dq_pay_del(body), "/api/dq/manual": lambda: dq_manual_add(body, me)}[p]
+                return self.send(*fn())
+            if p == "/api/dq/import":
+                day = _dq_date(body.get("date"))
+                if not day:
+                    return self.send(400, {"error": "Excel qaysi kunning holati ekanini tanlang"})
+                try:
+                    raw = base64.b64decode(str(body.get("file") or ""), validate=False)
+                except Exception:
+                    return self.send(400, {"error": "Fayl o'qilmadi"})
+                if not raw or len(raw) > 20 * 1024 * 1024:
+                    return self.send(400, {"error": "Excel faylni tanlang (20 MB gacha)"})
+                label = str(body.get("label") or "").strip()[:60] or f"{day} kun boshi (Excel)"
+                try:
+                    return self.send(200, dq_import(raw, day, label, me))
+                except ValueError as e:
+                    return self.send(400, {"error": str(e)})
+                except SalesDocError as e:
+                    return self.send(502, {"error": str(e)})
+            if p == "/api/sdpaid/send":
+                day = str(body.get("date") or now_local().date().isoformat())
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                    return self.send(400, {"error": "Sana noto'g'ri"})
+                try:
+                    return self.send(*sd_paid_send(day))
+                except (SalesDocError, TgError) as e:
+                    return self.send(502, {"error": str(e)})
             if p == "/api/billz/panel":
                 try:
                     return self.send(*bzp_save(body))
@@ -6372,6 +7102,7 @@ def main():
     Forwarder().start()
     CloudSync().start()
     OyWorker().start()
+    SdDebtWorker().start()   # SalesDoc qarzlari: kunlik nusxa va Telegram hisoboti
     if not DEMO:
         StockSnap().start()   # BILLZ qoldiq tarixi (Excel'dagi "0 qolgan kunlar" uchun)
     if not CLOUD and not DEMO:
