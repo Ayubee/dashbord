@@ -777,7 +777,6 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
         <span class="sp"></span>
         <span class="muted" id="dqUpd"></span>
         <button class="link" id="dqRefresh">↻ Yangilash</button>
-        <button class="btn ghost sm" id="dqAdd" type="button" title="Qo'lda yuritiladigan qarz qo'shish (o'zimizning do'kon, xodim, Garnier, Linko)">+ Qarz</button>
         <button class="btn ghost sm" id="dqImp" type="button" title="Qarzdorlik Excel'ini boshlang'ich holat qilib yuklash">Excel'dan yuklash</button>
         <button class="btn ghost sm" id="dqXls" type="button" title="Kunlik / oylik / yillik uchirilgan qarzlar hisoboti — Excel">↓ Hisobot</button>
       </div>
@@ -1220,7 +1219,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 
 <div class="modal" id="mSdPaid"><form class="mbox sm" id="spForm" autocomplete="off">
   <div class="mhead"><h3>Uchirilgan qarzlar — Excel</h3><button class="x" type="button" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 12px;font-size:13px">Davr boshidagi umumiy qarzdorlik, shu davrda qancha uchirilgani va foizi — umumiy, javobgar, holat, manba va mijoz bo'yicha; so'm va dollar alohida. SalesDoc avtomatik, qo'lda yuritiladiganlar — kiritilgan summalar bo'yicha.</p>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">Excel'dagi boshlang'ich qarz, tanlangan davrda va jami qancha uchirilgani, foizi va qancha qolgani — umumiy, javobgar, holat, manba va mijoz bo'yicha; so'm va dollar alohida. Faqat Excel'dagi (sales varag'i) qarzlar.</p>
   <div class="seg xper" id="spPer" style="margin-bottom:12px"><button type="button" data-x="today">Bugun</button><button type="button" data-x="yday">Kecha</button><button type="button" data-x="week">7 kun</button><button type="button" data-x="month">Shu oy</button><button type="button" data-x="pmonth">O'tgan oy</button><button type="button" data-x="year">Shu yil</button></div>
   <div class="row2">
     <label class="field"><span>Boshlanish</span><input type="date" id="spFrom" required></label>
@@ -1255,30 +1254,13 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 </form></div>
 <datalist id="dqJavList"></datalist>
 
-<div class="modal" id="mDqAdd"><form class="mbox sm" id="dqaForm" autocomplete="off">
-  <div class="mhead"><h3>Qo'lda yuritiladigan qarz</h3><button class="x" type="button" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 12px;font-size:13px">SalesDoc'dagi qarzlar avtomatik olinadi. Bu yerga SalesDoc'da yo'q qarzlar kiritiladi: o'zimizning do'kon va xodimlar, Garnier, Linko.</p>
-  <label class="field"><span>Mijoz</span><input id="dqaName" maxlength="200" required></label>
-  <div class="row2">
-    <label class="field"><span>Manba</span><select id="dqaSrc"><option value="qolda">Qo'lda</option><option value="garnier">Garnier</option><option value="linko">Linko</option></select></label>
-    <label class="field"><span>Valyuta</span><select id="dqaCur"><option value="uzs">So'm</option><option value="usd">$</option></select></label>
-  </div>
-  <div class="row2">
-    <label class="field"><span>Qarz summasi</span><input id="dqaAmt" inputmode="decimal" required></label>
-    <label class="field"><span>Sana</span><input type="date" id="dqaDate"></label>
-  </div>
-  <label class="field"><span>Javobgar</span><input id="dqaJav" list="dqJavList" maxlength="100"></label>
-  <button class="btn full" type="submit" id="dqaBtn">Qo'shish</button>
-  <div class="ferr" id="dqaErr"></div>
-</form></div>
 
 <div class="modal" id="mDqImp"><form class="mbox sm" id="dqiForm" autocomplete="off">
   <div class="mhead"><h3>Excel'dan boshlang'ich holat</h3><button class="x" type="button" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 12px;font-size:13px">Qarzdorlik Excel'i («Название клиента», «Агент», «Holati», «Javobgar», «Beriladigan sana», «Способ оплаты», «Дата», «Остаток долга» ustunli varaq). SalesDoc qatorlari SalesDoc bilan solishtiriladi, qolganlari qo'lda yuritiladigan qarz bo'ladi; javobgar, holat va beriladigan sana mijozlarga bog'lanadi.</p>
+  <p class="muted" style="margin:0 0 12px;font-size:13px">Qarzdorlik Excel'ining <b>sales</b> varag'i boshlang'ich qarz bo'ladi. Hisob faqat shu qatorlar bo'yicha: har biri bo'yicha qancha uchirildi va qancha qoldi. Excel'da yo'q qarzlar hisobga kirmaydi. SalesDoc qatorlari SalesDoc bilan avtomatik solishtiriladi; Garnier, Linko va qo'lda yuritiladiganlarning uchirilgani qo'lda kiritiladi.</p>
   <label class="field"><span>Excel fayl (.xlsx)</span><input type="file" id="dqiFile" accept=".xlsx" required></label>
-  <label class="field"><span>Bu qaysi kun boshidagi holat? (masalan, 12.12 kechqurun bo'lsa — 13.12)</span><input type="date" id="dqiDate" required></label>
-  <label class="field"><span>Izoh</span><input id="dqiLabel" maxlength="60" placeholder="12.12.2026 kechqurun (Excel)"></label>
-  <div class="banner warn" style="margin:0 0 10px;font-size:12.5px">Qayta yuklansa, oldin qo'lda kiritilgan qarzlar va uchirilgan summalar o'chadi va hisob shu kundan qaytadan boshlanadi. Izohlar saqlanib qoladi.</div>
+  <label class="field"><span>Excel qaysi kunning kechqurungi holati?</span><input type="date" id="dqiDate" required></label>
+  <div class="banner warn" style="margin:0 0 10px;font-size:12.5px">Qayta yuklansa, hisob shu Excel'dan qaytadan boshlanadi: oldingi kunlik nusxalar va qo'lda kiritilgan uchirilgan summalar o'chadi. Izohlar saqlanib qoladi.</div>
   <button class="btn full" type="submit" id="dqiBtn">Yuklash</button>
   <div class="ferr" id="dqiErr"></div>
   <div class="muted" id="dqiRes" style="font-size:13px;line-height:1.6;margin-top:10px"></div>
@@ -2099,7 +2081,8 @@ async function loadDq(){
     DQ = d;
     $("dqNot").hidden = d.connected !== false;
     $("dqErr").hidden = !d.error; $("dqErr").textContent = d.error || "";
-    $("dqUpd").textContent = d.end_at ? `Hisob: ${esc(fmtDT2(d.start_at))} → ${hm(d.end_at)}` : "";
+    if (d.empty && d.connected !== false) $("dqErr").innerHTML = "Boshlang'ich holat yo'q. <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
+    $("dqUpd").textContent = d.end_at ? `Excel: ${d.base_label} → hozir ${hm(d.end_at)}` : "";
     fillSel("dqJav", "Hamma javobgarlar", [...new Set(d.clients.map(c => c.javobgar))].sort((a, b) => a.localeCompare(b)));
     fillSel("dqHol", "Hamma holatlar", [...new Set(d.clients.map(c => c.holat || "— (ko'rsatilmagan)"))].sort());
     fillSel("dqSrc", "Hamma manbalar", [...new Set(d.clients.map(c => SRC_N[c.source] || c.source))].sort());
@@ -2118,24 +2101,35 @@ function dqRows(){
 function renderDq(){
   const box = $("dqBody");
   if (!DQ || DQ.connected === false || DQ.error){ box.innerHTML = ""; return; }
-  const rows = dqRows(), T = {uzs: [0, 0, 0], usd: [0, 0, 0]};
-  rows.forEach(c => { const t = T[c.currency]; t[0] += c.start; t[1] += c.paid; t[2] += c.left + c.new; });
-  const card = (cur, col) => `<div class="card stat" style="color:var(--${col})"><div class="l">Umumiy qarz · ${cur === "usd" ? "$" : "so'm"}</div><div class="v sm">${cur === "usd" ? usd(T[cur][2]) : short(T[cur][2])}<small>${cur === "usd" ? "$" : "so'm"}</small></div><div class="bar"><b style="width:100%"></b></div></div>
-    <div class="card stat" style="color:var(--teal)"><div class="l">Bugun uchdi · ${cur === "usd" ? "$" : "so'm"}</div><div class="v sm">${cur === "usd" ? usd(T[cur][1]) : short(T[cur][1])}<small>${dqPc(T[cur][1], T[cur][0])}</small></div><div class="bar"><b style="width:${T[cur][0] ? Math.min(100, T[cur][1] / T[cur][0] * 100 * 5) : 0}%"></b></div></div>`;
+  const rows = dqRows(), T = {uzs: {base: 0, total: 0, left: 0, paid: 0, n: 0}, usd: {base: 0, total: 0, left: 0, paid: 0, n: 0}};
+  rows.forEach(c => { const t = T[c.currency]; t.base += c.base; t.total += c.total; t.left += c.left; t.paid += c.paid; t.n++; });
+  const cu = $("dqCur").value, curs = ["uzs", "usd"].filter(c => (!cu || cu === c) && T[c].n);
+  const fmt = (v, c) => c === "usd" ? usd(v) : short(v), un = c => c === "usd" ? "$" : "so'm";
+  const card = (c, label, v, col, sub, bar) => `<div class="card stat" style="color:var(--${col})"><div class="l">${label} · ${un(c)}</div><div class="v sm">${fmt(v, c)}<small>${sub}</small></div><div class="bar"><b style="width:${bar}%"></b></div></div>`;
+  const pct = (a, b) => b ? Math.min(100, a / b * 100) : 0;
+  const cards = curs.map(c => { const t = T[c];
+    return card(c, "Boshlang'ich qarz", t.base, "orange", un(c), 100)
+      + card(c, "Uchirildi", t.total, "teal", dqPc(t.total, t.base), pct(t.total, t.base))
+      + card(c, "Qoldi", t.left, "red", un(c), pct(t.left, t.base))
+      + card(c, "Bugun uchdi", t.paid, "green", dqPc(t.paid, t.base), Math.min(100, pct(t.paid, t.base) * 5)); }).join("");
   const shown = rows.slice(0, 400);
-  box.innerHTML = `<div class="stats">${card("uzs", "red")}${card("usd", "orange")}</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Manba</th><th>Javobgar</th><th>Holati</th><th>Qarz</th><th>Bugun uchdi</th><th>Beriladigan sana</th><th>Izoh</th></tr></thead><tbody>
-      ${shown.map((c, i) => { const late = c.promise && c.promise < today && c.left + c.new > 0.005;
+  const zero = c => `<span class="muted">0 ${un(c)}</span>`;
+  box.innerHTML = `<div class="stats">${cards}</div>
+    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Manba</th><th>Javobgar</th><th>Holati</th><th class="num">Boshlang'ich qarz</th><th class="num">Uchirildi</th><th class="num">Uchdi</th><th class="num">Qoldi</th><th class="num">Bugun</th><th>Beriladigan sana</th><th>Izoh</th></tr></thead><tbody>
+      ${shown.map(c => { const late = c.promise && c.promise < today && c.left > 0.005;
         return `<tr data-dq="${DQ.clients.indexOf(c)}" style="cursor:pointer" title="Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}">
         <td><b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}</td>
         <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : `<span class="pill p-term">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
         <td>${c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
-        <td class="num strong" style="color:var(--red)">${mny(c.left + c.new, c.currency)}</td>
-        <td class="num">${c.paid > 0.005 ? `<b style="color:var(--teal)">${mny(c.paid, c.currency)}</b> <span class="muted">${dqPc(c.paid, c.start)}</span>` : '<span class="muted">—</span>'}</td>
+        <td class="num">${mny(c.base, c.currency)}</td>
+        <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>` : zero(c.currency)}</td>
+        <td class="num">${c.total > 0.005 ? dqPc(c.total, c.base) : '<span class="muted">0%</span>'}</td>
+        <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) : "0 " + un(c.currency) + " ✓"}</td>
+        <td class="num">${c.paid > 0.005 ? `<b style="color:var(--green)">${mny(c.paid, c.currency)}</b>` : '<span class="muted">—</span>'}</td>
         <td class="num ${late ? "bad" : ""}">${c.promise ? ddmm(c.promise) + (late ? " ⚠" : "") : '<span class="muted">—</span>'}</td>
         <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; }).join("")
-        || `<tr class="empty"><td colspan="8">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
+        || `<tr class="empty"><td colspan="11">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
     </tbody></table></div>${rows.length > shown.length ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${rows.length - shown.length} ta — qidiruv yoki filtr bilan toping.</div>` : ""}</div>`;
   box.querySelectorAll("[data-dq]").forEach(tr => tr.onclick = () => openDq(DQ.clients[+tr.dataset.dq]));
 }
@@ -2145,7 +2139,7 @@ $("dqGo").onclick = () => showSettings("salesdoc");
 async function openDq(c){
   dqCur = c;
   $("dqTitle").textContent = c.client;
-  $("dqSub").textContent = `${SRC_N[c.source] || c.source} · ${c.currency === "usd" ? "$" : "so'm"} · qarz ${mny(c.left + c.new, c.currency)}${c.tel ? " · " + c.tel : ""}`;
+  $("dqSub").textContent = `${SRC_N[c.source] || c.source} · boshlang'ich ${mny(c.base, c.currency)} · uchirildi ${mny(c.total, c.currency)} · qoldi ${mny(c.left, c.currency)}${c.tel ? " · " + c.tel : ""}`;
   $("dqfJav").value = c.javobgar.startsWith("—") ? "" : c.javobgar; $("dqfHol").value = c.holat || ""; $("dqfProm").value = c.promise || ""; $("dqfCom").value = c.comment || "";
   showErr("dqfErr", ""); showErr("dqpErr", "");
   const manual = c.source !== "salesdoc";
@@ -2190,35 +2184,22 @@ $("dqpBtn").onclick = async () => {
   }catch(e){ if (e.message !== "auth") showErr("dqpErr", e.message); }
   finally{ btn.disabled = false; }
 };
-$("dqAdd").onclick = () => {
-  for (const id of ["dqaName", "dqaAmt", "dqaJav"]) $(id).value = "";
-  $("dqaDate").value = today; $("dqaDate").max = today; showErr("dqaErr", ""); openModal("mDqAdd");
-};
-$("dqaForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("dqaErr", ""); const btn = $("dqaBtn"); btn.disabled = true;
-  try{
-    await post("/api/dq/manual", {client: $("dqaName").value, source: $("dqaSrc").value, currency: $("dqaCur").value,
-      amount: $("dqaAmt").value, date: $("dqaDate").value, javobgar: $("dqaJav").value});
-    closeModal($("mDqAdd")); toast("Qarz qo'shildi (ertangi hisobdan boshlab umumiy qarzga kiradi)"); loadDq();
-  }catch(e){ if (e.message !== "auth") showErr("dqaErr", e.message); }
-  finally{ btn.disabled = false; }
-};
 $("dqImp").onclick = () => {
-  $("dqiFile").value = ""; $("dqiDate").value = today; $("dqiDate").max = addDays(today, 1); $("dqiLabel").value = "";
+  $("dqiFile").value = ""; $("dqiDate").value = addDays(today, -1); $("dqiDate").max = today;
   showErr("dqiErr", ""); $("dqiRes").innerHTML = ""; openModal("mDqImp");
 };
 $("dqiForm").onsubmit = async ev => {
   ev.preventDefault(); showErr("dqiErr", ""); $("dqiRes").innerHTML = "";
   const f = $("dqiFile").files[0];
   if (!f) return showErr("dqiErr", "Excel faylni tanlang");
-  if (!confirm("Boshlang'ich holat qayta yuklansinmi? Oldin qo'lda kiritilgan qarzlar va uchirilgan summalar o'chadi.")) return;
+  if (!confirm("Boshlang'ich holat qayta yuklansinmi? Hisob shu Excel'dan qaytadan boshlanadi.")) return;
   const btn = $("dqiBtn"), old = btn.textContent; btn.disabled = true; btn.textContent = "Yuklanmoqda… (SalesDoc bilan solishtirilmoqda, ~1 daqiqa)";
   try{
     const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Fayl o'qilmadi")); r.readAsDataURL(f); });
-    const d = await post("/api/dq/import", {file: b64, date: $("dqiDate").value, label: $("dqiLabel").value});
+    const d = await post("/api/dq/import", {file: b64, date: $("dqiDate").value});
     $("dqiRes").innerHTML = `<b class="ok">✓ Yuklandi</b> — «${esc(d.sheet)}» varag'i, ${d.rows} qator, ${d.clients} mijoz.<br>`
       + Object.entries(d.sources).map(([k, v]) => `${esc(k)}: ${v.rows} qator · ${sum(v.uzs)} so'm · ${usd(v.usd)} $`).join("<br>")
-      + `<br>Excel'da yo'q, lekin SalesDoc'da ochiq eski buyurtmalar: ${d.extra_open} ta (hozirgi holati bilan qo'shildi).`
+      + `<br>Boshlang'ich holat: ${esc(d.label)}.`
       + (d.odd_count ? `<br><span class="bad">SalesDoc'da mijozi bor, lekin sanasi mos kelmagan ${d.odd_count} qator — qo'lda yuritiladigan qilib qo'shildi, tekshiring:</span><br>` + d.odd.map(esc).join("<br>") : "");
     loadDq();
   }catch(e){ if (e.message !== "auth") showErr("dqiErr", e.message); }
@@ -2248,8 +2229,8 @@ const openSdPaid = async () => {
     const d = await j("/api/sdpaid");
     if (!d.connected) return $("spInfo").innerHTML = `<span class="bad">SalesDoc ulanmagan — Sozlamalar → SalesDoc.</span>`;
     if (d.first) $("spTo").min = d.first;
-    $("spInfo").innerHTML = d.first ? `Hisob ${ddmm(d.first)} dan boshlab bor (dashboard har kuni 00:05 da qarzlar nusxasini oladi).`
-      : `Dashboard hali birinchi nusxani olmagan — server ishga tushgandan bir necha daqiqa keyin olinadi.`;
+    $("spInfo").innerHTML = d.first ? `Boshlang'ich holat: ${esc(d.label || "")}. Hisob ${ddmm(d.first)} dan boshlab bor (har kuni 00:05 da kun boshi holati saqlanadi).`
+      : `Boshlang'ich holat yo'q — avval «Excel'dan yuklash» bilan qarzdorlik Excel'ini yuklang.`;
     if (d.error) $("spInfo").innerHTML += `<br><span class="bad">Oxirgi xato: ${esc(d.error)}</span>`;
   }catch(e){}
 };
