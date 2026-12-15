@@ -261,6 +261,11 @@ class DB:
             CREATE TABLE IF NOT EXISTS dq_base(ckey TEXT, source TEXT, currency TEXT, odate TEXT, client TEXT, agent TEXT,
                 tel TEXT, amount REAL, PRIMARY KEY(ckey, source, currency, odate));
             CREATE TABLE IF NOT EXISTS dq_info(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS mijoz_vadalari(manba TEXT, ckey TEXT, mijoz TEXT, sana TEXT, izoh TEXT,
+                kim TEXT, qachon TEXT, PRIMARY KEY(manba, ckey));
+            CREATE TABLE IF NOT EXISTS mijoz_vadalari_jurnal(id INTEGER PRIMARY KEY AUTOINCREMENT, manba TEXT, ckey TEXT,
+                mijoz TEXT, kim TEXT, qachon TEXT, eski TEXT, yangi TEXT);
+            CREATE INDEX IF NOT EXISTS mvj_key ON mijoz_vadalari_jurnal(manba, ckey, id);
             """)
             if "admin" not in [r[1] for r in c.execute("PRAGMA table_info(accounts)")]:
                 c.execute("ALTER TABLE accounts ADD COLUMN admin INTEGER NOT NULL DEFAULT 0")
@@ -4468,7 +4473,8 @@ def _pct(p, s):
     return round(p / s * 100, 1) if s else 0
 
 
-def sd_paid_xlsx(rep):
+def sd_paid_xlsx(rep, vadalar=None):
+    """vadalar — faqat admin uchun ({(manba, ckey): va'da}): «To'lov va'dasi» va «Va'da izohi» ustunlari qo'shiladi."""
     sheets = []
     per = _ddmm(rep["from"]) + (f" — {_ddmm(rep['to'])}" if rep["to"] != rep["from"] else "")
     curs = [c for c in ("uzs", "usd") if c in rep["summary"]]
@@ -4513,11 +4519,14 @@ def sd_paid_xlsx(rep):
     for c in curs:
         k, nm = ("u" if c == "usd" else "m"), SD_CUR_NAME[c]
         cl = [x for x in rep["clients"] if x["currency"] == c]
+        vd = (lambda x: (vadalar.get((x["source"], x["ckey"])) or {})) if vadalar is not None else None
         sheets.append((f"Mijozlar ({nm})", [
             ("№", "n", 6), ("Mijoz", "s", 32), ("Manba", "s", 11), ("Javobgar", "s", 24), ("Holati", "s", 12),
-            ("Telefon", "s", 17)] + money_cols(nm, k) + [("Beriladigan sana", "d", 15), ("Izoh", "s", 40)],
+            ("Telefon", "s", 17)] + money_cols(nm, k) + [("Beriladigan sana", "d", 15), ("Izoh", "s", 40)]
+            + ([("To'lov va'dasi", "d", 15), ("Va'da izohi", "s", 40)] if vd else []),
             [[i + 1, x["client"], DQ_SRC.get(x["source"], x["source"]), x["javobgar"], x["holat"], x["tel"],
               *money_vals(x["base"], x["start"], x["paid"], x["left"], x["total"]), x["promise"], x["comment"]]
+             + ([vd(x).get("sana") or "", vd(x).get("izoh") or ""] if vd else [])
              for i, x in enumerate(cl)],
             [["", "JAMI", "", f"{len(cl)} ta mijoz", "", "",
               *money_vals(*(sum(x[f] for x in cl) for f in ("base", "start", "paid", "left", "total")))]]))
@@ -4604,19 +4613,21 @@ def sd_paid_send(day):
 
 
 # --- qarzdorlik sahifasi: ro'yxat, izoh, qo'lda to'lov va qarz
-def dq_list():
+def dq_list(admin=False):
     today = now_local().date().isoformat()
     rep, err = sd_paid_report(today, today, live_age=120)
     if err:
         return {"connected": bool(sd_cfg()["username"]), "error": err, "clients": [], "summary": {},
-                "empty": not dq_info().get("base_day")}
+                "empty": not dq_info().get("base_day"), "admin": admin, "vadalar": []}
+    vd_sync(rep["clients"])
     names = {}
     for n in [x["name"] for x in rep["javobgar"] if x["name"] != DQ_NONE] + \
             [r["javobgar"] for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''")]:
         names.setdefault(_jkey(n), n)
     names = sorted(names.values(), key=str.lower)
     return {"connected": True, "clients": rep["clients"], "summary": rep["summary"], "base_label": rep["base_label"],
-            "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC}
+            "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC,
+            "admin": admin, "vadalar": vd_list() if admin else []}
 
 
 def _dq_date(v):
@@ -4673,6 +4684,138 @@ def dq_pay_del(b):
     if not db.n("DELETE FROM dq_pay WHERE id=?", (pid,)):
         return 404, {"error": "Topilmadi"}
     return 200, {"ok": True}
+
+
+# --- To'lov va'dasi: mijoz qachon pul berishga va'da qilgani. FAQAT ADMIN ko'radi va o'zgartiradi.
+# Bitta mijozda (manba + mijoz kaliti) bitta va'da. Har o'zgarish jurnalga yoziladi.
+VD_BAD_DATE = "Sanani to'g'ri kiriting (kun, oy, yil)"
+VD_SYSTEM = "tizim"
+
+
+def vd_list():
+    return db.q("SELECT manba, ckey, mijoz, sana, izoh, kim, qachon FROM mijoz_vadalari ORDER BY sana, mijoz")
+
+
+def vd_map():
+    return {(r["manba"], r["ckey"]): r for r in vd_list()}
+
+
+def _vd_val(sana, izoh):
+    if not sana:
+        return ""
+    return _ddmm(sana) + (f" ({izoh})" if izoh else "")
+
+
+def _vd_log(c, manba, ckey, mijoz, kim, eski, yangi):
+    c.execute("INSERT INTO mijoz_vadalari_jurnal(manba, ckey, mijoz, kim, qachon, eski, yangi) VALUES(?,?,?,?,?,?,?)",
+              (manba, ckey, mijoz, kim, fmt_time(now_local()), eski, yangi))
+
+
+def vd_valid_date(v):
+    """Haqiqiy sana (YYYY-MM-DD), yili 2020–2100. Noto'g'ri bo'lsa — None."""
+    v = str(v or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        return None
+    try:
+        d = date.fromisoformat(v)
+    except ValueError:
+        return None
+    return v if 2020 <= d.year <= 2100 else None
+
+
+def vd_save(b, by):
+    """Sana va izohni saqlash; sana bo'sh bo'lsa — va'da o'chiriladi."""
+    manba, ck = str(b.get("manba") or b.get("source") or ""), dq_ckey(b.get("ckey") or b.get("client"))
+    if manba not in DQ_SRC or not ck:
+        return 400, {"error": "Mijoz ko'rsatilmagan"}
+    raw = str(b.get("sana") or "").strip()
+    izoh = str(b.get("izoh") or "").replace("\r", "").strip()[:500]
+    sana = vd_valid_date(raw) if raw else ""
+    if sana is None:
+        return 400, {"error": VD_BAD_DATE}
+    with db.lock:
+        c = db.conn
+        old = c.execute("SELECT mijoz, sana, izoh FROM mijoz_vadalari WHERE manba=? AND ckey=?", (manba, ck)).fetchone()
+        if sana:
+            cl = c.execute("SELECT client FROM dq_base WHERE ckey=? AND source=? LIMIT 1", (ck, manba)).fetchone()
+            if not cl:
+                return 404, {"error": "Bu mijoz qarzlar ro'yxatida yo'q"}
+            mijoz = cl[0]
+        else:
+            mijoz = old[0] if old else str(b.get("client") or "")[:200]
+        eski = _vd_val(old[1], old[2]) if old else ""
+        yangi = _vd_val(sana, izoh)
+        if eski == yangi:
+            sana = None
+        elif sana:
+            c.execute("INSERT OR REPLACE INTO mijoz_vadalari(manba, ckey, mijoz, sana, izoh, kim, qachon) VALUES(?,?,?,?,?,?,?)",
+                      (manba, ck, mijoz, sana, izoh, by, fmt_time(now_local())))
+        else:
+            c.execute("DELETE FROM mijoz_vadalari WHERE manba=? AND ckey=?", (manba, ck))
+        if sana is not None:
+            _vd_log(c, manba, ck, mijoz, by, eski, yangi)
+            c.commit()
+    return 200, {"ok": True, "changed": sana is not None, "vadalar": vd_list()}
+
+
+def vd_journal(manba, ckey, limit=30):
+    return db.q("SELECT kim, qachon, eski, yangi FROM mijoz_vadalari_jurnal WHERE manba=? AND ckey=? ORDER BY id DESC LIMIT ?",
+                (manba, dq_ckey(ckey), limit))
+
+
+def vd_sync(clients):
+    """Har sinxronlashdan (qarzlar yangilangandan) keyin: qarzi to'liq yopilgan yoki ro'yxatdan chiqqan mijozning va'dasi
+    o'chadi; mijoz kaliti (manba) o'zgargan, lekin shu nomli yagona mijoz bor bo'lsa — va'da o'sha mijozga ko'chadi.
+    Xato bo'lsa ham sinxronlash to'xtamaydi (faqat yozib qo'yiladi)."""
+    try:
+        left, names = {}, {}
+        for c in clients:
+            k = (c["source"], c["ckey"])
+            left[k] = left.get(k, 0.0) + max(float(c.get("left") or 0), 0.0)
+            names.setdefault(c["ckey"], set()).add(k)
+            names.setdefault(dq_ckey(c.get("client")), set()).add(k)
+        with db.lock:
+            con = db.conn
+            rows = con.execute("SELECT manba, ckey, mijoz, sana, izoh FROM mijoz_vadalari").fetchall()
+            taken = {(r[0], r[1]) for r in rows}
+            changed = False
+            for manba, ck, mijoz, sana, izoh in rows:
+                k = (manba, ck)
+                if k not in left:
+                    cand = (names.get(ck, set()) | names.get(dq_ckey(mijoz), set())) - taken
+                    if len(cand) == 1:
+                        nk = next(iter(cand))
+                        nm = next((c["client"] for c in clients if (c["source"], c["ckey"]) == nk), mijoz)
+                        con.execute("UPDATE mijoz_vadalari SET manba=?, ckey=?, mijoz=? WHERE manba=? AND ckey=?",
+                                    (nk[0], nk[1], nm, manba, ck))
+                        val = _vd_val(sana, izoh)
+                        _vd_log(con, manba, ck, mijoz, VD_SYSTEM, val, f"{val} → {DQ_SRC.get(nk[0], nk[0])}: {nm}")
+                        _vd_log(con, nk[0], nk[1], nm, VD_SYSTEM, f"{DQ_SRC.get(manba, manba)}: {mijoz}", val)
+                        taken.discard(k)
+                        taken.add(nk)
+                        k, ck, manba, mijoz, changed = nk, nk[1], nk[0], nm, True
+                    elif cand:
+                        continue        # bir nechta o'xshash mijoz — o'zi tanlamaymiz
+                if left.get(k, 0.0) < 0.005:
+                    con.execute("DELETE FROM mijoz_vadalari WHERE manba=? AND ckey=?", (manba, ck))
+                    _vd_log(con, manba, ck, mijoz, VD_SYSTEM + " (qarz yopildi)", _vd_val(sana, izoh), "")
+                    taken.discard(k)
+                    changed = True
+            if changed:
+                con.commit()
+    except Exception as e:
+        print(f"[to'lov va'dasi] sinxronlashdan keyingi tekshiruv xatosi: {e}", flush=True)
+
+
+def vd_sync_now():
+    """Qarzlar ro'yxati yangilangandan keyin (Excel yuklash, kun boshi nusxasi) — xatosi sinxronlashga ta'sir qilmaydi."""
+    try:
+        t = now_local().date().isoformat()
+        rep, err = sd_paid_report(t, t, live_age=600)
+        if not err:
+            vd_sync(rep["clients"])
+    except Exception as e:
+        print(f"[to'lov va'dasi] {e}", flush=True)
 
 
 # --- Excel'dan boshlang'ich holat
@@ -4833,6 +4976,7 @@ def dq_import(raw, xl_day, label, by):
                        max(mm["hol"], key=mm["hol"].get) if mm["hol"] else "", mm["prom"], comment, now, by))
         c.commit()
     SD_OPEN_CACHE.clear()
+    vd_sync_now()
     return {"ok": True, "sheet": sheet, "rows": len(rows), "sources": stat, "clients": len(meta),
             "odd": odd[:30], "odd_count": len(odd), "base_day": base_day, "label": label}
 
@@ -4863,6 +5007,7 @@ class SdDebtWorker(threading.Thread):
             SD_DEBT_STATE["try_at"] = time.time()
             n = sd_debt_snapshot(day)
             SD_DEBT_STATE["error"] = None
+            vd_sync_now()
             print(f"[salesdoc qarzlar] {day} kun boshi nusxasi: {n} ta buyurtma", flush=True)
             return
         c = tg_cfg()
@@ -6828,10 +6973,16 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/sdpaid":
                 return self.send(200, sd_paid_info())
             if p == "/api/dq":
+                adm = is_admin(user)
                 try:
-                    return self.send(200, dq_list())
+                    return self.send(200, dq_list(adm))
                 except SalesDocError as e:
-                    return self.send(200, {"connected": True, "error": str(e), "clients": [], "summary": {}})
+                    return self.send(200, {"connected": True, "error": str(e), "clients": [], "summary": {},
+                                           "admin": adm, "vadalar": []})
+            if p == "/api/dq/vada/jurnal":
+                if not is_admin(user):
+                    return self.send(403, {"error": "Bu ma'lumot faqat admin uchun"})
+                return self.send(200, {"rows": vd_journal(qs.get("manba") or "", qs.get("ckey") or "")})
             if p == "/api/dq/history":
                 return self.send(200, dq_history(qs.get("ckey") or ""))
             if p == "/api/sdpaid.xlsx":
@@ -6847,7 +6998,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(502, {"error": str(e)})
                 if err:
                     return self.send(400, {"error": err})
-                return self.send(200, sd_paid_xlsx(rep), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                return self.send(200, sd_paid_xlsx(rep, vd_map() if is_admin(user) else None),
+                                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                  {"Content-Disposition": f'attachment; filename="uchirilgan_qarzlar_{d1}_{d2}.xlsx"',
                                   "Cache-Control": "no-store"})
             if p == "/api/oyliklar":
@@ -7110,6 +7262,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(*sd_save(body))
                 except SalesDocError as e:
                     return self.send(400, {"error": str(e)})
+            if p == "/api/dq/vada":
+                if not is_admin(me):
+                    return self.send(403, {"error": "To'lov va'dasini faqat admin belgilaydi"})
+                return self.send(*vd_save(body, me))
             if p in ("/api/dq/meta", "/api/dq/pay", "/api/dq/pay/del"):
                 fn = {"/api/dq/meta": lambda: dq_meta_save(body, me), "/api/dq/pay": lambda: dq_pay_add(body, me),
                       "/api/dq/pay/del": lambda: dq_pay_del(body)}[p]
