@@ -661,6 +661,23 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .facts li b{color:var(--green);margin-left:auto;font-variant-numeric:tabular-nums}
 .facts li .muted{font-size:11.5px;overflow-wrap:anywhere}
 
+.stat[data-cf]{cursor:pointer;transition:transform .12s,box-shadow .15s}
+.stat[data-cf]:hover{transform:translateY(-1px)}
+.stat.cf-on{box-shadow:0 0 0 2px currentColor,inset 0 1px 0 var(--hi)}
+.factbox{padding:14px 16px;margin-bottom:16px}
+.factbox .fh{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-bottom:8px}
+.factbox h3{margin:0;font-size:16px;font-weight:600}
+.factbox table{width:100%;border-collapse:collapse;font-size:13px}
+.factbox th{font-weight:500;color:var(--muted);text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+.factbox td{padding:8px;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+.factbox .num{text-align:right}
+.factbox tbody tr{cursor:pointer}
+.factbox tbody tr:hover td{background:var(--g1)}
+.factbox tr.on td{background:var(--yel-bg)}
+.factbox tfoot td{font-weight:600;border-bottom:0}
+.factbox .fw{overflow-x:auto;max-height:420px;overflow-y:auto}
+@media (max-width:560px){ .factbox{padding:12px 10px} .factbox th,.factbox td{padding:7px 4px;font-size:12px} .factbox td .muted{display:none} }
+
 /* ---- To'lov va'dasi (faqat admin) */
 :root{--yel:#ffd34d;--yel-bg:rgba(255,211,77,.15);--yel-ln:rgba(255,211,77,.32)}
 :root[data-theme="light"]{--yel:#8a6500;--yel-bg:rgba(240,180,0,.16);--yel-ln:rgba(200,150,0,.35)}
@@ -2169,7 +2186,7 @@ $("qzForm").onsubmit = async ev => {
 };
 
 /* ---------- QARZDORLIK sahifasi */
-let DQ = null, dqSeq = 0, dqCur = null, dqDays = 1, dqOwnOn = false;
+let DQ = null, dqSeq = 0, dqCur = null, dqDays = 1, dqOwnOn = false, dqCard = "", dqFactDay = "";
 const DQ_PER = {1: "Bugun", 7: "7 kunda", 15: "15 kunda", 30: "1 oyda"};
 const dqOwnSet = () => new Set((DQ && DQ.own) || []);
 const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
@@ -2331,8 +2348,16 @@ $$("[data-vdq]").forEach(b => b.onclick = () => { showErr("vdErr", ""); vdSet(ad
 $("vdForm").onsubmit = ev => { ev.preventDefault(); const r = vdRead(); if (r.err) return showErr("vdErr", r.err); vdSend(r.v); };
 $("vdDel").onclick = () => { if (confirm("To'lov va'dasi o'chirilsinmi?")) vdSend(""); };
 
-function dqRows(){
+const DQ_CARD = {base: "Boshlang'ich qarz", total: "Uchirildi", left: "Qoldi", paid: "uchdi"};
+function dqCardOk(c){
+  if (!dqCard) return true;
+  const [cu, k] = dqCard.split(":");
+  return c.currency === cu && (k === "base" || c[k] > 0.005);
+}
+const dqFactOk = c => !dqFactDay || ((c.fact || {})[dqFactDay] || 0) > 0.005;
+function dqRows(withCard = true){
   if (!DQ) return [];
+  if (withCard) return dqRows(false).filter(c => dqCardOk(c) && dqFactOk(c));
   const jv = $("dqJav").value, hl = $("dqHol").value, sr = $("dqSrc").value, cu = $("dqCur").value, vf = vdAdmin ? $("dqVd").value : "";
   const own = dqOwnOn ? dqOwnSet() : null;
   return DQ.clients.filter(c => !c.staff && (!own || own.has(c.ckey)) && (!jv || c.javobgar === jv) && (!hl || (c.holat || "— (ko'rsatilmagan)") === hl)
@@ -2340,23 +2365,23 @@ function dqRows(){
 }
 function renderDq(){
   const box = $("dqBody");
-  $("dqClr").hidden = !["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"].some(id => $(id).value) && !$("q").value.trim() && !dqOwnOn;
+  $("dqClr").hidden = !["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"].some(id => $(id).value) && !$("q").value.trim() && !dqOwnOn && !dqCard && !dqFactDay;
   renderVdTop(); renderOwnBtn(); renderStaff();
   if (!DQ || DQ.connected === false || DQ.error){ box.innerHTML = ""; return; }
-  const rows = dqRows(), T = {uzs: {base: 0, total: 0, left: 0, paid: 0, n: 0}, usd: {base: 0, total: 0, left: 0, paid: 0, n: 0}};
-  rows.forEach(c => { const t = T[c.currency]; t.base += c.base; t.total += c.total; t.left += c.left; t.paid += c.paid; t.n++; });
+  const all = dqRows(false), rows = dqRows(), T = {uzs: {base: 0, total: 0, left: 0, paid: 0, n: 0}, usd: {base: 0, total: 0, left: 0, paid: 0, n: 0}};
+  all.forEach(c => { const t = T[c.currency]; t.base += c.base; t.total += c.total; t.left += c.left; t.paid += c.paid; t.n++; });
   const cu = $("dqCur").value, curs = ["uzs", "usd"].filter(c => (!cu || cu === c) && T[c].n);
   const fmt = (v, c) => c === "usd" ? usd(v) : short(v), un = c => c === "usd" ? "$" : "so'm";
-  const card = (c, label, v, col, sub, bar) => `<div class="card stat" style="color:var(--${col})"><div class="l">${label} · ${un(c)}</div><div class="v sm">${fmt(v, c)}<small>${sub}</small></div><div class="bar"><b style="width:${bar}%"></b></div></div>`;
+  const card = (c, label, v, col, sub, bar, k) => `<div class="card stat${dqCard === c + ":" + k ? " cf-on" : ""}" data-cf="${c}:${k}" title="Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})"><div class="l">${label} · ${un(c)}</div><div class="v sm">${fmt(v, c)}<small>${sub}</small></div><div class="bar"><b style="width:${bar}%"></b></div></div>`;
   const pct = (a, b) => b ? Math.min(100, a / b * 100) : 0;
   const cards = curs.map(c => { const t = T[c];
-    return card(c, "Boshlang'ich qarz", t.base, "orange", un(c), 100)
-      + card(c, "Uchirildi", t.total, "teal", dqPc(t.total, t.base), pct(t.total, t.base))
-      + card(c, "Qoldi", t.left, "red", un(c), pct(t.left, t.base))
-      + card(c, `${DQ_PER[dqDays] || "Bugun"} uchdi`, t.paid, "green", dqPc(t.paid, t.base), Math.min(100, pct(t.paid, t.base) * (dqDays > 1 ? 2 : 5))); }).join("");
+    return card(c, "Boshlang'ich qarz", t.base, "orange", un(c), 100, "base")
+      + card(c, "Uchirildi", t.total, "teal", dqPc(t.total, t.base), pct(t.total, t.base), "total")
+      + card(c, "Qoldi", t.left, "red", un(c), pct(t.left, t.base), "left")
+      + card(c, `${DQ_PER[dqDays] || "Bugun"} uchdi`, t.paid, "green", dqPc(t.paid, t.base), Math.min(100, pct(t.paid, t.base) * (dqDays > 1 ? 2 : 5)), "paid"); }).join("");
   const shown = rows.slice(0, 400);
   const zero = c => `<span class="muted">0 ${un(c)}</span>`;
-  box.innerHTML = `<div class="stats">${cards}</div>
+  box.innerHTML = `<div class="stats">${cards}</div>${dqFactHtml(dqRows(false).filter(dqCardOk))}
     <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Manba</th><th>Javobgar</th><th>Holati</th><th title="SalesDoc: «Дата отгрузки»">Yuk chiqqan</th><th title="SalesDoc: «Срок оплаты»">To'lov muddati</th><th class="num">Boshlang'ich qarz</th><th class="num">Uchirildi</th><th class="num">Uchdi</th><th class="num">Qoldi</th><th class="num">${DQ_PER[dqDays] || "Bugun"}</th><th>Beriladigan sana</th><th>Izoh</th></tr></thead><tbody>
       ${shown.map(c => { const late = c.promise && c.promise < today && c.left > 0.005;
         return `<tr data-dq="${DQ.clients.indexOf(c)}" style="cursor:pointer" title="Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}">
@@ -2375,11 +2400,30 @@ function renderDq(){
         || `<tr class="empty"><td colspan="13">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
     </tbody></table></div>${rows.length > shown.length ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${rows.length - shown.length} ta — qidiruv yoki filtr bilan toping.</div>` : ""}</div>`;
   box.querySelectorAll("[data-dq]").forEach(tr => tr.onclick = () => openDq(DQ.clients[+tr.dataset.dq]));
+  box.querySelectorAll("[data-cf]").forEach(el => el.onclick = () => { dqCard = dqCard === el.dataset.cf ? "" : el.dataset.cf; renderDq(); });
+  box.querySelectorAll("[data-fd]").forEach(tr => tr.onclick = () => { dqFactDay = dqFactDay === tr.dataset.fd ? "" : tr.dataset.fd; renderDq(); });
+}
+// kunma-kun tushgan pul (fakt) — tanlangan davr, joriy filtrlar bo'yicha
+function dqFactHtml(rows){
+  if (!DQ || !DQ.from) return "";
+  const t = localToday(), days = [];
+  for (let d = t; d >= DQ.from; d = addDays(d, -1)) days.push(d);
+  const g = {}; days.forEach(d => g[d] = {uzs: 0, usd: 0, n: new Set()});
+  rows.forEach(c => { for (const [d, a] of Object.entries(c.fact || {})) if (g[d]){ g[d][c.currency] += a; g[d].n.add(c.source + c.ckey); } });
+  const tot = {uzs: 0, usd: 0, n: new Set()};
+  days.forEach(d => { tot.uzs += g[d].uzs; tot.usd += g[d].usd; g[d].n.forEach(x => tot.n.add(x)); });
+  const cell = (v, cu) => v > 0.005 ? mny(v, cu) : '<span class="muted">—</span>';
+  return `<div class="card factbox"><div class="fh"><h3>📈 Kunma-kun tushgan pul (fakt)</h3>
+      <span class="muted">${days.length > 1 ? `${ddmm(days[days.length - 1])} – ${ddmm(days[0])}` : "bugun"}${dqFactDay ? ` · jadvalda faqat ${ddmm(dqFactDay)} kuni to'laganlar` : " · kunni bossangiz, o'sha kuni to'laganlar jadvalda qoladi"}</span></div>
+    <div class="fw"><table><thead><tr><th>Sana</th><th class="num">So'm</th><th class="num">$</th><th class="num">Mijozlar</th></tr></thead><tbody>
+    ${days.map(d => `<tr data-fd="${d}" class="${dqFactDay === d ? "on" : ""}"><td>${ddmm(d)} <span class="muted">${d === t ? "bugun" : DAYS[new Date(d + "T12:00:00").getDay()]}</span></td><td class="num" style="color:var(--green)">${cell(g[d].uzs, "uzs")}</td>
+      <td class="num" style="color:var(--green)">${cell(g[d].usd, "usd")}</td><td class="num">${g[d].n.size || '<span class="muted">—</span>'}</td></tr>`).join("")}
+    </tbody><tfoot><tr><td>Jami</td><td class="num">${cell(tot.uzs, "uzs")}</td><td class="num">${cell(tot.usd, "usd")}</td><td class="num">${tot.n.size}</td></tr></tfoot></table></div></div>`;
 }
 for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).onchange = () => renderDq();
-$("dqClr").onclick = () => { for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).value = ""; dqOwnOn = false; qReset(); renderDq(); };
+$("dqClr").onclick = () => { for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).value = ""; dqOwnOn = false; dqCard = ""; dqFactDay = ""; qReset(); renderDq(); };
 $$("#dqDays [data-days]").forEach(b => b.onclick = () => {
-  dqDays = +b.dataset.days; $$("#dqDays [data-days]").forEach(x => x.classList.toggle("on", x === b)); loadDq(); });
+  dqDays = +b.dataset.days; dqFactDay = ""; $$("#dqDays [data-days]").forEach(x => x.classList.toggle("on", x === b)); loadDq(); });
 $("dqOwn").onclick = () => { dqOwnOn = !dqOwnOn; renderDq(); };
 // yuk chiqqan sana (SalesDoc «Дата отгрузки») va to'lov muddati («Срок оплаты»)
 function dqOdate(c){
