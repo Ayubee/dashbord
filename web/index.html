@@ -838,8 +838,6 @@ tr.vd-hit td{background:var(--yel-bg)!important;transition:background .4s}
         <button class="btn ghost sm" id="dqXls" type="button" title="Kunlik / oylik / yillik uchirilgan qarzlar hisoboti — Excel">↓ Hisobot</button>
       </div>
       <div class="banner warn" id="dqErr" hidden></div>
-      <!-- VAQTINCHALIK: «To'lov va'dasi» saytda ishlayotganini tekshirish uchun. Tekshiruvdan keyin o'chiriladi. -->
-      <div class="banner" id="vdCheck" hidden style="flex-wrap:wrap"></div>
       <div id="dqToday"></div>
       <div id="dqBody"></div>
     </div>
@@ -2162,7 +2160,6 @@ async function loadDq(){
     const d = await j("/api/dq");
     if (seq !== dqSeq) return;
     DQ = d; vdAdmin = !!d.admin; vdIndex(); $("dqVd").hidden = !vdAdmin; if (!vdAdmin) $("dqVd").value = "";
-    vdCheckShow(d);   // VAQTINCHALIK
     $("dqNot").hidden = d.connected !== false;
     $("dqErr").hidden = !d.error; $("dqErr").textContent = d.error || "";
     if (d.empty && d.connected !== false) $("dqErr").innerHTML = "Boshlang'ich holat yo'q. <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
@@ -2298,16 +2295,6 @@ async function vdSend(sana){
     toast(sana ? "To'lov va'dasi saqlandi" : "Va'da o'chirildi");
   }catch(e){ if (e.message !== "auth") showErr("vdErr", e.message); }
   finally{ btn.disabled = false; }
-}
-// VAQTINCHALIK: tekshiruv yozuvi (faqat admin ko'radi). Tekshiruvdan keyin o'chiriladi.
-function vdCheckShow(d){
-  const el = $("vdCheck"), srv = "admin" in d && "vadalar" in d;
-  el.hidden = !(srv ? d.admin : isAdmin);
-  if (el.hidden) return;
-  el.innerHTML = srv
-    ? `<b>🧪 Tekshiruv:</b> «To'lov va'dasi» ishlayapti — sahifa ham, server ham yangi versiyada. Hozir ${(d.vadalar || []).length} ta mijozga va'da qo'yilgan. <span class="muted">(Bu yozuv vaqtinchalik)</span>`
-    : `<b>⚠️ Tekshiruv:</b> sahifa yangi, lekin server hali eski versiyada — serverni qayta ishga tushiring. <span class="muted">(Bu yozuv vaqtinchalik)</span>`;
-  el.classList.toggle("warn", !srv);
 }
 function vdIndex(){ VD = {}; for (const v of (DQ && DQ.vadalar) || []) VD[v.manba + "|" + v.ckey] = v; }
 for (const id of ["vdD", "vdM", "vdY"]) $(id).onchange = () => { showErr("vdErr", ""); vdPreview(); };
