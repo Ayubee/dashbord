@@ -25,6 +25,7 @@
   --card-bg:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.028));
   --card-bg-h:linear-gradient(160deg,rgba(255,255,255,.11),rgba(255,255,255,.045));
   --modal-bg:linear-gradient(160deg,rgba(44,46,52,.82),rgba(24,25,29,.86));
+  --pop-bg:linear-gradient(160deg,rgb(40,42,48),rgb(26,27,31));
   --row:rgba(255,255,255,.045); --row-h:rgba(255,255,255,.09); --row-a:rgba(255,255,255,.02); --we:rgba(0,0,0,.2);
   --input:rgba(0,0,0,.28); --input-f:rgba(0,0,0,.4); --opt:#1c1d21; --scheme:dark;
   --btn-bg:#ffffff; --btn-fg:#111215;
@@ -46,6 +47,7 @@
   --card-bg:linear-gradient(160deg,rgba(255,255,255,.80),rgba(255,255,255,.50));
   --card-bg-h:linear-gradient(160deg,rgba(255,255,255,.95),rgba(255,255,255,.65));
   --modal-bg:linear-gradient(160deg,rgba(255,255,255,.92),rgba(244,246,250,.88));
+  --pop-bg:linear-gradient(160deg,rgb(255,255,255),rgb(244,246,250));
   --row:rgba(255,255,255,.62); --row-h:rgba(255,255,255,.95); --row-a:rgba(255,255,255,.32); --we:rgba(20,25,40,.04);
   --input:rgba(255,255,255,.75); --input-f:#fff; --opt:#fff; --scheme:light;
   --btn-bg:#15171c; --btn-fg:#ffffff;
@@ -666,6 +668,20 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .dqsub{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:-2px 0 14px}
 .dqtog{flex:0 0 auto}
 .dqkurs{display:inline-flex;align-items:center;gap:6px}
+.dqfm{position:relative;display:inline-flex}
+.dqfm .fmn{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--yel);color:#111;font-size:11px;font-weight:700;margin-left:4px}
+.dqfm-pop{position:absolute;top:calc(100% + 6px);left:0;z-index:40;width:min(340px,calc(100vw - 32px));max-height:min(72vh,560px);overflow:auto;padding:8px;border-radius:16px;border:1px solid var(--line2);background:var(--pop-bg);box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.dqfm-pop .fmsec+.fmsec{border-top:1px solid var(--line)}
+.dqfm-pop .fmh{display:flex;align-items:center;gap:8px;width:100%;padding:11px 10px;border:0;background:none;color:var(--text);cursor:pointer;font:inherit;font-weight:600;border-radius:10px;text-align:left}
+.dqfm-pop .fmh:hover{background:var(--g1)}
+.dqfm-pop .fmh .fmv{margin-left:auto;color:var(--muted);font-weight:500;font-size:12.5px;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dqfm-pop .fmh .fmv.on{color:var(--yel)}
+.dqfm-pop .fmh .ar{width:12px;color:var(--muted)}
+.dqfm-pop .fml{display:flex;flex-direction:column;gap:2px;padding:2px 4px 8px 18px;max-height:280px;overflow:auto}
+.dqfm-pop .fml button{border:0;background:none;color:var(--text);text-align:left;padding:8px 10px;border-radius:9px;cursor:pointer;font:inherit;font-size:13.5px}
+.dqfm-pop .fml button:hover{background:var(--g1)}
+.dqfm-pop .fml button.on{background:var(--yel-bg);color:var(--text);font-weight:600}
+.dqfm-pop .fmclr{display:block;width:100%;text-align:center;margin-top:6px;padding:9px}
 .dqgbar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 16px 4px;font-size:13px}
 .dqgbar .sp{flex:1}
 tr.dqg td{background:var(--g1);cursor:pointer;padding:11px 14px;border-top:1px solid var(--line)}
@@ -844,10 +860,11 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
         <span>SalesDoc hali ulanmagan. <a id="dqGo">Sozlamalar → SalesDoc</a> bo'limida SalesDoc login va parolini kiriting.</span></div>
       <div class="toolbar">
         <div class="seg dqtog" id="dqBy" title="Ro'yxat javobgar yoki agent bo'yicha. Tanlansa, jadvalda ikkinchisi ko'rinadi"><button type="button" data-by="jav" class="on">Javobgar</button><button type="button" data-by="agent">Agent</button></div>
-        <select class="sel" id="dqJav" title="Javobgar bo'yicha"><option value="">Hamma javobgarlar</option></select>
-        <select class="sel" id="dqHol" title="Holat bo'yicha"><option value="">Hamma holatlar</option></select>
-        <select class="sel" id="dqSrc" title="Manba bo'yicha"><option value="">Hamma manbalar</option></select>
-        <select class="sel" id="dqCur" title="Valyuta"><option value="">So'm va $</option><option value="uzs">So'm</option><option value="usd">$</option></select>
+        <div class="dqfm" id="dqFm"><button class="btn ghost sm" id="dqFmBtn" type="button" aria-haspopup="true">☰ Filtrlar</button><div class="dqfm-pop" id="dqFmPop" hidden></div></div>
+        <select class="sel" id="dqJav" title="Javobgar bo'yicha" hidden><option value="">Hamma javobgarlar</option></select>
+        <select class="sel" id="dqHol" title="Holat bo'yicha" hidden><option value="">Hamma holatlar</option></select>
+        <select class="sel" id="dqSrc" title="Manba bo'yicha" hidden><option value="">Hamma manbalar</option></select>
+        <select class="sel" id="dqCur" title="Valyuta" hidden><option value="">So'm va $</option><option value="uzs">So'm</option><option value="usd">$</option></select>
         <span class="dqkurs" id="dqKursBox" hidden title="Faqat sizga (admin) ko'rinadi: so'mdagi qarzlarni shu kurs bo'yicha $da ham ko'rsatish"><span class="muted">Kurs</span><input class="dinput" id="dqKurs" inputmode="decimal" autocomplete="off" placeholder="Kurs: 1 $ = … so'm"><button class="btn ghost sm" id="dqUsd" type="button">💱 $da ko'rsatish</button></span>
         <select class="sel" id="dqVd" title="To'lov va'dasi bo'yicha" hidden>
           <option value="">Barcha va'dalar</option><option value="today">📅 Bugun pul beradiganlar (o'tganlari bilan)</option>
@@ -2191,6 +2208,27 @@ $("dqUsd").onclick = () => {
   if (!dqUsdOn && !(dqKurs > 0)){ $("dqKurs").focus(); return toast("Avval kursni kiriting (1 $ necha so'm)"); }
   dqUsdOn = !dqUsdOn; dqKursSave(); renderDq();
 };
+// filtrlar — bitta tugma, ichida bo'limlar (bosilsa variantlari ochiladi); qiymat yashirin <select>larda turadi
+const DQ_FM = [["dqJav", () => dqBy === "agent" ? "Agent" : "Javobgar"], ["dqHol", () => "Holat"], ["dqSrc", () => "Manba"],
+  ["dqCur", () => "Valyuta"], ["dqVd", () => "To'lov va'dasi"]];
+let dqFmSec = "";
+function renderFm(){
+  const list = DQ_FM.filter(([id]) => id !== "dqVd" || vdAdmin), n = list.filter(([id]) => $(id).value).length;
+  $("dqFmBtn").innerHTML = `☰ Filtrlar${n ? `<span class="fmn">${n}</span>` : ""}`; $("dqFmBtn").classList.toggle("on", !!n);
+  const pop = $("dqFmPop"); if (pop.hidden) return;
+  pop.innerHTML = list.map(([id, lab]) => { const el = $(id), op = dqFmSec === id, cur = el.value && el.selectedIndex >= 0 ? el.options[el.selectedIndex].textContent : "Hammasi";
+    return `<div class="fmsec"><button type="button" class="fmh" data-fs="${id}"><span class="ar">${op ? "▾" : "▸"}</span><span>${lab()}</span><span class="fmv${el.value ? " on" : ""}">${esc(cur)}</span></button>
+      ${op ? `<div class="fml">${[...el.options].map(o => `<button type="button" data-fo="${esc(o.value)}" class="${o.value === el.value ? "on" : ""}">${esc(o.value ? o.textContent : "Hammasi")}</button>`).join("")}</div>` : ""}</div>`; }).join("")
+    + (n ? `<button type="button" class="link fmclr" id="dqFmClr">✕ Filtrlarni tozalash</button>` : "");
+  pop.querySelectorAll("[data-fs]").forEach(b => b.onclick = () => { dqFmSec = dqFmSec === b.dataset.fs ? "" : b.dataset.fs; renderFm(); });
+  pop.querySelectorAll("[data-fo]").forEach(b => b.onclick = () => { $(dqFmSec).value = b.dataset.fo; dqFmSec = ""; renderDq(); });
+  if ($("dqFmClr")) $("dqFmClr").onclick = () => { list.forEach(([id]) => $(id).value = ""); dqFmSec = ""; renderDq(); };
+}
+const dqFmClose = () => { $("dqFmPop").hidden = true; dqFmSec = ""; };
+$("dqFmBtn").onclick = () => { const p = $("dqFmPop"); if (p.hidden){ p.hidden = false; renderFm(); } else dqFmClose(); };
+$("dqFmPop").addEventListener("click", e => e.stopPropagation());
+document.addEventListener("click", e => { if (!$("dqFmPop").hidden && !$("dqFm").contains(e.target)) dqFmClose(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("dqFmPop").hidden) dqFmClose(); });
 const dqAg = c => c.agent || "— (ko'rsatilmagan)";
 const dqWho = c => dqBy === "agent" ? dqAg(c) : c.javobgar;
 function dqJavFill(){
@@ -2218,7 +2256,7 @@ async function loadDq(){
   try{
     const d = await j("/api/dq?days=" + dqDays);
     if (seq !== dqSeq) return;
-    DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); $("dqVd").hidden = !vdAdmin; if (!vdAdmin) $("dqVd").value = "";
+    DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); if (!vdAdmin) $("dqVd").value = "";
     $("dqNot").hidden = d.connected !== false;
     $("dqErr").hidden = !d.error; $("dqErr").textContent = d.error || "";
     if (d.empty && d.connected !== false) $("dqErr").innerHTML = "Boshlang'ich holat yo'q. <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
@@ -2351,7 +2389,7 @@ function dqRows(withCard = true){
 function renderDq(){
   const box = $("dqBody");
   $("dqClr").hidden = !["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"].some(id => $(id).value) && !$("q").value.trim() && !dqCard && !dqClosedOn;
-  renderClosedBtn();
+  renderClosedBtn(); renderFm();
   $("dqUsd").classList.toggle("on", dqConv()); $("dqUsd").textContent = dqConv() ? "✕ $da ko'rsatish" : "💱 $da ko'rsatish";
   if (!DQ || DQ.connected === false || DQ.error){ box.innerHTML = ""; return; }
   const all = dqRows(false), rows = dqRows(), T = {uzs: {base: 0, total: 0, left: 0, paid: 0, n: 0}, usd: {base: 0, total: 0, left: 0, paid: 0, n: 0}};
