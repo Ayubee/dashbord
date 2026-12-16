@@ -4658,24 +4658,30 @@ def sd_paid_send(day):
 
 
 # --- qarzdorlik sahifasi: ro'yxat, izoh, qo'lda to'lov va qarz
-def dq_period_start(days):
-    """Oxirgi `days` kun boshi: kun boshi nusxasi bor eng yaqin kun (Excel kunidan oldin emas)."""
-    today = now_local().date()
-    want = (today - timedelta(days=days - 1)).isoformat()
+def dq_period_start(days, end=None):
+    """`end` kunigacha (yo'q bo'lsa — bugungacha) oxirgi `days` kun boshi: kun boshi nusxasi bor eng yaqin kun
+    (Excel kunidan oldin emas)."""
+    end = date.fromisoformat(end) if end else now_local().date()
+    want = (end - timedelta(days=days - 1)).isoformat()
     base = dq_info().get("base_day") or want
-    r = db.q("SELECT MIN(date) AS d FROM sd_debt_days WHERE date>=? AND date<=?", (max(want, base), today.isoformat()))
+    r = db.q("SELECT MIN(date) AS d FROM sd_debt_days WHERE date>=? AND date<=?", (max(want, base), end.isoformat()))
     return (r[0]["d"] if r and r[0]["d"] else max(want, base)), want
 
 
-def dq_list(admin=False, days=1):
+def dq_list(admin=False, days=1, on=""):
+    """Qarzdorlik ro'yxati. `on` — o'tgan kun (YYYY-MM-DD): o'sha kun oxiridagi qarzlar va o'sha kungacha
+    `days` kunda uchirilgani (kunlik nusxalardan). Bo'sh yoki bugun — hozirgi holat (SalesDoc'dan jonli)."""
     today = now_local().date().isoformat()
     days = days if days in DQ_PERIODS else 1
-    d1, want = dq_period_start(days)
-    rep, err = sd_paid_report(d1, today, live_age=120)
+    on = on if re.fullmatch(r"\d{4}-\d{2}-\d{2}", on or "") and on < today else ""
+    d1, want = dq_period_start(days, on or None)
+    rep, err = sd_paid_report(d1, on or today, live_age=120)
     if err:
         return {"connected": bool(sd_cfg()["username"]), "error": err, "clients": [], "summary": {},
-                "empty": not dq_info().get("base_day"), "admin": admin, "vadalar": []}
-    vd_sync(rep["clients"])
+                "empty": not dq_info().get("base_day"), "admin": admin, "vadalar": [], "on": on,
+                "base_day": dq_info().get("base_day") or ""}
+    if not on:
+        vd_sync(rep["clients"])     # va'dalar faqat hozirgi holat bo'yicha tozalanadi
     names = {}
     for n in [x["name"] for x in rep["javobgar"] if x["name"] != DQ_NONE] + \
             [r["javobgar"] for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''")]:
@@ -4685,7 +4691,7 @@ def dq_list(admin=False, days=1):
             "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC,
             "admin": admin, "vadalar": vd_list() if admin else [],
             "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS],
-            "upd_at": dq_info().get("upd_at", "")}
+            "upd_at": dq_info().get("upd_at", ""), "on": on, "base_day": rep["base_day"]}
 
 
 def dq_orders(ckey, source, currency):
@@ -7123,7 +7129,7 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     dd = 1
                 try:
-                    return self.send(200, dq_list(adm, dd))
+                    return self.send(200, dq_list(adm, dd, (qs.get("date") or "").strip()))
                 except SalesDocError as e:
                     return self.send(200, {"connected": True, "error": str(e), "clients": [], "summary": {},
                                            "admin": adm, "vadalar": []})
