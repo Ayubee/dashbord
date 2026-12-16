@@ -666,6 +666,8 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .stat[data-cf]:hover{transform:translateY(-1px)}
 .stat.cf-on{box-shadow:0 0 0 2px currentColor,inset 0 1px 0 var(--hi)}
 .dqstats{grid-template-columns:repeat(auto-fill,minmax(205px,1fr))}
+/* 2 qator: 1 — umumiy, kutilayotgan/berilgan pullar, do'konlar, hodimlar; 2 — unadigan/unmaydigan, yopilganlar */
+@media (min-width:1100px){ .dqstats.dqrow{grid-template-columns:repeat(5,minmax(0,1fr))} }
 .dqstats .stat .v2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
 .dqstats .stat .v2 small{font-size:13px;color:var(--muted);font-weight:500;margin-left:4px}
 @media (max-width:760px){ .dqstats .stat .v2{font-size:18px} }
@@ -2505,7 +2507,8 @@ function renderDq(){
     return `<div class="card stat${on ? " cf-on" : ""}" data-cf="${k}" title="${esc(DQ_CARD_TIP[k] || "")}${DQ_CARD_TIP[k] ? "\n" : ""}Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})">
       <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
   };
-  const cards = DQ_CARDS.map(card).join("");
+  const DQ_ROWS = [["all", "vd", "paid", "own", "staff"], ["good", "late", "fresh", "bad", "closed"]];
+  const cards = DQ_ROWS.map(r => `<div class="stats dqstats dqrow">${r.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`).join("");
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
   const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Kutilayotgan summa:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"]]
@@ -2555,7 +2558,7 @@ function renderDq(){
   }
   const bar = !canGroup ? "" : `<div class="dqgbar"><span class="muted">${grouped ? `${gWho} bo'yicha · ${gN} ta — ismni bosing, mijozlari ochiladi${dqGOpen.size ? ` · <a class="link" id="dqGClose" style="padding:0;min-height:0;display:inline">hammasini yopish</a>` : ""}` : "Hamma mijozlar ro'yxati"}</span><span class="sp"></span>
     <button class="btn ghost sm" id="dqFlat" type="button">${grouped ? "📋 Mijozlar jadvali" : `👥 ${gWho} bo'yicha`}</button></div>`;
-  box.innerHTML = `<div class="stats dqstats">${cards}</div>${vdSeg}
+  box.innerHTML = `${cards}${vdSeg}
     <div class="card tablecard">${bar}<div class="tablewrap"><table><thead><tr>${dqHead(showAg, per)}</tr></thead><tbody>
       ${body || `<tr class="empty"><td colspan="13">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
     </tbody></table></div>${more > 0 ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${more} ta — qidiruv yoki filtr bilan toping.</div>` : ""}</div>`;
