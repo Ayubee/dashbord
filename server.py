@@ -282,6 +282,9 @@ class DB:
             if "active" not in tcols:
                 # o'chirib qo'yilgan terminal: tarixi qoladi, lekin server unga ulanmaydi
                 c.execute("ALTER TABLE terminals ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            if "agent" not in [r[1] for r in c.execute("PRAGMA table_info(dq_meta)")]:
+                # qo'lda o'zgartirilgan agent (bo'sh — SalesDoc/Excel'dagi agent)
+                c.execute("ALTER TABLE dq_meta ADD COLUMN agent TEXT")
             if "dept_id" not in [r[1] for r in c.execute("PRAGMA table_info(term_users)")]:
                 c.execute("ALTER TABLE term_users ADD COLUMN dept_id INTEGER")  # terminaldagi departament
             for col in ("mac", "serial"):  # IP o'zgarsa terminalni tarmoqdan shu bo'yicha topamiz
@@ -4484,10 +4487,10 @@ def sd_paid_report(d1, d2, live_age=0):
         if k not in clients:
             m = meta.get(b["ckey"]) or {}
             clients[k] = {"ckey": b["ckey"], "client": b["client"], "currency": b["currency"], "source": b["source"],
-                          "tel": b["tel"] or "", "agent": b["agent"] or "",
+                          "tel": b["tel"] or "", "agent": dq_agent_of(m, b["agent"]), "agent0": b["agent"] or "",
                           "javobgar": " ".join((m.get("javobgar") or "").split()) or DQ_NONE, "holat": m.get("holat") or "",
                           "promise": m.get("promise") or "", "comment": m.get("comment") or "",
-                          "staff": dq_is_staff(b["client"], m.get("javobgar"), b["agent"]),
+                          "staff": dq_is_staff(b["client"], m.get("javobgar"), dq_agent_of(m, b["agent"])),
                           "base": 0.0, "start": 0.0, "left": 0.0, "orders": 0, "odates": [], "odates_all": [], "srok": ""}
         c = clients[k]
         c["tel"] = c["tel"] or b["tel"] or ""
@@ -4810,6 +4813,53 @@ def _dq_date(v):
     return v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else ""
 
 
+def dq_agent_of(m, agent0):
+    """Mijozning agenti: dashboard'da qo'lda o'zgartirilgan bo'lsa — o'sha, aks holda SalesDoc/Excel'dagisi."""
+    return " ".join(((m or {}).get("agent") or agent0 or "").split())
+
+
+def _dq_meta_upsert(c, ck, name, by, **f):
+    """dq_meta'da faqat berilgan maydonlarni yangilaydi (qolganlari o'zgarmaydi)."""
+    c.execute("INSERT OR IGNORE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, agent) VALUES(?,?,'','','','','')",
+              (ck, name[:200]))
+    sets = ", ".join(f"{k}=?" for k in f)
+    c.execute(f"UPDATE dq_meta SET {sets}, updated=?, by=? WHERE ckey=?", (*f.values(), fmt_time(now_local()), by, ck))
+
+
+def dq_reassign(b, by):
+    """Bir javobgar/agentning HAMMA mijozlarini boshqasiga o'tkazish (masalan, xodim ketganda)."""
+    kind = b.get("by")
+    if kind not in ("jav", "agent"):
+        return 400, {"error": "Javobgar yoki agent tanlanmagan"}
+    src, dst = " ".join(str(b.get("from") or "").split()), " ".join(str(b.get("to") or "").split())[:100]
+    if not src:
+        return 400, {"error": "Kimdan o'tkazilishi ko'rsatilmagan"}
+    if not dst:
+        return 400, {"error": "Kimga o'tkazilishini yozing"}
+    none = src.startswith("—")                 # «— belgilanmagan / ko'rsatilmagan» guruhi
+    meta, names, ags = dq_meta(), {}, {}
+    for r in db.q("SELECT ckey, client, agent FROM dq_base"):
+        names.setdefault(r["ckey"], r["client"])
+        ags.setdefault(r["ckey"], set()).add(r["agent"] or "")   # so'm va $ qarzida agent har xil bo'lishi mumkin
+    if kind == "jav":
+        dst = dq_jav_name(dst)
+        cur = lambda ck: {" ".join(((meta.get(ck) or {}).get("javobgar") or "").split())}
+    else:
+        cur = lambda ck: {dq_agent_of(meta.get(ck), a) for a in ags[ck]}
+    cks = [ck for ck in names if any((not v) if none else _jkey(v) == _jkey(src) for v in cur(ck))]
+    if not cks:
+        return 404, {"error": "Bu guruhda mijoz topilmadi"}
+    if not none and _jkey(src) == _jkey(dst):
+        return 400, {"error": "Yangi nom eskisi bilan bir xil"}
+    with db.lock:
+        c = db.conn
+        for ck in cks:
+            _dq_meta_upsert(c, ck, names[ck], by, **({"javobgar": dst} if kind == "jav" else {"agent": dst}))
+        c.commit()
+    print(f"[qarzdorlik] {by}: {'javobgar' if kind == 'jav' else 'agent'} «{src}» → «{dst}» ({len(cks)} ta mijoz)", flush=True)
+    return 200, {"ok": True, "n": len(cks), "to": dst}
+
+
 def dq_meta_save(b, by):
     ck = dq_ckey(b.get("ckey") or b.get("client"))
     if not ck:
@@ -4820,9 +4870,14 @@ def dq_meta_save(b, by):
     promise = str(b.get("promise") or "").strip()
     if promise and not _dq_date(promise):
         return 400, {"error": "Beriladigan sana noto'g'ri"}
-    db.x("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by) VALUES(?,?,?,?,?,?,?,?)",
-         (ck, str(b.get("client") or "")[:200], dq_jav_name(b.get("javobgar")), holat, promise,
-          str(b.get("comment") or "").strip()[:2000], fmt_time(now_local()), by))
+    f = {"javobgar": dq_jav_name(b.get("javobgar")), "holat": holat, "promise": promise,
+         "comment": str(b.get("comment") or "").strip()[:2000]}
+    if "agent" in b:     # bo'sh — SalesDoc/Excel'dagi agentga qaytadi
+        ag = " ".join(str(b.get("agent") or "").split())[:100]
+        f["agent"] = "" if _jkey(ag) == _jkey(b.get("agent0") or "") else ag
+    with db.lock:
+        _dq_meta_upsert(db.conn, ck, str(b.get("client") or ""), by, **f)
+        db.conn.commit()
     return 200, {"ok": True}
 
 
@@ -5181,8 +5236,9 @@ def dq_import(raw, xl_day, label, by, update=False):
                         ch[f] += 1
                 jav, hol, prom = jav or old["javobgar"] or "", hol or old["holat"] or "", prom or old["promise"] or ""
             comment = (old["comment"] if old and old["comment"] else "") or mm["txt"]
-            c.execute("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by) "
-                      "VALUES(?,?,?,?,?,?,?,?)", (ck, mm["name"], jav, hol, prom, comment, now, by))
+            c.execute("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by, agent) "
+                      "VALUES(?,?,?,?,?,?,?,?,?)", (ck, mm["name"], jav, hol, prom, comment, now, by,
+                                                    (old["agent"] if old else "") or ""))
         c.commit()
     SD_OPEN_CACHE.clear()
     try:
@@ -7489,6 +7545,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_admin(me):
                     return self.send(403, {"error": "To'lov va'dasini faqat admin belgilaydi"})
                 return self.send(*vd_save(body, me))
+            if p == "/api/dq/reassign":
+                if not is_admin(me):
+                    return self.send(403, {"error": "Mijozlarni boshqa javobgar/agentga faqat admin o'tkazadi"})
+                return self.send(*dq_reassign(body, me))
             if p in ("/api/dq/meta", "/api/dq/pay", "/api/dq/pay/del"):
                 fn = {"/api/dq/meta": lambda: dq_meta_save(body, me), "/api/dq/pay": lambda: dq_pay_add(body, me),
                       "/api/dq/pay/del": lambda: dq_pay_del(body)}[p]
