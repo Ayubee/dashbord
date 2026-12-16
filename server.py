@@ -4718,7 +4718,8 @@ def dq_list(admin=False, days=1):
     return {"connected": True, "clients": rep["clients"], "summary": rep["summary"], "base_label": rep["base_label"],
             "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC,
             "admin": admin, "vadalar": vd_list() if admin else [],
-            "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS]}
+            "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS],
+            "upd_at": dq_info().get("upd_at", "")}
 
 
 def dq_orders(ckey, source, currency):
@@ -5048,14 +5049,25 @@ def dq_parse_excel(raw):
     return nm, out
 
 
-def dq_import(raw, xl_day, label, by):
+def dq_import(raw, xl_day, label, by, update=False):
     """Excel'ning sales varag'i — boshlang'ich holat (xl_day kechqurungi holat; hisob ertasidan boshlanadi).
     Hisob faqat shu qatorlar bo'yicha yuritiladi. Oldingi boshlang'ich holat, kunlik nusxalar va qo'lda kiritilgan
-    uchirilgan summalar o'chiriladi; mijoz izohlari saqlanadi."""
+    uchirilgan summalar o'chiriladi; mijoz izohlari saqlanadi.
+    update=True — o'sha boshlang'ich Excel'ning yangilangan nusxasi: boshlang'ich kun, kunlik nusxalar va kiritilgan
+    uchirilgan summalar (tarix) saqlanadi; qatorlar (summa, yangi/o'chirilgan), javobgar, holat, beriladigan sana
+    va telefon Excel'dagidek bo'ladi (Excel'da bo'sh katak dashboard'dagi qiymatni o'chirmaydi)."""
+    info = dq_info()
+    if update:
+        if not info.get("base_day"):
+            raise ValueError("Hali boshlang'ich Excel yuklanmagan — avval «Boshidan yuklash» bilan yuklang")
+        xl_day, label = info.get("xl_day") or xl_day, info.get("label") or label
     sheet, rows = dq_parse_excel(raw)
     if not rows:
         raise ValueError(f"«{sheet}» varag'ida qarz qatori topilmadi")
-    base_day = _next_day(xl_day)
+    base_day = info["base_day"] if update else _next_day(xl_day)
+    # yangilashda ilgari bor qator manbasini saqlaydi (SalesDoc javobi o'zgarsa ham tarix boshqa manbaga o'tib ketmasin)
+    old_src = {(r["ckey"], r["currency"], r["odate"]): r["source"]
+               for r in db.q("SELECT ckey, source, currency, odate FROM dq_base")} if update else {}
     all_keys, sd_names = set(), set()
     for r in _sd_debt_rows(1, timeout=300):           # hamma buyurtmalar (yopilganlari ham) — qator SalesDoc'nikimi?
         ck = dq_ckey(r.get("client"))
@@ -5066,8 +5078,8 @@ def dq_import(raw, xl_day, label, by):
         ck = dq_ckey(r["client"])
         k = (ck, r["currency"], r["odate"])
         ag = dq_ckey(r["agent"])
-        src = "garnier" if ag in ("garnier", "garner") else "linko" if ag == "linko" else \
-            "salesdoc" if k in all_keys else "qolda"
+        src = old_src.get(k) or ("garnier" if ag in ("garnier", "garner") else "linko" if ag == "linko" else
+                                 "salesdoc" if k in all_keys else "qolda")
         if src == "qolda" and ck in sd_names:
             odd.append(f"{r['client']} ({r['odate'] or 'sanasiz'}, {_money(r['amount'], r['currency'])})")
         st = stat.setdefault(DQ_SRC[src], {"rows": 0, "uzs": 0.0, "usd": 0.0})
@@ -5093,6 +5105,17 @@ def dq_import(raw, xl_day, label, by):
     canon = {k: max(v, key=v.get) for k, v in spell.items()}
     now = fmt_time(now_local())
     label = label or f"{_ddmm(xl_day)} kechqurun (Excel)"
+    old_base = {(r["ckey"], r["source"], r["currency"], r["odate"]): r["amount"] for r in db.q("SELECT * FROM dq_base")} \
+        if update else {}
+    old_meta = {r["ckey"]: r for r in db.q("SELECT * FROM dq_meta")}
+    ch = {"added": 0, "removed": 0, "amount": 0, "javobgar": 0, "holat": 0, "promise": 0}
+    if update:
+        for k, x in base.items():
+            if k not in old_base:
+                ch["added"] += 1
+            elif abs(old_base[k] - round(x["amount"], 2)) > 0.005:
+                ch["amount"] += 1
+        ch["removed"] = sum(1 for k in old_base if k not in base)
     with db.lock:
         c = db.conn
         sent = c.execute("SELECT sent FROM sd_debt_days WHERE date=?", (base_day,)).fetchone()
@@ -5100,27 +5123,40 @@ def dq_import(raw, xl_day, label, by):
         c.executemany("INSERT INTO dq_base(ckey, source, currency, odate, client, agent, tel, amount) VALUES(?,?,?,?,?,?,?,?)",
                       [(k[0], k[1], k[2], k[3], x["client"], x["agent"], x["tel"], round(x["amount"], 2))
                        for k, x in base.items()])
-        c.execute("DELETE FROM sd_debt_snap")       # eski boshlang'ich holatga tegishli nusxalar
-        c.execute("DELETE FROM sd_debt_days")
-        # boshlang'ich kun qatori: shu kuni nusxa olinmaydi (kun boshi holati — Excel), yuborilgan bo'lsa — belgisi qoladi
-        c.execute("INSERT INTO sd_debt_days(date, taken, rows, sent) VALUES(?,?,?,?)",
-                  (base_day, label, len(base), sent[0] if sent else None))
-        c.execute("DELETE FROM dq_manual")
-        c.execute("DELETE FROM dq_pay")
-        for k, v in (("base_day", base_day), ("xl_day", xl_day), ("label", label), ("sheet", sheet), ("at", now), ("by", by)):
-            c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (k, v))
+        if update:
+            c.execute("UPDATE sd_debt_days SET rows=? WHERE date=?", (len(base), base_day))
+            c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('upd_at', ?)", (now,))
+            c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('upd_by', ?)", (by,))
+        else:
+            c.execute("DELETE FROM sd_debt_snap")       # eski boshlang'ich holatga tegishli nusxalar
+            c.execute("DELETE FROM sd_debt_days")
+            # boshlang'ich kun qatori: shu kuni nusxa olinmaydi (kun boshi holati — Excel), yuborilgan bo'lsa — belgisi qoladi
+            c.execute("INSERT INTO sd_debt_days(date, taken, rows, sent) VALUES(?,?,?,?)",
+                      (base_day, label, len(base), sent[0] if sent else None))
+            c.execute("DELETE FROM dq_manual")
+            c.execute("DELETE FROM dq_pay")
+            c.execute("DELETE FROM dq_info WHERE k IN ('upd_at', 'upd_by')")
+            for k, v in (("base_day", base_day), ("xl_day", xl_day), ("label", label), ("sheet", sheet), ("at", now), ("by", by)):
+                c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (k, v))
         for ck, mm in meta.items():
-            old = c.execute("SELECT comment FROM dq_meta WHERE ckey=?", (ck,)).fetchone()
-            comment = (old[0] if old and old[0] else "") or mm["txt"]
+            old = old_meta.get(ck)
+            jav = canon[_jkey(max(mm["jav"], key=mm["jav"].get))] if mm["jav"] else ""
+            hol = max(mm["hol"], key=mm["hol"].get) if mm["hol"] else ""
+            prom = mm["prom"]
+            if update and old:                     # Excel'da bo'sh — dashboard'dagi qiymat qoladi
+                for f, v in (("javobgar", jav), ("holat", hol), ("promise", prom)):
+                    if v and _jkey(v) != _jkey(old[f] or ""):
+                        ch[f] += 1
+                jav, hol, prom = jav or old["javobgar"] or "", hol or old["holat"] or "", prom or old["promise"] or ""
+            comment = (old["comment"] if old and old["comment"] else "") or mm["txt"]
             c.execute("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by) "
-                      "VALUES(?,?,?,?,?,?,?,?)",
-                      (ck, mm["name"], canon[_jkey(max(mm["jav"], key=mm["jav"].get))] if mm["jav"] else "",
-                       max(mm["hol"], key=mm["hol"].get) if mm["hol"] else "", mm["prom"], comment, now, by))
+                      "VALUES(?,?,?,?,?,?,?,?)", (ck, mm["name"], jav, hol, prom, comment, now, by))
         c.commit()
     SD_OPEN_CACHE.clear()
     vd_sync_now()
     return {"ok": True, "sheet": sheet, "rows": len(rows), "sources": stat, "clients": len(meta),
-            "odd": odd[:30], "odd_count": len(odd), "base_day": base_day, "label": label}
+            "odd": odd[:30], "odd_count": len(odd), "base_day": base_day, "label": label,
+            "update": update, "changes": ch if update else None}
 
 
 class SdDebtWorker(threading.Thread):
@@ -7422,7 +7458,8 @@ class Handler(BaseHTTPRequestHandler):
                       "/api/dq/pay/del": lambda: dq_pay_del(body)}[p]
                 return self.send(*fn())
             if p == "/api/dq/import":
-                day = _dq_date(body.get("date"))
+                upd = bool(body.get("update"))
+                day = _dq_date(body.get("date")) or (dq_info().get("xl_day", "") if upd else "")
                 if not day:
                     return self.send(400, {"error": "Excel qaysi kunning holati ekanini tanlang"})
                 try:
@@ -7433,7 +7470,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "Excel faylni tanlang (20 MB gacha)"})
                 label = str(body.get("label") or "").strip()[:60]
                 try:
-                    return self.send(200, dq_import(raw, day, label, me))
+                    return self.send(200, dq_import(raw, day, label, me, update=upd))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
                 except SalesDocError as e:
