@@ -1472,11 +1472,11 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
 <div class="modal" id="mDqImp"><form class="mbox sm" id="dqiForm" autocomplete="off">
   <div class="mhead"><h3>Qarzdorlik Excel'i</h3><button class="x" type="button" data-close>×</button></div>
   <div class="seg" id="dqiMode" style="margin-bottom:12px"><button type="button" data-m="upd" class="on">Yangilash (tarix saqlanadi)</button><button type="button" data-m="new">Boshidan yuklash</button></div>
-  <div class="banner" id="dqiUpdTxt" style="margin:0 0 12px;font-size:12.5px"><span>Boshlang'ich Excel'ga kiritilgan o'zgarishlar dashboard'ga o'tadi: summa, yangi va o'chirilgan qatorlar, javobgar, holat, <b>beriladigan sana</b>, telefon. Boshlang'ich kun, uchirilgan pullar tarixi va kunlik nusxalar <b>saqlanadi</b>. Excel'da bo'sh katak dashboard'dagi qiymatni o'chirmaydi.</span></div>
+  <div class="banner" id="dqiUpdTxt" style="margin:0 0 12px;font-size:12.5px"><span>Excel'dan <b>faqat javobgar, beriladigan sana va izoh</b> olinadi. Qarz summalari, qatorlar, holat, uchirilgan summalar, to'lov va'dalari va kunlik nusxalar <b>o'zgarmaydi</b>. Excel'da bo'sh katak hech narsani o'chirmaydi, izoh o'chmaydi (yangi matn oxiriga qo'shiladi). Dashboard'da qo'lda o'zgartirilgan javobgar va sana Excel'da o'sha mijozniki o'zgarmaguncha <b>qoladi</b>.</span></div>
   <p class="muted" style="margin:0 0 12px;font-size:13px">Qarzdorlik Excel'ining <b>sales</b> varag'i boshlang'ich qarz bo'ladi. Hisob faqat shu qatorlar bo'yicha: har biri bo'yicha qancha uchirildi va qancha qoldi. Excel'da yo'q qarzlar hisobga kirmaydi. SalesDoc qatorlari SalesDoc bilan avtomatik solishtiriladi; Garnier, Linko va qo'lda yuritiladiganlarning uchirilgani qo'lda kiritiladi.</p>
   <label class="field"><span>Excel fayl (.xlsx)</span><input type="file" id="dqiFile" accept=".xlsx" required></label>
   <label class="field" id="dqiDateF"><span>Excel qaysi kunning kechqurungi holati?</span><input type="date" id="dqiDate"></label>
-  <div class="banner warn" id="dqiNewTxt" style="margin:0 0 10px;font-size:12.5px">Qayta yuklansa, hisob shu Excel'dan qaytadan boshlanadi: oldingi kunlik nusxalar va qo'lda kiritilgan uchirilgan summalar o'chadi. Izohlar saqlanib qoladi.</div>
+  <div class="banner warn" id="dqiNewTxt" style="margin:0 0 10px;font-size:12.5px">Qayta yuklansa, qarz summalari va hisob shu Excel'dan qaytadan boshlanadi (oldingi kunlik nusxalar o'chadi). Qo'lda kiritilgan uchirilgan summalar, to'lov va'dalari, izohlar va dashboard'da o'zgartirilgan javobgarlar <b>o'chmaydi</b> (yangi boshlang'ich kundan oldingi summalar hisobga kirmaydi).</div>
   <button class="btn full" type="submit" id="dqiBtn">Yuklash</button>
   <div class="ferr" id="dqiErr"></div>
   <div class="muted" id="dqiRes" style="font-size:13px;line-height:1.6;margin-top:10px"></div>
@@ -2939,16 +2939,17 @@ $("dqiForm").onsubmit = async ev => {
   if (!f) return showErr("dqiErr", "Excel faylni tanlang");
   const upd = dqiMode === "upd";
   if (!upd && !$("dqiDate").value) return showErr("dqiErr", "Excel qaysi kunning holati ekanini tanlang");
-  if (!upd && !confirm("Boshlang'ich holat qayta yuklansinmi? Hisob shu Excel'dan qaytadan boshlanadi, uchirilgan pullar tarixi o'chadi.")) return;
-  const btn = $("dqiBtn"), old = btn.textContent; btn.disabled = true; btn.textContent = "Yuklanmoqda… (SalesDoc bilan solishtirilmoqda, ~1 daqiqa)";
+  if (!upd && !confirm("Boshlang'ich holat qayta yuklansinmi? Qarz summalari va hisob shu Excel'dan qaytadan boshlanadi (kunlik nusxalar o'chadi).")) return;
+  const btn = $("dqiBtn"), old = btn.textContent; btn.disabled = true; btn.textContent = upd ? "Yuklanmoqda…" : "Yuklanmoqda… (SalesDoc bilan solishtirilmoqda, ~1 daqiqa)";
   try{
     const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Fayl o'qilmadi")); r.readAsDataURL(f); });
     const d = await post("/api/dq/import", upd ? {file: b64, update: true} : {file: b64, date: $("dqiDate").value});
-    const ch = d.changes, chTxt = ch ? [["added", "yangi qator"], ["removed", "o'chirilgan qator"], ["amount", "summasi o'zgargan qator"],
-      ["javobgar", "javobgari o'zgargan mijoz"], ["holat", "holati o'zgargan mijoz"], ["promise", "beriladigan sanasi o'zgargan mijoz"]]
+    const ch = d.changes, chTxt = ch ? [["javobgar", "javobgari o'zgargan mijoz"], ["promise", "beriladigan sanasi o'zgargan mijoz"],
+      ["comment", "izohi to'ldirilgan mijoz"], ["kept", "dashboard'dagi qiymati saqlangan mijoz"]]
       .filter(([k]) => ch[k]).map(([k, t]) => `${ch[k]} ta ${t}`).join(", ") : "";
     $("dqiRes").innerHTML = `<b class="ok">✓ ${upd ? "Yangilandi — tarix saqlandi" : "Yuklandi"}</b> — «${esc(d.sheet)}» varag'i, ${d.rows} qator, ${d.clients} mijoz.<br>`
-      + (upd ? `O'zgarishlar: ${chTxt || "yo'q (Excel avvalgidek)"}.<br>` : "")
+      + (upd ? `O'zgarishlar: ${chTxt || "yo'q (Excel avvalgidek)"}.<br>Qarz summalari, uchirilgan summalar va to'lov va'dalari o'zgarmadi.<br>` : "")
+      + (d.missing_count ? `<span class="muted">Qarzlar ro'yxatida yo'q ${d.missing_count} mijoz (o'tkazib yuborildi): ${d.missing.map(esc).join(", ")}</span><br>` : "")
       + Object.entries(d.sources).map(([k, v]) => `${esc(k)}: ${v.rows} qator · ${sum(v.uzs)} so'm · ${usd(v.usd)} $`).join("<br>")
       + `<br>Boshlang'ich holat: ${esc(d.label)}.`
       + (d.odd_count ? `<br><span class="bad">SalesDoc'da mijozi bor, lekin sanasi mos kelmagan ${d.odd_count} qator — qo'lda yuritiladigan qilib qo'shildi, tekshiring:</span><br>` + d.odd.map(esc).join("<br>") : "");

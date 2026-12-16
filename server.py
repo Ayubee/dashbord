@@ -285,9 +285,18 @@ class DB:
             if "active" not in tcols:
                 # o'chirib qo'yilgan terminal: tarixi qoladi, lekin server unga ulanmaydi
                 c.execute("ALTER TABLE terminals ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
-            if "agent" not in [r[1] for r in c.execute("PRAGMA table_info(dq_meta)")]:
+            mcols = [r[1] for r in c.execute("PRAGMA table_info(dq_meta)")]
+            if "agent" not in mcols:
                 # qo'lda o'zgartirilgan agent (bo'sh — SalesDoc/Excel'dagi agent)
                 c.execute("ALTER TABLE dq_meta ADD COLUMN agent TEXT")
+            if "xl_jav" not in mcols:
+                # Excel'da oxirgi marta yozilgan qiymat: Excel'da o'zgarmagan bo'lsa, dashboard'da kiritilgani qoladi
+                for col in ("xl_jav", "xl_hol", "xl_prom"):
+                    c.execute(f"ALTER TABLE dq_meta ADD COLUMN {col} TEXT")
+                # oxirgi Excel yuklashda yozilgan qatorlar (vaqti yuklash vaqtiga teng) — Excel'niki; keyin dashboard'da
+                # o'zgartirilganlari (vaqti boshqa) — qo'lda kiritilgan deb himoyalanadi
+                c.execute("UPDATE dq_meta SET xl_jav=javobgar, xl_hol=holat, xl_prom=promise "
+                          "WHERE updated IN (SELECT v FROM dq_info WHERE k IN ('at', 'upd_at'))")
             if "dept_id" not in [r[1] for r in c.execute("PRAGMA table_info(term_users)")]:
                 c.execute("ALTER TABLE term_users ADD COLUMN dept_id INTEGER")  # terminaldagi departament
             for col in ("mac", "serial"):  # IP o'zgarsa terminalni tarmoqdan shu bo'yicha topamiz
@@ -4767,7 +4776,7 @@ def sd_paid_report(d1, d2, live_age=0):
     e_open, e_srok = _sd_open_by_key(e_rows), _sd_srok_by_key(e_rows)
     meta = dq_meta()
     pays = {}
-    for p in db.q("SELECT ckey, source, currency, date, amount FROM dq_pay"):
+    for p in db.q("SELECT ckey, source, currency, date, amount FROM dq_pay WHERE date>=?", (base_day,)):
         pays.setdefault((p["ckey"], p["currency"], p["source"]), []).append((p["date"], p["amount"]))
     clients = {}
     for b in db.q("SELECT * FROM dq_base"):
@@ -5441,7 +5450,8 @@ def xlsx_read(raw):
 
 DQ_COLS = {"client": ("название клиента", "клиент"), "agent": ("агент",), "holat": ("holati",), "javobgar": ("javobgar",),
            "promise": ("beriladigan sana",), "currency": ("способ оплаты",), "date": ("дата",),
-           "amount": ("остаток долга",), "tel": ("номер телефона", "телефон")}
+           "amount": ("остаток долга",), "tel": ("номер телефона", "телефон"),
+           "comment": ("izoh", "izohi", "izohlar", "comment", "комментарий", "коментарий", "примечание", "изох")}
 
 
 def _xl_date(v):
@@ -5480,23 +5490,111 @@ def dq_parse_excel(raw):
             continue
         prom = g("promise")
         out.append({"client": g("client"), "agent": g("agent"), "holat": g("holat"), "javobgar": g("javobgar"),
-                    "promise": _xl_date(prom), "promise_text": "" if _xl_date(prom) else prom,
+                    "promise": _xl_date(prom), "promise_text": "" if _xl_date(prom) else prom, "comment": g("comment"),
                     "currency": _sd_cur(g("currency")), "odate": _xl_date(g("date")), "amount": amt, "tel": g("tel")})
     return nm, out
 
 
-def dq_import(raw, xl_day, label, by, update=False):
-    """Excel'ning sales varag'i — boshlang'ich holat (xl_day kechqurungi holat; hisob ertasidan boshlanadi).
-    Hisob faqat shu qatorlar bo'yicha yuritiladi. Oldingi boshlang'ich holat, kunlik nusxalar va qo'lda kiritilgan
-    uchirilgan summalar o'chiriladi; mijoz izohlari saqlanadi.
-    update=True — o'sha boshlang'ich Excel'ning yangilangan nusxasi: boshlang'ich kun, kunlik nusxalar va kiritilgan
-    uchirilgan summalar (tarix) saqlanadi; qatorlar (summa, yangi/o'chirilgan), javobgar, holat, beriladigan sana
-    va telefon Excel'dagidek bo'ladi (Excel'da bo'sh katak dashboard'dagi qiymatni o'chirmaydi)."""
+def _dq_meta_rows(rows):
+    """Excel qatorlaridan mijoz bo'yicha: javobgar (eng ko'p yozilgani), holat, beriladigan sana, izoh."""
+    meta, spell = {}, {}
+    for r in rows:
+        ck = dq_ckey(r["client"])
+        mm = meta.setdefault(ck, {"name": r["client"], "jav": {}, "hol": {}, "prom": "", "txt": []})
+        if r["javobgar"]:
+            mm["jav"][r["javobgar"]] = mm["jav"].get(r["javobgar"], 0) + 1
+            d = spell.setdefault(_jkey(r["javobgar"]), {})
+            nm = " ".join(r["javobgar"].split())
+            d[nm] = d.get(nm, 0) + 1
+        if r["holat"] in DQ_HOLAT:
+            mm["hol"][r["holat"]] = mm["hol"].get(r["holat"], 0) + 1
+        mm["prom"] = mm["prom"] or r["promise"]
+        for t in (r.get("comment") or "", r.get("promise_text") or ""):
+            t = " ".join(t.split())
+            if t and t not in mm["txt"]:
+                mm["txt"].append(t)
+    canon = {k: max(v, key=v.get) for k, v in spell.items()}
+    return meta, canon
+
+
+def _dq_meta_merge(c, meta, canon, now, by, holat, only=None):
+    """Excel'dagi javobgar / beriladigan sana / izoh (va boshidan yuklashda holat) dashboard'ga o'tadi, lekin
+    dashboard'da kiritilgani o'chmaydi:
+    - Excel'da bo'sh katak hech narsani o'zgartirmaydi;
+    - dashboard'dagi qiymat Excel'dagidan boshqacha bo'lsa — faqat Excel'da shu qiymat oxirgi yuklashdan beri
+      o'zgargan bo'lsa almashadi (aks holda dashboard'da qo'lda kiritilgani qoladi);
+    - izoh o'chirilmaydi: Excel'dagi yangi matn oxiriga qo'shiladi."""
+    old_meta = {r["ckey"]: dict(r) for r in c.execute("SELECT * FROM dq_meta").fetchall()}
+    ch = {"javobgar": 0, "holat": 0, "promise": 0, "comment": 0, "kept": 0}
+    for ck, mm in meta.items():
+        if only is not None and ck not in only:
+            continue
+        o = old_meta.get(ck) or {}
+        xl = {"javobgar": canon[_jkey(max(mm["jav"], key=mm["jav"].get))] if mm["jav"] else "",
+              "holat": max(mm["hol"], key=mm["hol"].get) if (holat and mm["hol"]) else "", "promise": mm["prom"]}
+        new, last, kept = {}, {}, False
+        for f, lc in (("javobgar", "xl_jav"), ("holat", "xl_hol"), ("promise", "xl_prom")):
+            x, cur, prev = xl[f], o.get(f) or "", o.get(lc) or ""
+            last[lc] = x or prev
+            if not x or not cur or _jkey(x) == _jkey(cur):
+                new[f] = x or cur
+            elif prev and _jkey(x) != _jkey(prev):      # Excel'da o'zgartirilgan — Excel'niki
+                new[f] = x
+            else:                                       # Excel'da o'zgarmagan — dashboard'da kiritilgani qoladi
+                new[f], kept = cur, True
+        com = o.get("comment") or ""
+        for t in mm["txt"]:
+            if t not in com:
+                com = (com + "\n" + t) if com else t
+        new["comment"] = com
+        diff = [f for f in new if _jkey(new[f]) != _jkey(o.get(f) or "")]
+        for f in diff:
+            ch[f] += 1
+        ch["kept"] += kept
+        if not o:
+            c.execute("INSERT INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by, agent, xl_jav, xl_hol, xl_prom) "
+                      "VALUES(?,?,?,?,?,?,?,?,'',?,?,?)", (ck, mm["name"], new["javobgar"], new["holat"], new["promise"],
+                                                           new["comment"], now, by, last["xl_jav"], last["xl_hol"], last["xl_prom"]))
+        else:
+            c.execute("UPDATE dq_meta SET javobgar=?, holat=?, promise=?, comment=?, xl_jav=?, xl_hol=?, xl_prom=?"
+                      + (", updated=?, by=?" if diff else "") + " WHERE ckey=?",
+                      (new["javobgar"], new["holat"], new["promise"], new["comment"], last["xl_jav"], last["xl_hol"],
+                       last["xl_prom"], *((now, by) if diff else ()), ck))
+    return ch
+
+
+def dq_import_meta(raw, by):
+    """Yangilash: Excel'dan faqat javobgar, beriladigan sana va izoh olinadi. Qarz summalari, qatorlar, holat,
+    uchirilgan summalar, to'lov va'dalari va kunlik nusxalar o'zgarmaydi."""
     info = dq_info()
+    if not info.get("base_day"):
+        raise ValueError("Hali boshlang'ich Excel yuklanmagan — avval «Boshidan yuklash» bilan yuklang")
+    sheet, rows = dq_parse_excel(raw)
+    if not rows:
+        raise ValueError(f"«{sheet}» varag'ida qarz qatori topilmadi")
+    known = {r["ckey"] for r in db.q("SELECT DISTINCT ckey FROM dq_base")}
+    meta, canon = _dq_meta_rows(rows)
+    now = fmt_time(now_local())
+    with db.lock:
+        c = db.conn
+        ch = _dq_meta_merge(c, meta, canon, now, by, holat=False, only=known)
+        c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('upd_at', ?)", (now,))
+        c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('upd_by', ?)", (by,))
+        c.commit()
+    miss = [mm["name"] for ck, mm in meta.items() if ck not in known]
+    return {"ok": True, "sheet": sheet, "rows": len(rows), "clients": len(meta) - len(miss), "sources": {},
+            "odd": [], "odd_count": 0, "base_day": info["base_day"], "label": info.get("label") or "", "update": True,
+            "changes": ch, "missing": miss[:30], "missing_count": len(miss)}
+
+
+def dq_import(raw, xl_day, label, by, update=False):
+    """Boshidan yuklash: Excel'ning sales varag'i — boshlang'ich qarz (xl_day kechqurungi holat; hisob ertasidan
+    boshlanadi). Oldingi boshlang'ich holat va kunlik nusxalar o'chiriladi. Qo'lda kiritilgan uchirilgan summalar,
+    to'lov va'dalari, izohlar va dashboard'da o'zgartirilgan javobgarlar O'CHIRILMAYDI (_dq_meta_merge).
+    update=True — yangilash: Excel'dan faqat javobgar, beriladigan sana va izoh olinadi (dq_import_meta)."""
     if update:
-        if not info.get("base_day"):
-            raise ValueError("Hali boshlang'ich Excel yuklanmagan — avval «Boshidan yuklash» bilan yuklang")
-        xl_day, label = info.get("xl_day") or xl_day, info.get("label") or label
+        return dq_import_meta(raw, by)
+    info = dq_info()
     sheet, rows = dq_parse_excel(raw)
     if not rows:
         raise ValueError(f"«{sheet}» varag'ida qarz qatori topilmadi")
@@ -5525,20 +5623,8 @@ def dq_import(raw, xl_day, label, by, update=False):
                             {"client": r["client"], "agent": r["agent"], "tel": r["tel"], "amount": 0.0})
         x["amount"] += r["amount"]
         x["tel"] = x["tel"] or r["tel"]
-        mm = meta.setdefault(ck, {"name": r["client"], "jav": {}, "hol": {}, "prom": "", "txt": ""})
-        if r["javobgar"]:
-            mm["jav"][r["javobgar"]] = mm["jav"].get(r["javobgar"], 0) + 1
-        if r["holat"] in DQ_HOLAT:
-            mm["hol"][r["holat"]] = mm["hol"].get(r["holat"], 0) + 1
-        mm["prom"] = mm["prom"] or r["promise"]
-        mm["txt"] = mm["txt"] or r["promise_text"]
-    spell = {}
-    for r in rows:
-        if r["javobgar"]:
-            d = spell.setdefault(_jkey(r["javobgar"]), {})
-            nm = " ".join(r["javobgar"].split())
-            d[nm] = d.get(nm, 0) + 1
-    canon = {k: max(v, key=v.get) for k, v in spell.items()}
+        meta.setdefault(ck, 1)
+    meta, canon = _dq_meta_rows(rows)
     now = fmt_time(now_local())
     label = label or f"{_ddmm(xl_day)} kechqurun (Excel)"
     old_base = {(r["ckey"], r["source"], r["currency"], r["odate"]): r["amount"] for r in db.q("SELECT * FROM dq_base")} \
@@ -5569,25 +5655,11 @@ def dq_import(raw, xl_day, label, by, update=False):
             # boshlang'ich kun qatori: shu kuni nusxa olinmaydi (kun boshi holati — Excel), yuborilgan bo'lsa — belgisi qoladi
             c.execute("INSERT INTO sd_debt_days(date, taken, rows, sent) VALUES(?,?,?,?)",
                       (base_day, label, len(base), sent[0] if sent else None))
-            c.execute("DELETE FROM dq_manual")
-            c.execute("DELETE FROM dq_pay")
+            # qo'lda kiritilgan uchirilgan summalar o'chirilmaydi (hisobga faqat yangi boshlang'ich kundan keyingilari kiradi)
             c.execute("DELETE FROM dq_info WHERE k IN ('upd_at', 'upd_by')")
             for k, v in (("base_day", base_day), ("xl_day", xl_day), ("label", label), ("sheet", sheet), ("at", now), ("by", by)):
                 c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (k, v))
-        for ck, mm in meta.items():
-            old = old_meta.get(ck)
-            jav = canon[_jkey(max(mm["jav"], key=mm["jav"].get))] if mm["jav"] else ""
-            hol = max(mm["hol"], key=mm["hol"].get) if mm["hol"] else ""
-            prom = mm["prom"]
-            if update and old:                     # Excel'da bo'sh — dashboard'dagi qiymat qoladi
-                for f, v in (("javobgar", jav), ("holat", hol), ("promise", prom)):
-                    if v and _jkey(v) != _jkey(old[f] or ""):
-                        ch[f] += 1
-                jav, hol, prom = jav or old["javobgar"] or "", hol or old["holat"] or "", prom or old["promise"] or ""
-            comment = (old["comment"] if old and old["comment"] else "") or mm["txt"]
-            c.execute("INSERT OR REPLACE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, updated, by, agent) "
-                      "VALUES(?,?,?,?,?,?,?,?,?)", (ck, mm["name"], jav, hol, prom, comment, now, by,
-                                                    (old["agent"] if old else "") or ""))
+        _dq_meta_merge(c, meta, canon, now, by, holat=True)
         c.commit()
     SD_OPEN_CACHE.clear()
     try:
