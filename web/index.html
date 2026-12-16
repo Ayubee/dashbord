@@ -830,7 +830,7 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
     <button class="nav" data-nav="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1.3 11.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg><span class="tip">Savdo (BILLZ)</span></button>
     <button class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></button>
     <button class="nav" data-nav="qz" id="navQz" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.9-4.8 5.5-4.8s4.9 1.8 5.5 4.8"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 14.5c1.3.7 2.2 2.2 2.5 4.5"/></svg><span class="tip">Agentlar qarzdorligi</span></button>
-    <button class="nav" data-nav="hd" id="navHd" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.9-4.8 5.5-4.8s4.8 1.8 5.5 4.8"/><rect x="14.5" y="9.5" width="7" height="6" rx="1.5"/><path d="M18 11.3v2.4"/></svg><span class="tip">Hodimlar oyligi (sinov)</span></button>
+    <button class="nav" data-nav="hd" id="navHd" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.9-4.8 5.5-4.8s4.8 1.8 5.5 4.8"/><rect x="14.5" y="9.5" width="7" height="6" rx="1.5"/><path d="M18 11.3v2.4"/></svg><span class="tip">Hodimlar oyligi</span></button>
     <button class="nav" data-nav="exp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M16 13.5h.01"/><path d="M4 9.5h16"/></svg><span class="tip">Rasxodlar (SalesDoc)</span></button>
     <button class="nav" data-nav="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.6"/><path d="M8.5 15.5c.9-1.3 2.1-2 3.5-2s2.6.7 3.5 2"/><path d="M10.5 18.5h3"/></svg><i class="badge-n" id="navTerm" hidden></i><span class="tip">Terminal holati</span></button>
     <button class="nav" data-nav="notif"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><i class="badge-n" id="navNotif" hidden></i><span class="tip">Bildirishnomalar</span></button>
@@ -963,7 +963,7 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
       <div id="dqBody"></div>
     </div>
 
-    <!-- ===== HODIMLAR OYLIGI (sinov, faqat admin) ===== -->
+    <!-- ===== HODIMLAR OYLIGI (faqat admin) ===== -->
     <div id="viewHd" hidden>
       <div class="toolbar">
         <input type="month" id="hdMonth" class="inp" style="width:auto;padding:8px 12px">
@@ -2308,7 +2308,7 @@ $("stForm").onsubmit = async ev => {
 /* ---------- AGENTLAR QARZDORLIGI — alohida sayt, faqat admin */
 let isAdmin = false;
 function paintAdmin(){ $("navQz").hidden = !isAdmin; $("navHd").hidden = !isAdmin; }
-/* ---------- Hodimlar oyligi (sinov): haqi, qarzi, oyligi, olgan puli — oy bo'yicha */
+/* ---------- Hodimlar oyligi: haqi, qarzi, oyligi, olgan puli — oy bo'yicha */
 let HD = null, hdCard = "", hdCur = null;
 async function showHd(){
   if (!isAdmin) return showDash(mode);

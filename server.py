@@ -5944,7 +5944,7 @@ def dq_import(raw, xl_day, label, by, update=False):
             "update": update, "changes": ch if update else None}
 
 
-# ----------------------------------------------------------------- Hodimlar oyligi (SINOV)
+# ----------------------------------------------------------------- Hodimlar oyligi
 # Xodim oylik/avans so'rab kelganda: hozir qancha berish mumkin. Oylik va qarz — Excel'dan (yoki dashboard'da qo'lda),
 # ishlagan kun — Face ID davomatidan, olgan avansi — SalesDoc «Расходы»dagi ish haqi / avans / oylik xarajatlaridan
 # (xodim ismi izohda yoki moddada). Berish mumkin = oylik ÷ kunlar × ishlagan kun − olgan avans − qarz.
