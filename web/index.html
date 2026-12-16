@@ -671,10 +671,14 @@ tr.dqg td{background:var(--g1);cursor:pointer;padding:11px 14px;border-top:1px s
 tr.dqg:hover td{background:var(--g2)}
 tr.dqg.open td{background:var(--yel-bg)}
 .dqgh{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;position:sticky;left:14px;max-width:calc(100vw - 60px)}
+.dqgh .gn{display:inline-flex;align-items:center;gap:6px 12px;flex-wrap:wrap;min-width:min(300px,100%)}
+.dqgh .gl{min-width:200px}
 .dqgh .ar{width:12px;color:var(--muted)}
 .dqgh b{font-weight:600}
 .dqgh .gl b{color:var(--red)} .dqgh .gp b{color:var(--green)}
-.dqgh .gl,.dqgh .gp{font-size:13px;font-variant-numeric:tabular-nums}
+.dqgh .gl,.dqgh .gp{display:inline-flex;align-items:flex-start;gap:6px;font-size:13px;font-variant-numeric:tabular-nums}
+.dqgh .gv{display:inline-flex;flex-direction:column;gap:1px;line-height:1.35}
+.dqgh .gv small{font-size:11.5px}
 .dqkurs .dinput{width:120px}
 td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-top:1px}
 .dqstats .stat .cv2{font-size:12.5px;color:var(--text);opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -2387,7 +2391,6 @@ function renderDq(){
         <td class="num">${c.paid > 0.005 ? `<b style="color:var(--green)">${mny(c.paid, c.currency)}</b>${cv(c, c.paid)}` : '<span class="muted">—</span>'}</td>
         <td class="num ${late ? "bad" : ""}">${c.promise ? ddmm(c.promise) + (late ? " ⚠" : "") : '<span class="muted">—</span>'}</td>
         <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; };
-  const sumTxt = v => curs.filter(x => v[x] > 0.005).map(x => mny(v[x], x)).join(" · ") || "0";
   let body = "", more = 0, gN = 0;
   if (grouped){
     const G = new Map();
@@ -2399,9 +2402,10 @@ function renderDq(){
     gN = gs.length;
     body = gs.map(g => { const op = dqGOpen.has(g.k);
       const nm = g.k.startsWith("—") ? `<span class="muted">${dqBy === "agent" ? "Agent ko'rsatilmagan" : "Javobgar belgilanmagan"}</span>` : esc(g.k);
-      const conv = dqConv() && g.left.uzs > 0.005 ? ` <small class="muted">(jami ≈ ${usd(g.left.uzs / dqKurs + g.left.usd)} $)</small>` : "";
-      return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="muted">${g.n.size || g.l.length} ta mijoz</span>
-        <span class="gl">Qoldi: <b>${sumTxt(g.left)}</b>${conv}</span>${g.paid.uzs > 0.005 || g.paid.usd > 0.005 ? `<span class="gp">${per} uchdi: <b>${sumTxt(g.paid)}</b></span>` : ""}</div></td></tr>`
+      const conv = dqConv() && g.left.uzs > 0.005 ? `<small class="muted">jami ≈ ${usd(g.left.uzs / dqKurs + g.left.usd)} $</small>` : "";
+      const col = v => `<span class="gv">${curs.filter(x => v[x] > 0.005).map(x => `<b>${mny(v[x], x)}</b>`).join("") || "<b>0</b>"}`;   // tagma-tag
+      return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="gn"><span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="muted">${g.n.size || g.l.length} ta mijoz</span></span>
+        <span class="gl">Qoldi:${col(g.left)}${conv}</span></span>${g.paid.uzs > 0.005 || g.paid.usd > 0.005 ? `<span class="gp">${per} uchdi:${col(g.paid)}</span></span>` : ""}</div></td></tr>`
         + (op ? g.l.map(row).join("") : ""); }).join("");
   } else {
     const shown = rows.slice(0, 400); more = rows.length - shown.length;
