@@ -1203,6 +1203,9 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
               <button class="btn" id="sdBtn" type="submit">Ulash</button>
               <div class="ferr" id="sdErr"></div><div class="okmsg" id="sdOk"></div>
             </form>
+            <h2 style="margin-top:28px">Garnier va Linko qarzlari</h2>
+            <p class="desc">Qarzdorlik Excel'idagi <b>Garnier</b> va <b>Linko</b> mijozlarining qarzi shu tizimlardan avtomatik olinadi: u yerda pul uchirilsa, dashboard'da ham kamayadi (qo'lda yozish shart emas). Dashboard faqat <b>o'qiydi</b>. Faqat admin ulaydi.</p>
+            <div id="firmBox"></div>
           </div>
           <!-- oyliklar -->
           <div data-pane="oyliklar" hidden>
@@ -2398,7 +2401,8 @@ async function loadDq(){
     if (seq !== dqSeq) return;
     DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); if (!vdAdmin) $("dqVd").value = "";
     $("dqNot").hidden = d.connected !== false;
-    $("dqErr").hidden = !d.error; $("dqErr").textContent = d.error || "";
+    const fErr = Object.values(d.firms || {}).filter(x => x.connected && x.error).map(x => `${x.name}: ${x.error} — ${x.name} qarzlari oxirgi olingan holat bo'yicha`);
+    $("dqErr").hidden = !d.error && !fErr.length; $("dqErr").textContent = [d.error || "", ...fErr].filter(Boolean).join(" · ");
     if (d.empty && d.connected !== false) $("dqErr").innerHTML = "Boshlang'ich holat yo'q. <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
     if (d.base_day) $("dqOnIn").min = d.base_day;
     $("dqUpd").textContent = d.end_at ? `Excel: ${d.base_label}${d.upd_at ? ` (yangilangan ${fmtDT2(d.upd_at)})` : ""} → ${d.on ? `${ddmm(d.on)} kun oxiri` : `hozir ${hm(d.end_at)}`}` + (dqDays > 1 && d.from ? ` · davr: ${ddmm(d.from).slice(0, 5)} – ${d.on ? ddmm(d.on).slice(0, 5) : "bugun"}${d.from > d.from_want ? " (oldingi kunlar nusxasi yo'q)" : ""}` : "") : "";
@@ -2662,7 +2666,7 @@ function renderDq(){
   const row = c => { const late = c.promise && c.promise < today && c.left > 0.005;
         return `<tr data-dq="${DQ.clients.indexOf(c)}" style="cursor:pointer" title="Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}">
         <td class="dqcl"><b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
-        <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : `<span class="pill p-term">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
+        <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : c.sync ? `<span class="pill" title="${esc(SRC_N[c.source] || c.source)} tizimidan avtomatik">${esc(SRC_N[c.source] || c.source)} ⟳</span>` : `<span class="pill p-term" title="Qo'lda: uchirilgan summa mijoz oynasida yoziladi">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
         <td class="dqd">${dqOdate(c)}</td><td class="dqd">${dqSrok(c)}</td>
@@ -2875,7 +2879,7 @@ async function openDq(c){
   $("dqfJav").value = c.javobgar.startsWith("—") ? "" : c.javobgar; $("dqfHol").value = c.holat || ""; $("dqfProm").value = c.promise || ""; $("dqfCom").value = c.comment || "";
   showErr("dqfErr", ""); showErr("dqpErr", "");
   renderVdBox(); dqOrders(c);
-  const manual = c.source !== "salesdoc";
+  const manual = c.source !== "salesdoc" && !c.sync;   // Garnier/Linko ulangan bo'lsa — o'sha tizimdan
   $("dqPayBox").hidden = !manual;
   if (manual){
     $("dqpAmt").value = ""; $("dqpNote").value = ""; $("dqpDate").value = today; $("dqpDate").max = today;
@@ -4124,7 +4128,48 @@ function paintSd(d){
   $("sdPassLbl").textContent = d.connected ? "Parol (saqlangan — almashtirish uchun yangisini yozing)" : "Parol";
   $("sdBtn").textContent = d.connected ? "Saqlash" : "Ulash";
 }
-async function loadSd(){ paintSd(await j("/api/salesdoc")); }
+async function loadSd(){ paintSd(await j("/api/salesdoc")); loadFirms(); }
+/* --- Garnier (alohida SalesDoc) va Linko (app.linko.uz) — qarzdorlik uchun */
+const FIRM_TXT = {
+  garnier: {host: "SalesDoc manzili", ph: "rafiqgarnier.salesdoc.io", user: "SalesDoc logini", hint: "Garnier SalesDoc saytiga qaysi login va parol bilan kirsangiz, shuni yozing."},
+  linko: {host: "Server", ph: "babystill", user: "Linko logini", hint: "app.linko.uz kirish oynasidagi «Сервер», login va parol. SMS kod so'raydigan akkaunt bilan ulab bo'lmaydi."},
+};
+function paintFirms(d){
+  $("firmBox").innerHTML = Object.values(d).map(x => { const t = FIRM_TXT[x.firm] || FIRM_TXT.garnier;
+    return `<form class="card" data-firm="${x.firm}" autocomplete="off" style="max-width:560px;padding:16px 18px;margin:0 0 14px">
+      <h3 style="margin:0 0 6px">${esc(x.name)} ${x.connected ? '<span class="ok" style="font-size:13px;font-weight:600">✓ ulangan</span>' : '<span class="muted" style="font-size:13px">ulanmagan</span>'}</h3>
+      ${x.connected ? `<p class="muted" style="margin:0 0 10px;font-size:12.5px">${esc(x.username)} @ ${esc(x.host)} · ${x.clients} ta mijoz topildi${x.ok_at ? " · oxirgi ma'lumot: " + esc(fmtDT(x.ok_at)) : ""}</p>` : `<p class="muted" style="margin:0 0 10px;font-size:12.5px">${t.hint}</p>`}
+      ${x.error ? `<p class="bad" style="margin:0 0 10px;font-size:12.5px">⚠ ${esc(x.error)}</p>` : ""}
+      <label class="field"><span>${t.host}</span><input name="host" value="${esc(x.host || "")}" autocapitalize="off" spellcheck="false" placeholder="${t.ph}"></label>
+      <div class="row2">
+        <label class="field"><span>Login</span><input name="username" value="${esc(x.username || "")}" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${t.user}"></label>
+        <label class="field"><span>${x.connected ? "Parol (saqlangan — almashtirish uchun yangisini yozing)" : "Parol"}</span><input name="password" type="password" autocomplete="new-password"></label>
+      </div>
+      <button class="btn" type="submit">${x.connected ? "Saqlash" : "Ulash"}</button>
+      ${x.connected ? '<button class="btn danger sm" type="button" data-off style="margin-left:8px">Uzish</button>' : ""}
+      <div class="ferr"></div><div class="okmsg"></div></form>`; }).join("");
+  $("firmBox").querySelectorAll("form[data-firm]").forEach(fm => {
+    const f = fm.dataset.firm, nm = d[f].name, err = fm.querySelector(".ferr"), ok = fm.querySelector(".okmsg");
+    fm.onsubmit = async ev => {
+      ev.preventDefault(); err.textContent = ""; ok.textContent = "";
+      const b = fm.querySelector("[type=submit]"), txt = b.textContent; b.disabled = true; b.textContent = "Tekshirilmoqda… (1-2 daqiqa)";
+      try{
+        const r = await post("/api/firms/save", {firm: f, host: fm.host.value.trim(), username: fm.username.value.trim(), password: fm.password.value});
+        paintFirms({...d, [f]: r}); DQ = null;
+        const fm2 = $("firmBox").querySelector(`form[data-firm="${f}"]`);
+        fm2.querySelector(".okmsg").textContent = `✓ ${nm} ulandi: ${r.found} ta mijoz, ${r.open} ta ochiq qarz topildi`;
+      }catch(e){ if (e.message !== "auth"){ err.textContent = e.message; b.textContent = txt; } }
+      finally{ b.disabled = false; }
+    };
+    const off = fm.querySelector("[data-off]");
+    if (off) off.onclick = async () => {
+      if (!confirm(`${nm} ulanishini uzasizmi? (Login/parol dashboarddan o'chiriladi; ${nm} mijozlari yana qo'lda hisoblanadi.)`)) return;
+      try{ const r = await post("/api/firms/save", {firm: f, disconnect: true}); paintFirms({...d, [f]: r}); DQ = null; }
+      catch(e){ if (e.message !== "auth") err.textContent = e.message; }
+    };
+  });
+}
+async function loadFirms(){ try{ paintFirms(await j("/api/firms")); }catch(e){} }
 $("sdForm").onsubmit = async ev => {
   ev.preventDefault(); showErr("sdErr", "");
   const username = $("sdUser").value.trim(), password = $("sdPass").value, host = $("sdHost").value.trim();

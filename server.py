@@ -261,6 +261,9 @@ class DB:
             CREATE TABLE IF NOT EXISTS dq_base(ckey TEXT, source TEXT, currency TEXT, odate TEXT, client TEXT, agent TEXT,
                 tel TEXT, amount REAL, PRIMARY KEY(ckey, source, currency, odate));
             CREATE TABLE IF NOT EXISTS dq_info(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS sd_firm_snap(firm TEXT, date TEXT, fkey TEXT, currency TEXT, odate TEXT, debt REAL);
+            CREATE INDEX IF NOT EXISTS sfs_fd ON sd_firm_snap(firm, date);
+            CREATE TABLE IF NOT EXISTS sd_firm_days(firm TEXT, date TEXT, taken TEXT, rows INTEGER, PRIMARY KEY(firm, date));
             CREATE TABLE IF NOT EXISTS mijoz_vadalari(manba TEXT, ckey TEXT, mijoz TEXT, sana TEXT, izoh TEXT,
                 kim TEXT, qachon TEXT, PRIMARY KEY(manba, ckey));
             CREATE TABLE IF NOT EXISTS mijoz_vadalari_jurnal(id INTEGER PRIMARY KEY AUTOINCREMENT, manba TEXT, ckey TEXT,
@@ -4446,6 +4449,291 @@ def dq_alias_fix(live_rows=None):
     return True
 
 
+# --- Garnier va Linko: qarzlari boshqa tizimlarda (Garnier — alohida SalesDoc, Linko — app.linko.uz).
+# Ulangan bo'lsa Excel'dagi Garnier/Linko qatorlari o'sha tizimdagi ochiq qarz bo'yicha kuzatiladi (qo'lda kiritish
+# shart emas). Excel qatorlarida yuk sanasi yo'q, shuning uchun mijoz bo'yicha solishtiriladi: Excel kunigacha
+# (shu kun ham) chiqqan buyurtmalardagi qolgan qarz — «qoldi» (Excel summasidan oshmaydi). Excel'dan keyingi yangi
+# yuklar hisobga kirmaydi. Mijoz o'sha tizimda topilmasa — avvalgidek qo'lda. Ikkala tizimdan ham faqat O'QILADI.
+FIRMS = {"garnier": {"name": "Garnier", "kind": "salesdoc", "cfg": "salesdoc_garnier", "host": "rafiqgarnier.salesdoc.io"},
+         "linko": {"name": "Linko", "kind": "linko", "cfg": "linko", "host": ""}}
+FIRM_STATE = {f: {"error": None, "ok_at": None, "fail_at": 0, "try_at": 0} for f in FIRMS}
+FIRM_CACHE = {}
+FIRM_SESS = {f: {"cookies": {}, "key": None} for f in FIRMS}
+FIRM_LOCKS = {f: threading.Lock() for f in FIRMS}
+
+
+def firm_cfg(f):
+    c = {"host": FIRMS[f]["host"], "username": "", "password": "", "token": "", "connected_at": None}
+    c.update(CFG.get(FIRMS[f]["cfg"]) or {})
+    return c
+
+
+def firm_on(f):
+    c = firm_cfg(f)
+    return bool(c["host"] and c["username"] and c["password"])
+
+
+def dq_fkey(name):
+    """Garnier/Linko mijozini solishtirish kaliti: Excel'dagi nom oxiridagi «(9828)» kabi kod hisobga olinmaydi."""
+    return dq_ckey(re.sub(r"\s*\([^()]*\)\s*$", "", name or ""))
+
+
+def _firm_sd_get(f, path, what, timeout=240):
+    c, s = firm_cfg(f), FIRM_SESS[f]
+    with FIRM_LOCKS[f]:
+        if s["key"] != (c["host"], c["username"]):
+            s.update(cookies={}, key=(c["host"], c["username"]))
+        st = 0
+        for _ in range(2):
+            if not s["cookies"]:
+                s["cookies"] = sd_login(c["host"], c["username"], c["password"])
+            st, _, _, page = _sd_http(c["host"], "GET", path, cookies=s["cookies"], timeout=timeout, xhr=True)
+            if st == 200 and not _sd_is_login(page):
+                return page
+            if st in (403, 404):
+                break
+            s["cookies"] = {}
+    raise SalesDocError(f"{FIRMS[f]['name']} SalesDoc {what} bermadi (HTTP {st}).")
+
+
+def _lk_http(server, method, path, body=None, token=None, timeout=90):
+    hdr = {"User-Agent": SD_UA, "Accept": "application/json", "Content-Type": "application/json"}
+    if token:
+        hdr["Authorization"] = "Token " + token
+    try:
+        conn = http.client.HTTPSConnection(f"{server}.linko.uz", timeout=timeout)
+        try:
+            conn.request(method, "/ru/api/v1/" + path.lstrip("/"), json.dumps(body).encode("utf-8") if body is not None else None, hdr)
+            r = conn.getresponse()
+            raw = r.read()
+        finally:
+            conn.close()
+    except Exception as e:
+        raise SalesDocError(f"Linko serveriga ulanib bo'lmadi ({type(e).__name__}). Internetni va server nomini tekshiring.")
+    try:
+        j = json.loads(raw.decode("utf-8", "ignore") or "null")
+    except ValueError:
+        j = None
+    return r.status, j
+
+
+def lk_login(server, username, password):
+    st, j = _lk_http(server, "POST", "main/user/auth/", {"can_handle_2fa": True, "username": username, "password": password})
+    if isinstance(j, dict) and j.get("verify_by_sms"):
+        raise SalesDocError("Linko bu akkaunt uchun SMS kod so'rayapti — bunday akkaunt bilan avtomatik ulanib bo'lmaydi. "
+                            "SMS so'ramaydigan foydalanuvchi bilan ulang.")
+    tok = j.get("token") if isinstance(j, dict) else None
+    if st != 200 or not tok:
+        raise SalesDocError("Linko login yoki parolni qabul qilmadi. Server nomi, login va parolni tekshiring.")
+    return str(tok)
+
+
+def _lk_get(f, path, timeout=90):
+    c = firm_cfg(f)
+    st = 0
+    with FIRM_LOCKS[f]:
+        for i in range(2):
+            tok = c.get("token") or ""
+            if not tok:
+                tok = c["token"] = lk_login(c["host"], c["username"], c["password"])
+                CFG.setdefault(FIRMS[f]["cfg"], {})["token"] = tok
+                save_config(CFG)
+            st, j = _lk_http(c["host"], "GET", path, token=tok, timeout=timeout)
+            if st == 200 and isinstance(j, dict):
+                return j
+            if st in (401, 403) and i == 0:      # kalit eskirgan — qayta kiramiz
+                c["token"] = ""
+                continue
+            break
+    raise SalesDocError(f"Linko buyurtmalar ro'yxatini bermadi (HTTP {st}).")
+
+
+def firm_rows(f, all_orders=False):
+    """[(kalit, valyuta, yuk sanasi, qolgan qarz)] — ochiq qarzli buyurtmalar (all_orders — hammasi, qarzsizlari ham)."""
+    out = []
+    if FIRMS[f]["kind"] == "salesdoc":
+        raw = _firm_sd_get(f, SD_DEBT_PATH.format(st=1 if all_orders else 2), "qarzlar ro'yxatini", timeout=300)
+        try:
+            data = json.loads(raw).get("data")
+        except (ValueError, AttributeError):
+            data = None
+        if not isinstance(data, list):
+            raise SalesDocError(f"{FIRMS[f]['name']} SalesDoc qarzlar ro'yxati tushunarsiz ko'rinishda keldi.")
+        for r in data:
+            if not (isinstance(r, dict) and r.get("id")):
+                continue
+            dolg = _sd_num(r.get("dolg"))
+            debt = -dolg if dolg < -0.005 else 0.0
+            if debt > 0.005 or all_orders:
+                out.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10], debt))
+        return out
+    path, n = "sales/order/?exclude_cancelled=True&status=3&page_size=500", 0     # status 3 — yetkazilgan
+    while path and n < 400:
+        j = _lk_get(f, path)
+        n += 1
+        for o in j.get("results") or []:
+            if not isinstance(o, dict):
+                continue
+            bal = max(_sd_num(o.get("total_balance")), 0.0)
+            if bal <= 0.005 and not all_orders:
+                continue
+            cl, cur = o.get("client"), o.get("currency")
+            cur = (cur.get("name") if isinstance(cur, dict) else cur) or ""
+            out.append((dq_fkey(cl.get("name") if isinstance(cl, dict) else ""),
+                        "usd" if re.search(r"usd|dollar|\$", str(cur), re.I) else "uzs", str(o.get("created_date") or "")[:10], bal))
+        nx = j.get("next")
+        if nx:
+            u = urlsplit(str(nx))
+            path = u.path.split("/api/v1/", 1)[-1] + (f"?{u.query}" if u.query else "")
+        else:
+            path = ""
+    return out
+
+
+def _firm_group(rows):
+    g = {}
+    for k, cur, od, d in rows:
+        if d > 0.005:
+            g[(k, cur, od)] = g.get((k, cur, od), 0.0) + d
+    return g
+
+
+def firm_open(f, max_age=0):
+    """{(kalit, valyuta, yuk sanasi): qolgan qarz} — hozirgi holat. Olib bo'lmasa — oxirgi olingani yoki None."""
+    hit, st = FIRM_CACHE.get(f), FIRM_STATE[f]
+    if hit and max_age and time.time() - hit[0] < max_age:
+        return hit[1]
+    if time.time() - st["fail_at"] < 120:
+        return hit[1] if hit else None
+    try:
+        g = _firm_group(firm_rows(f))
+    except SalesDocError as e:
+        st.update(error=f"{now_local().strftime('%d.%m %H:%M')} · {e}", fail_at=time.time())
+        return hit[1] if hit else None
+    FIRM_CACHE[f] = (time.time(), g)
+    st.update(error=None, ok_at=fmt_time(now_local()))
+    return g
+
+
+def firm_known(f):
+    try:
+        return set(json.loads(dq_info().get(f"firm_keys:{f}") or "[]"))
+    except ValueError:
+        return set()
+
+
+def firm_snapshot(f, day=None):
+    """Hamma buyurtmalar: mijozlar ro'yxati (qaysi Excel mijozi shu tizimda bor) va kun boshi qarzlari nusxasi."""
+    rows = firm_rows(f, all_orders=True)
+    keys = sorted({r[0] for r in rows if r[0]})
+    g = _firm_group(rows)
+    with db.lock:
+        c = db.conn
+        c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (f"firm_keys:{f}", json.dumps(keys, ensure_ascii=False)))
+        if day:
+            c.execute("DELETE FROM sd_firm_snap WHERE firm=? AND date=?", (f, day))
+            c.executemany("INSERT INTO sd_firm_snap(firm, date, fkey, currency, odate, debt) VALUES(?,?,?,?,?,?)",
+                          [(f, day, k[0], k[1], k[2], round(v, 2)) for k, v in g.items()])
+            c.execute("INSERT OR REPLACE INTO sd_firm_days(firm, date, taken, rows) VALUES(?,?,?,?)",
+                      (f, day, fmt_time(now_local()), len(g)))
+            old = (now_local().date() - timedelta(days=SD_DEBT_KEEP_DAYS)).isoformat()
+            c.execute("DELETE FROM sd_firm_snap WHERE date<?", (old,))
+            c.execute("DELETE FROM sd_firm_days WHERE date<?", (old,))
+        c.commit()
+    FIRM_CACHE[f] = (time.time(), g)
+    FIRM_STATE[f].update(error=None, ok_at=fmt_time(now_local()), fail_at=0)
+    return len(keys), len(g)
+
+
+def _firm_snap(f, day):
+    return {(r["fkey"], r["currency"], r["odate"]): r["debt"]
+            for r in db.q("SELECT fkey, currency, odate, debt FROM sd_firm_snap WHERE firm=? AND date=?", (f, day))}
+
+
+def firm_tick():
+    """Har kuni 00:05 dan keyin Garnier/Linko kun boshi nusxasi (xato bo'lsa 5 daqiqadan keyin qayta)."""
+    now = now_local()
+    day = now.date().isoformat()
+    if (now.hour, now.minute) < SD_DEBT_SNAP_AT:
+        return
+    for f in FIRMS:
+        st = FIRM_STATE[f]
+        if not firm_on(f) or time.time() - st["try_at"] < 300 or db.q("SELECT 1 FROM sd_firm_days WHERE firm=? AND date=?", (f, day)):
+            continue
+        st["try_at"] = time.time()
+        try:
+            nk, nr = firm_snapshot(f, day)
+            print(f"[qarzdorlik] {FIRMS[f]['name']} {day} kun boshi nusxasi: {nr} ta qarz, {nk} ta mijoz", flush=True)
+        except SalesDocError as e:
+            st.update(error=f"{now.strftime('%d.%m %H:%M')} · {e}", fail_at=time.time())
+            print(f"[qarzdorlik] {FIRMS[f]['name']}: {e}", flush=True)
+
+
+def firm_public(f):
+    c, st = firm_cfg(f), FIRM_STATE[f]
+    return {"firm": f, "name": FIRMS[f]["name"], "kind": FIRMS[f]["kind"], "connected": firm_on(f), "host": c["host"],
+            "username": c["username"], "connected_at": c["connected_at"], "error": st["error"], "ok_at": st["ok_at"],
+            "clients": len(firm_known(f)) if firm_on(f) else 0}
+
+
+def firm_save(b):
+    f = b.get("firm")
+    if f not in FIRMS:
+        return 400, {"error": "Noma'lum manba"}
+    nm = FIRMS[f]["name"]
+    if b.get("disconnect"):
+        CFG[FIRMS[f]["cfg"]] = {}
+        save_config(CFG)
+        FIRM_CACHE.pop(f, None)
+        FIRM_SESS[f].update(cookies={}, key=None)
+        FIRM_STATE[f].update(error=None, ok_at=None, fail_at=0)
+        return 200, {"ok": True, **firm_public(f)}
+    host = re.sub(r"^https?://", "", str(b.get("host") or FIRMS[f]["host"]).strip().lower()).split("/")[0]
+    if FIRMS[f]["kind"] == "linko":
+        host = host.split(".linko.uz")[0]
+        if not re.fullmatch(r"[a-z0-9-]{2,40}", host):
+            return 400, {"error": "Linko server nomini yozing (kirish oynasidagi «Сервер», masalan: babystill)"}
+    elif not re.fullmatch(r"[a-z0-9-]+\.salesdoc\.io", host):
+        return 400, {"error": "Manzil noto'g'ri. Masalan: rafiqgarnier.salesdoc.io"}
+    user, pw = str(b.get("username") or "").strip(), str(b.get("password") or "")
+    old = firm_cfg(f)
+    if not user or len(user) > 128:
+        return 400, {"error": f"{nm} loginini kiriting"}
+    if not pw:
+        if old["password"] and old["username"] == user and old["host"] == host:
+            pw = old["password"]
+        else:
+            return 400, {"error": f"{nm} parolini kiriting"}
+    if len(pw) > 256:
+        return 400, {"error": "Parol juda uzun"}
+    new = {"host": host, "username": user, "password": pw, "token": "", "connected_at": fmt_time(now_local())}
+    if FIRMS[f]["kind"] == "linko":
+        new["token"] = lk_login(host, user, pw)
+    else:
+        sd_login(host, user, pw)
+    CFG[FIRMS[f]["cfg"]] = new
+    save_config(CFG)
+    FIRM_SESS[f].update(cookies={}, key=None)
+    FIRM_CACHE.pop(f, None)
+    FIRM_STATE[f].update(fail_at=0)
+    try:
+        nk, nr = firm_snapshot(f)        # mijozlar ro'yxati va hozirgi qarzlar — ulanish ishlayotganini ham tekshiradi
+    except SalesDocError as e:
+        CFG[FIRMS[f]["cfg"]] = {}
+        save_config(CFG)
+        raise SalesDocError(f"{nm}'ga kirildi, lekin qarzlar ro'yxati olinmadi: {e}")
+    return 200, {"ok": True, "found": nk, "open": nr, **firm_public(f)}
+
+
+def _firm_by_client(g, base_day):
+    """Excel kunigacha chiqqan buyurtmalardagi qarz — mijoz + valyuta bo'yicha."""
+    out = {}
+    for (k, cur, od), d in g.items():
+        if not od or od <= base_day:
+            out[(k, cur)] = out.get((k, cur), 0.0) + d
+    return out
+
+
 def sd_paid_report(d1, d2, live_age=0):
     """Excel qatorlari bo'yicha hisobot. Har mijoz (+valyuta, manba): base — boshlang'ich qarz (Excel), start — davr
     boshida qolgani, paid — davrda uchirilgani, left — davr oxirida qolgani, total — Excel'dan beri jami uchirilgani.
@@ -4491,7 +4779,8 @@ def sd_paid_report(d1, d2, live_age=0):
                           "javobgar": " ".join((m.get("javobgar") or "").split()) or DQ_NONE, "holat": m.get("holat") or "",
                           "promise": m.get("promise") or "", "comment": m.get("comment") or "",
                           "staff": dq_is_staff(b["client"], m.get("javobgar"), dq_agent_of(m, b["agent"])),
-                          "base": 0.0, "start": 0.0, "left": 0.0, "orders": 0, "odates": [], "odates_all": [], "srok": ""}
+                          "base": 0.0, "start": 0.0, "left": 0.0, "orders": 0, "odates": [], "odates_all": [], "srok": "",
+                          "sync": False}
         c = clients[k]
         c["tel"] = c["tel"] or b["tel"] or ""
         c["base"] += b["amount"]
@@ -4509,8 +4798,42 @@ def sd_paid_report(d1, d2, live_age=0):
                     c["srok"] = sr
         elif b["odate"]:
             c["odates"].append(b["odate"])
+    # Garnier/Linko ulangan bo'lsa — o'sha tizimdagi qarz bo'yicha (davr oxiri: jonli yoki keyingi kun nusxasi;
+    # davr boshi: Excel kuni bo'lsa — Excel summasi, kun nusxasi bo'lsa — o'sha, bo'lmasa — davrda uchgani 0)
+    fsync = {}
+    for f in FIRMS:
+        known = firm_known(f) if firm_on(f) else set()
+        if not known:
+            continue
+        if d2 >= today:
+            e = firm_open(f, live_age)
+        else:
+            nx = db.q("SELECT date FROM sd_firm_days WHERE firm=? AND date>? ORDER BY date LIMIT 1", (f, d2))
+            e = _firm_snap(f, nx[0]["date"]) if nx else None
+        if e is None:
+            continue
+        if d1 == base_day:
+            s = None
+        elif db.q("SELECT 1 FROM sd_firm_days WHERE firm=? AND date=?", (f, d1)):
+            s = _firm_by_client(_firm_snap(f, d1), base_day)
+        else:
+            s = "left"
+        fsync[f] = (known, _firm_by_client(e, base_day), s)
+    fbase = {}       # bir mijoz Excel'da bir necha nom bilan bo'lsa — qarz Excel summalariga mutanosib bo'linadi
+    for c in clients.values():
+        if c["source"] in fsync and dq_fkey(c["client"]) in fsync[c["source"]][0]:
+            c["sync"] = True
+            fk = (c["source"], dq_fkey(c["client"]), c["currency"])
+            fbase[fk] = fbase.get(fk, 0.0) + c["base"]
     for k, c in clients.items():
-        if c["source"] != "salesdoc":           # qo'lda: Excel summasi minus kiritilgan uchirilgan summalar
+        if c["sync"]:
+            known, e, s = fsync[c["source"]]
+            fk = (dq_fkey(c["client"]), c["currency"])
+            part = c["base"] / fbase[(c["source"], *fk)] if fbase[(c["source"], *fk)] > 0.005 else 0.0
+            c["left"] = min(e.get(fk, 0.0) * part, c["base"])
+            c["start"] = c["base"] if s is None else c["left"] if s == "left" else min(s.get(fk, 0.0) * part, c["base"])
+            c["start"] = max(c["start"], c["left"])
+        elif c["source"] != "salesdoc":           # qo'lda: Excel summasi minus kiritilgan uchirilgan summalar
             pl = pays.get(k, [])
             c["start"] = max(c["base"] - sum(a for d, a in pl if d < d1), 0.0)
             c["left"] = max(c["base"] - sum(a for d, a in pl if d <= d2), 0.0)
@@ -4754,7 +5077,8 @@ def dq_list(admin=False, days=1, on=""):
             "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC,
             "admin": admin, "vadalar": vd_list() if admin else [],
             "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS],
-            "upd_at": dq_info().get("upd_at", ""), "on": on, "base_day": rep["base_day"]}
+            "upd_at": dq_info().get("upd_at", ""), "on": on, "base_day": rep["base_day"],
+            "firms": {f: firm_public(f) for f in FIRMS}}
 
 
 def dq_orders(ckey, source, currency):
@@ -5293,6 +5617,7 @@ class SdDebtWorker(threading.Thread):
 
     @staticmethod
     def tick():
+        firm_tick()
         if not sd_cfg()["username"]:
             return
         now = now_local()
@@ -7265,6 +7590,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, r, "image/jpeg", {"Cache-Control": "private, max-age=86400"}) if r else self.send(404, b"", "text/plain")
             if p == "/api/salesdoc":
                 return self.send(200, sd_public())
+            if p == "/api/firms":
+                return self.send(200, {f: firm_public(f) for f in FIRMS})
             if p == "/api/sdpaid":
                 return self.send(200, sd_paid_info())
             if p == "/api/dq":
@@ -7560,6 +7887,13 @@ class Handler(BaseHTTPRequestHandler):
                         days = 1
                     return self.send(200, {"ok": True, "added": oy_sync(days=days, notify=False), **oy_public()})
                 except OyError as e:
+                    return self.send(400, {"error": str(e)})
+            if p == "/api/firms/save":
+                if not is_admin(me):
+                    return self.send(403, {"error": "Garnier/Linko ulanishini faqat admin o'zgartiradi"})
+                try:
+                    return self.send(*firm_save(body))
+                except SalesDocError as e:
                     return self.send(400, {"error": str(e)})
             if p == "/api/salesdoc/save":
                 try:
