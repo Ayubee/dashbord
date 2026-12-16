@@ -830,6 +830,7 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
     <button class="nav" data-nav="sales"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1.3 11.1a2 2 0 0 1-2 1.9H8.3a2 2 0 0 1-2-1.9z"/><path d="M9 10V6a3 3 0 0 1 6 0v4"/></svg><span class="tip">Savdo (BILLZ)</span></button>
     <button class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></button>
     <button class="nav" data-nav="qz" id="navQz" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3 2.9-4.8 5.5-4.8s4.9 1.8 5.5 4.8"/><path d="M16 5.5a3 3 0 0 1 0 5.8M18 14.5c1.3.7 2.2 2.2 2.5 4.5"/></svg><span class="tip">Agentlar qarzdorligi</span></button>
+    <button class="nav" data-nav="hd" id="navHd" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.9-4.8 5.5-4.8s4.8 1.8 5.5 4.8"/><rect x="14.5" y="9.5" width="7" height="6" rx="1.5"/><path d="M18 11.3v2.4"/></svg><span class="tip">Hodimlar oyligi (sinov)</span></button>
     <button class="nav" data-nav="exp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M16 13.5h.01"/><path d="M4 9.5h16"/></svg><span class="tip">Rasxodlar (SalesDoc)</span></button>
     <button class="nav" data-nav="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.6"/><path d="M8.5 15.5c.9-1.3 2.1-2 3.5-2s2.6.7 3.5 2"/><path d="M10.5 18.5h3"/></svg><i class="badge-n" id="navTerm" hidden></i><span class="tip">Terminal holati</span></button>
     <button class="nav" data-nav="notif"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><i class="badge-n" id="navNotif" hidden></i><span class="tip">Bildirishnomalar</span></button>
@@ -960,6 +961,22 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
       </div>
       <div class="banner warn" id="dqErr" hidden></div>
       <div id="dqBody"></div>
+    </div>
+
+    <!-- ===== HODIMLAR OYLIGI (sinov, faqat admin) ===== -->
+    <div id="viewHd" hidden>
+      <div class="toolbar">
+        <input type="month" id="hdMonth" class="inp" style="width:auto;padding:8px 12px">
+        <input id="hdQ" class="inp" placeholder="Xodimni qidirish…" style="width:220px;padding:8px 12px" autocomplete="off">
+        <span class="sp"></span>
+        <span class="muted" id="hdInfo" style="font-size:12.5px"></span>
+        <button class="link" id="hdReload" type="button">↻ Yangilash</button>
+        <button class="btn ghost sm" id="hdAdd" type="button">+ Xodim</button>
+        <button class="btn sm" id="hdImp" type="button">Excel'dan yuklash</button>
+        <input type="file" id="hdFile" accept=".xlsx" hidden>
+      </div>
+      <div class="banner warn" id="hdErr" hidden></div>
+      <div id="hdBody"></div>
     </div>
 
     <!-- ===== AGENTLAR QARZDORLIGI (alohida sayt, faqat admin) ===== -->
@@ -1469,6 +1486,21 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
 </form></div>
 
 
+<div class="modal" id="mHd"><form class="mbox sm" id="hdForm" autocomplete="off">
+  <div class="mhead"><div><h3 id="hdTitle"></h3><div class="muted" id="hdSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
+  <div id="hdCalc"></div>
+  <label class="field" id="hdFioF"><span>Familiya Ism</span><input id="hdFio" maxlength="120" placeholder="Masalan: Karimov Aziz"></label>
+  <div class="row2">
+    <label class="field"><span>Oylik (so'm)</span><input id="hdOylik" inputmode="decimal"></label>
+    <label class="field"><span>Qarz (so'm)</span><input id="hdQarz" inputmode="decimal"></label>
+  </div>
+  <label class="field"><span>Lavozim</span><input id="hdLav" maxlength="80"></label>
+  <button class="btn full" type="submit" id="hdBtn">Saqlash</button>
+  <button class="btn danger full" type="button" id="hdDel" style="margin-top:8px">Ro'yxatdan o'chirish</button>
+  <div class="ferr" id="hdFErr"></div>
+  <div id="hdAv"></div>
+</form></div>
+
 <div class="modal" id="mDqImp"><form class="mbox sm" id="dqiForm" autocomplete="off">
   <div class="mhead"><h3>Qarzdorlik Excel'i</h3><button class="x" type="button" data-close>×</button></div>
   <div class="seg" id="dqiMode" style="margin-bottom:12px"><button type="button" data-m="upd" class="on">Yangilash (tarix saqlanadi)</button><button type="button" data-m="new">Boshidan yuklash</button></div>
@@ -1601,7 +1633,8 @@ $("navLogout").onclick = async () => { try{ await post("/api/auth/logout"); }cat
 /* ---------- holat */
 let S = null, today = null, view = "dash", mode = "day", viewDate = null, viewMonth = null, data = null, maxId = 0, lastEv = null, tid = "";
 
-function setNav(n){ $$(".side .nav[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === n)); dateChip(n); }
+function setNav(n){ $$(".side .nav[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === n)); dateChip(n);
+  if ($("viewHd")) $("viewHd").hidden = n !== "hd"; }
 // tepadagi sana: odatda — bugun; Qarzdorlikda bosilsa sana tanlanadi va qarzdorlik o'sha kun oxiri holatida ko'rinadi
 function dateChip(n){
   const dq = (n || view) === "dq", el = $("todayTxt"); if (!el) return;
@@ -1619,6 +1652,7 @@ $$(".side .nav[data-nav]").forEach(b => b.onclick = () => {
   if (n === "exp") return showExp();
   if (n === "dq") return showDq();
   if (n === "qz") return showQz();
+  if (n === "hd") return showHd();
   if (n === "term") return showTerm();
   if (n === "notif") return showNotif();
   showDash(n);
@@ -2273,7 +2307,100 @@ $("stForm").onsubmit = async ev => {
 };
 /* ---------- AGENTLAR QARZDORLIGI — alohida sayt, faqat admin */
 let isAdmin = false;
-function paintAdmin(){ $("navQz").hidden = !isAdmin; }
+function paintAdmin(){ $("navQz").hidden = !isAdmin; $("navHd").hidden = !isAdmin; }
+/* ---------- Hodimlar oyligi (sinov): haqi, qarzi, oyligi, olgan puli — oy bo'yicha */
+let HD = null, hdCard = "", hdCur = null;
+async function showHd(){
+  if (!isAdmin) return showDash(mode);
+  view = "hd"; qReset();
+  for (const id of ["viewDash", "viewSettings", "viewSales", "viewExp", "viewTerm", "viewNotif", "viewDq", "viewQz"]) $(id).hidden = true;
+  $("viewHd").hidden = false; $("searchChip").hidden = true;
+  $("pageTitle").textContent = "Hodimlar oyligi"; setNav("hd");
+  if (!$("hdMonth").value) $("hdMonth").value = (today || localToday()).slice(0, 7);
+  loadHd();
+}
+async function loadHd(){
+  $("hdInfo").textContent = "Yuklanmoqda…"; $("hdErr").hidden = true;
+  try{
+    HD = await j(`/api/hd?m=${encodeURIComponent($("hdMonth").value)}`);
+    $("hdInfo").textContent = `Oylik ${HD.days} kunga · ishlagan kun — Face ID davomatidan · olgan pul — SalesDoc rasxodlaridan`;
+    if (HD.exp_error){ $("hdErr").hidden = false; $("hdErr").textContent = "SalesDoc: " + HD.exp_error; }
+    renderHd();
+  }catch(e){ $("hdInfo").textContent = ""; if (e.message !== "auth"){ $("hdErr").hidden = false; $("hdErr").textContent = e.message; } }
+}
+const HD_CARDS = [
+  ["haqi", "Hodimlar haqi", "teal", r => r.oylik, r => true, n => `${n} ta xodim · to'liq oylik`],
+  ["qarz", "Hodimlar qarzi", "red", r => r.qarz, r => r.qarz > 0.005, n => `${n} ta hodim`],
+  ["oylik", "Hodimlar oyligi", "green", r => r.calc, r => r.calc > 0.005, n => `${n} ta · ishlagan kunlari bo'yicha`],
+  ["olgan", "Hodimlar olgan pul", "orange", r => r.avans, r => r.avans > 0.005, n => `${n} ta · shu oy`],
+];
+function renderHd(){
+  if (!HD) return;
+  const q = $("hdQ").value.trim().toLowerCase(), card = HD_CARDS.find(c => c[0] === hdCard);
+  const rows = HD.rows.filter(r => (!q || r.fio.toLowerCase().includes(q) || (r.lavozim || "").toLowerCase().includes(q)) && (!card || card[4](r)));
+  const per = MONTHS[+HD.month.slice(5, 7) - 1] + " " + HD.month.slice(0, 4);
+  const cards = `<div class="stats dqstats">${HD_CARDS.map(([k, l, col, v, f, sub]) => { const lst = HD.rows.filter(f), s = lst.reduce((a, r) => a + v(r), 0);
+    return `<div class="card stat${hdCard === k ? " cf-on" : ""}" data-hf="${k}" style="color:var(--${col});cursor:pointer" title="Bosing — jadvalni shu bo'yicha filtrlash">
+      <div class="l">${l}${k === "olgan" || k === "oylik" ? ` · ${per}` : ""}</div><div class="vv"><div class="v sm${s > 0.005 ? "" : " z"}">${short(s)}<small>so'm</small></div></div>
+      <div class="s2">${sub(lst.length)}${k === "oylik" ? ` · berish mumkin <b>${short(HD.total.berish)}</b>` : ""}</div></div>`; }).join("")}</div>`;
+  const tr = r => `<tr data-hk="${esc(r.key)}" style="cursor:pointer" title="Bosing — tafsilot va o'zgartirish">
+    <td><b>${esc(r.fio)}</b>${r.absent ? '<small class="muted">davomatda topilmadi</small>' : r.att_name && r.att_name !== r.fio ? `<small>davomatda: ${esc(r.att_name)}</small>` : ""}</td>
+    <td>${esc(r.lavozim) || '<span class="muted">—</span>'}</td>
+    <td class="num">${mny(r.oylik, "uzs")}</td>
+    <td class="num">${r.days_worked} <span class="muted">/ ${HD.days}</span></td>
+    <td class="num">${mny(r.calc, "uzs")}</td>
+    <td class="num" style="color:var(--orange)">${r.avans > 0.005 ? mny(r.avans, "uzs") : '<span class="muted">—</span>'}</td>
+    <td class="num" style="color:var(--red)">${r.qarz > 0.005 ? mny(r.qarz, "uzs") : '<span class="muted">—</span>'}</td>
+    <td class="num strong" style="color:${r.berish > 0.005 ? "var(--green)" : "var(--muted)"}">${mny(r.berish, "uzs")}${r.qarz_qoladi > 0.005 ? `<small class="bad">qarz qoladi ${mny(r.qarz_qoladi, "uzs")}</small>` : ""}</td></tr>`;
+  const um = HD.unmatched.length ? `<div class="card" style="padding:14px 18px;margin-top:14px"><div class="sec" style="margin-top:0">Xodimga bog'lanmagan ish haqi / avans xarajatlari (${HD.unmatched.length})</div>
+    <div class="muted" style="font-size:12.5px;margin-bottom:8px">SalesDoc «Расходы»da xodim ismi izohda yozilmagan yoki ro'yxatdagi F.I bilan mos kelmagan.</div>
+    ${HD.unmatched.slice(0, 50).map(e => `<div style="font-size:13px;padding:3px 0">${ddmm(e.date)} · <b>${mny(e.amount, "uzs")}</b> · ${esc(e.article)} ${e.comment ? "· " + esc(e.comment) : ""}</div>`).join("")}</div>` : "";
+  $("hdBody").innerHTML = cards + `<div class="card tablecard"><div class="tablewrap"><table><thead><tr>
+    <th>Xodim</th><th>Lavozim</th><th>Oylik (haqi)</th><th>Ishlagan kun</th><th>Hisoblangan oylik</th><th>Olgan pul</th><th>Qarz</th><th>Berish mumkin</th></tr></thead><tbody>
+    ${rows.map(tr).join("") || `<tr class="empty"><td colspan="8">${HD.rows.length ? "Topilmadi" : "Hali xodim yo'q — «Excel'dan yuklash» yoki «+ Xodim» bilan qo'shing"}</td></tr>`}
+    </tbody></table></div></div>` + um;
+  $("hdBody").querySelectorAll("[data-hf]").forEach(el => el.onclick = () => { hdCard = hdCard === el.dataset.hf || el.dataset.hf === "haqi" ? "" : el.dataset.hf; renderHd(); });
+  $("hdBody").querySelectorAll("[data-hk]").forEach(el => el.onclick = () => openHd(HD.rows.find(r => r.key === el.dataset.hk)));
+}
+function openHd(r){
+  hdCur = r || null; showErr("hdFErr", "");
+  $("hdTitle").textContent = r ? r.fio : "Yangi xodim";
+  $("hdSub").textContent = r ? [r.lavozim, r.tel].filter(Boolean).join(" · ") : "";
+  $("hdFioF").hidden = !!r; $("hdDel").hidden = !r;
+  $("hdFio").value = ""; $("hdOylik").value = r ? r.oylik : ""; $("hdQarz").value = r ? r.qarz : ""; $("hdLav").value = r ? r.lavozim : "";
+  $("hdCalc").innerHTML = r ? `<div class="banner" style="display:block;line-height:1.7">
+      Oylik ${mny(r.oylik, "uzs")} ÷ ${HD.days} kun × <b>${r.days_worked}</b> ishlagan kun = <b>${mny(r.calc, "uzs")}</b><br>
+      − olgan pul ${mny(r.avans, "uzs")} − qarz ${mny(r.qarz, "uzs")}<br>
+      <b style="font-size:16px">Berish mumkin: ${mny(r.berish, "uzs")}</b>${r.qarz_qoladi > 0.005 ? `<br><span class="bad">Qarzdan ${mny(r.qarz_qoladi, "uzs")} keyingi oyga qoladi</span>` : ""}</div>` : "";
+  $("hdAv").innerHTML = r && r.avans_list.length ? `<div class="sec">Shu oy olgan puli (SalesDoc)</div>` + r.avans_list.map(e =>
+    `<div style="font-size:13px;padding:3px 0">${ddmm(e.date)} · <b>${mny(e.amount, "uzs")}</b> · ${esc(e.article)}${e.comment ? " · " + esc(e.comment) : ""}</div>`).join("") : "";
+  openModal("mHd");
+}
+$("hdForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("hdFErr", "");
+  try{
+    await post("/api/hd/save", {key: hdCur ? hdCur.key : "", fio: $("hdFio").value, oylik: $("hdOylik").value, qarz: $("hdQarz").value, lavozim: $("hdLav").value});
+    closeModal($("mHd")); toast("Saqlandi"); loadHd();
+  }catch(e){ if (e.message !== "auth") showErr("hdFErr", e.message); }
+};
+$("hdDel").onclick = async () => {
+  if (!hdCur || !confirm(`${hdCur.fio} ro'yxatdan o'chirilsinmi?`)) return;
+  try{ await post("/api/hd/save", {key: hdCur.key, delete: true}); closeModal($("mHd")); loadHd(); }catch(e){ showErr("hdFErr", e.message); }
+};
+$("hdAdd").onclick = () => openHd(null);
+$("hdReload").onclick = loadHd;
+$("hdMonth").onchange = loadHd;
+$("hdQ").oninput = renderHd;
+$("hdImp").onclick = () => { $("hdFile").value = ""; $("hdFile").click(); };
+$("hdFile").onchange = async () => {
+  const f = $("hdFile").files[0]; if (!f) return;
+  try{
+    const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Fayl o'qilmadi")); r.readAsDataURL(f); });
+    const d = await post("/api/hd/import", {file: b64}), c = d.changes;
+    toast(`Yuklandi: ${d.rows} xodim · yangi ${c.new}, oyligi o'zgargan ${c.oylik}, qarzi o'zgargan ${c.qarz}${c.kept ? `, qo'lda kiritilgani saqlangan ${c.kept}` : ""}`);
+    loadHd();
+  }catch(e){ if (e.message !== "auth"){ $("hdErr").hidden = false; $("hdErr").textContent = e.message; } }
+};
 async function showQz(){
   if (!isAdmin) return showDash(mode);
   view = "qz"; qReset(); $("viewDash").hidden = true; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("viewDq").hidden = true; $("viewQz").hidden = false; $("searchChip").hidden = true;

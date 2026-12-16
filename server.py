@@ -261,6 +261,8 @@ class DB:
             CREATE TABLE IF NOT EXISTS dq_base(ckey TEXT, source TEXT, currency TEXT, odate TEXT, client TEXT, agent TEXT,
                 tel TEXT, amount REAL, PRIMARY KEY(ckey, source, currency, odate));
             CREATE TABLE IF NOT EXISTS dq_info(k TEXT PRIMARY KEY, v TEXT);
+            CREATE TABLE IF NOT EXISTS hd_staff(key TEXT PRIMARY KEY, fio TEXT, lavozim TEXT, oylik REAL, qarz REAL, tel TEXT,
+                xl_oylik REAL, xl_qarz REAL, updated TEXT, by TEXT);
             CREATE TABLE IF NOT EXISTS sd_firm_snap(firm TEXT, date TEXT, fkey TEXT, currency TEXT, odate TEXT, debt REAL);
             CREATE INDEX IF NOT EXISTS sfs_fd ON sd_firm_snap(firm, date);
             CREATE TABLE IF NOT EXISTS sd_firm_days(firm TEXT, date TEXT, taken TEXT, rows INTEGER, PRIMARY KEY(firm, date));
@@ -5942,6 +5944,192 @@ def dq_import(raw, xl_day, label, by, update=False):
             "update": update, "changes": ch if update else None}
 
 
+# ----------------------------------------------------------------- Hodimlar oyligi (SINOV)
+# Xodim oylik/avans so'rab kelganda: hozir qancha berish mumkin. Oylik va qarz — Excel'dan (yoki dashboard'da qo'lda),
+# ishlagan kun — Face ID davomatidan, olgan avansi — SalesDoc «Расходы»dagi ish haqi / avans / oylik xarajatlaridan
+# (xodim ismi izohda yoki moddada). Berish mumkin = oylik ÷ kunlar × ishlagan kun − olgan avans − qarz.
+# Excel qayta yuklanganda dashboard'da qo'lda o'zgartirilgan oylik/qarz o'chmaydi (Excel'da o'sha qiymat o'zgarmagan bo'lsa).
+HD_DAYS = 30            # oylik necha kunga beriladi (Excel'dagi «Oylik necha kunga beriladi» bilan almashadi)
+HD_COLS = {"fio": ("f.i", "f.i.o", "fio", "фио", "familiya ism", "xodim", "hodim", "ф.и.о", "ф.и", "сотрудник"),
+           "fam": ("familiya", "фамилия"), "ism": ("ism", "имя"),
+           "lavozim": ("lavozim", "должность"),
+           "oylik": ("oylik", "oylik (so'm)", "haqi", "ish haqi", "oklad", "оклад", "зарплата", "ойлик"),
+           "qarz": ("qarz", "qarzi", "qarz (so'm)", "долг", "карз", "қарз"),
+           "tel": ("telefon", "телефон", "tel")}
+
+
+def _hd_tokens(s):
+    return {t for t in (_nm_key(w) for w in re.split(r"[\s,.;/()-]+", s or "")) if len(t) >= 3}
+
+
+def _hd_same(a, b):
+    """Ikki ism bitta odammi: qisqarog'idagi hamma so'zlar (kamida 2 ta, yoki ism bitta so'z bo'lsa — o'sha) ikkinchisida bor."""
+    ta, tb = _hd_tokens(a), _hd_tokens(b)
+    if not ta or not tb:
+        return False
+    x, y = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+    return x <= y and (len(x) >= 2 or len(y) == 1)
+
+
+def _hd_num(v):
+    try:
+        return round(abs(float(str(v).replace(" ", "").replace("\xa0", "").replace(",", "."))), 2)
+    except ValueError:
+        return None
+
+
+def hd_parse_excel(raw):
+    """Excel'dan xodimlar: F.I (yoki Familiya + Ism), lavozim, oylik, qarz, telefon. Bir yoki bir necha varaqdan."""
+    sheets = xlsx_read(raw)
+    out, days, used = {}, None, []
+    for nm, rows in sheets.items():
+        for r in rows[:6]:
+            for c, v in r.items():
+                if re.search(r"necha kunga", v or "", re.I):
+                    for v2 in r.values():
+                        n = _hd_num(v2)
+                        if n and 20 <= n <= 31:
+                            days = int(n)
+        for i, r in enumerate(rows[:12]):
+            low = {c: " ".join((v or "").lower().split()) for c, v in r.items()}
+            m = {f: next((c for c, v in low.items() if v in keys), None) for f, keys in HD_COLS.items()}
+            if not ((m["fio"] or (m["fam"] and m["ism"])) and (m["oylik"] or m["qarz"])):
+                continue
+            used.append(nm)
+            for r2 in rows[i + 1:]:
+                g = lambda f: (r2.get(m[f], "") if m[f] else "").strip()
+                fio = g("fio") or " ".join(x for x in (g("fam"), g("ism")) if x)
+                fio = " ".join(fio.split())
+                if not fio or not _hd_tokens(fio):
+                    continue
+                k = _nm_key(fio)
+                x = out.setdefault(k, {"fio": fio, "lavozim": "", "oylik": None, "qarz": None, "tel": ""})
+                x["lavozim"] = x["lavozim"] or g("lavozim")
+                x["tel"] = x["tel"] or g("tel")
+                for f in ("oylik", "qarz"):
+                    v = _hd_num(g(f)) if g(f) else None
+                    if v is not None:
+                        x[f] = v
+            break
+    if not out:
+        raise ValueError("Excel'da «F.I» (yoki «Familiya» va «Ism») hamda «Oylik» yoki «Qarz» ustunlari bor varaq topilmadi")
+    return out, days, used
+
+
+def hd_import(raw, by):
+    rows, days, used = hd_parse_excel(raw)
+    old = {r["key"]: r for r in db.q("SELECT * FROM hd_staff")}
+    now, ch = fmt_time(now_local()), {"new": 0, "oylik": 0, "qarz": 0, "kept": 0}
+    with db.lock:
+        c = db.conn
+        for k, x in rows.items():
+            o = old.get(k)
+            if not o:
+                ch["new"] += 1
+                c.execute("INSERT INTO hd_staff(key, fio, lavozim, oylik, qarz, tel, xl_oylik, xl_qarz, updated, by) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?)", (k, x["fio"], x["lavozim"], x["oylik"] or 0, x["qarz"] or 0, x["tel"],
+                                                          x["oylik"], x["qarz"], now, by))
+                continue
+            new = {}
+            for f in ("oylik", "qarz"):
+                v, cur, prev = x[f], o[f] or 0, o["xl_" + f]
+                if v is None or abs(v - cur) < 0.005:
+                    new[f] = cur
+                elif prev is None or abs(v - (prev or 0)) > 0.005 or abs(cur - (prev or 0)) < 0.005:
+                    new[f] = v                    # Excel'da o'zgargan (yoki dashboard'da o'zgartirilmagan) — Excel'niki
+                    ch[f] += 1
+                else:
+                    new[f] = cur                  # dashboard'da qo'lda o'zgartirilgan, Excel'da esa o'zgarmagan — qoladi
+                    ch["kept"] += 1
+            c.execute("UPDATE hd_staff SET fio=?, lavozim=?, oylik=?, qarz=?, tel=?, xl_oylik=?, xl_qarz=?, updated=?, by=? WHERE key=?",
+                      (x["fio"], x["lavozim"] or o["lavozim"] or "", new["oylik"], new["qarz"], x["tel"] or o["tel"] or "",
+                       x["oylik"] if x["oylik"] is not None else o["xl_oylik"], x["qarz"] if x["qarz"] is not None else o["xl_qarz"],
+                       now, by, k))
+        if days:
+            c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('hd_days', ?)", (str(days),))
+        c.commit()
+    return {"ok": True, "rows": len(rows), "sheets": used, "days": days or hd_days(), "changes": ch}
+
+
+def hd_days():
+    try:
+        return int(dq_info().get("hd_days") or HD_DAYS)
+    except ValueError:
+        return HD_DAYS
+
+
+def hd_save(b, by):
+    k = str(b.get("key") or "")
+    if b.get("delete"):
+        db.x("DELETE FROM hd_staff WHERE key=?", (k,))
+        return 200, {"ok": True}
+    fio = " ".join(str(b.get("fio") or "").split())[:120]
+    if not k:
+        if not _hd_tokens(fio):
+            return 400, {"error": "Xodimning familiya va ismini yozing"}
+        k = _nm_key(fio)
+    vals = {}
+    for f in ("oylik", "qarz"):
+        v = _hd_num(b.get(f)) if str(b.get(f) or "").strip() else 0.0
+        if v is None:
+            return 400, {"error": "Summa noto'g'ri"}
+        vals[f] = v
+    o = db.q("SELECT * FROM hd_staff WHERE key=?", (k,))
+    now = fmt_time(now_local())
+    if o:
+        db.x("UPDATE hd_staff SET oylik=?, qarz=?, lavozim=?, updated=?, by=? WHERE key=?",
+             (vals["oylik"], vals["qarz"], str(b.get("lavozim") or o[0]["lavozim"] or "")[:80], now, by, k))
+    else:
+        db.x("INSERT INTO hd_staff(key, fio, lavozim, oylik, qarz, tel, updated, by) VALUES(?,?,?,?,?,?,?,?)",
+             (k, fio, str(b.get("lavozim") or "")[:80], vals["oylik"], vals["qarz"], "", now, by))
+    return 200, {"ok": True}
+
+
+def hd_report(m):
+    """Oy bo'yicha: har xodim — oylik, ishlagan kun, hisoblangan, olgan avans, qarz, berish mumkin."""
+    if not re.fullmatch(r"\d{4}-\d{2}", m or ""):
+        m = now_local().strftime("%Y-%m")
+    y, mo = map(int, m.split("-"))
+    d1, d2 = f"{m}-01", f"{m}-{calendar.monthrange(y, mo)[1]:02d}"
+    days = hd_days()
+    staff = db.q("SELECT * FROM hd_staff ORDER BY fio")
+    att = month_summary(m)["rows"]
+    exp_err = None
+    if sd_cfg()["username"]:
+        try:
+            ex = expenses_report(d1, min(d2, now_local().strftime("%Y-%m-%d")))
+            exp_rows, exp_err = ex["rows"], ex.get("error")
+        except Exception as e:      # SalesDoc javob bermasa ham panel ochilsin
+            exp_rows, exp_err = [], str(e)
+    else:
+        exp_rows = []
+    exp_rows = db.q("SELECT id, date, fund, article, amount, currency, comment FROM expenses WHERE date BETWEEN ? AND ? "
+                    "ORDER BY date, id", (d1, d2)) if not exp_rows else exp_rows
+    staff_exp = [e for e in exp_rows if STAFF_FUND_RE.search(f"{e.get('fund') or ''} {e.get('article') or ''}")
+                 and (e.get("currency") or "").lower() not in ("usd", "доллар", "$")]
+    used, out = set(), []
+    for st in staff:
+        a = next((r for r in att if _hd_same(st["fio"], r["name"] or "")), None)
+        mine = [e for e in staff_exp if _hd_same(st["fio"], f"{e.get('comment') or ''} {e.get('article') or ''}")
+                or any(_hd_same(st["fio"], x) for x in re.split(r"[;,\n]", e.get("comment") or "") if x.strip())]
+        used |= {e["id"] for e in mine}
+        wd = a["total_days"] if a else 0
+        calc = round((st["oylik"] or 0) / days * wd, 2)
+        avans = round(sum(float(e["amount"] or 0) for e in mine), 2)
+        qarz = round(st["qarz"] or 0, 2)
+        out.append({"key": st["key"], "fio": st["fio"], "lavozim": st["lavozim"] or "", "tel": st["tel"] or "",
+                    "oylik": st["oylik"] or 0, "days_worked": wd, "att_name": a["name"] if a else "", "absent": a is None,
+                    "calc": calc, "avans": avans, "qarz": qarz, "berish": round(max(calc - avans - qarz, 0), 2),
+                    "qarz_qoladi": round(max(qarz - max(calc - avans, 0), 0), 2),
+                    "avans_list": [{"date": e["date"], "amount": e["amount"], "article": e.get("article") or "",
+                                    "comment": e.get("comment") or ""} for e in mine]})
+    unmatched = [{"date": e["date"], "amount": e["amount"], "article": e.get("article") or "", "comment": e.get("comment") or ""}
+                 for e in staff_exp if e["id"] not in used]
+    tot = {f: round(sum(r[f] for r in out), 2) for f in ("oylik", "calc", "avans", "qarz", "berish")}
+    return {"month": m, "days": days, "rows": out, "total": tot, "unmatched": unmatched, "exp_error": exp_err,
+            "sd": bool(sd_cfg()["username"]), "today": now_local().strftime("%Y-%m-%d")}
+
+
 class SdDebtWorker(threading.Thread):
     """Har kuni 00:05 da SalesDoc qarzlari nusxasi; belgilangan vaqtda kun hisobotini Telegram'ga yuborish.
     Telegram'ni faqat ofis kompyuteri yuboradi (bulut nusxasi ham ishlasa, xabar ikki marta kelmasin)."""
@@ -7932,6 +8120,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, r, "image/jpeg", {"Cache-Control": "private, max-age=86400"}) if r else self.send(404, b"", "text/plain")
             if p == "/api/salesdoc":
                 return self.send(200, sd_public())
+            if p == "/api/hd":
+                if not is_admin(user):
+                    return self.send(403, {"error": "Hodimlar oyligini faqat admin ko'radi"})
+                return self.send(200, hd_report(qs.get("m") or ""))
             if p == "/api/firms":
                 return self.send(200, {f: firm_public(f) for f in FIRMS})
             if p == "/api/sdpaid":
@@ -8229,6 +8421,21 @@ class Handler(BaseHTTPRequestHandler):
                         days = 1
                     return self.send(200, {"ok": True, "added": oy_sync(days=days, notify=False), **oy_public()})
                 except OyError as e:
+                    return self.send(400, {"error": str(e)})
+            if p in ("/api/hd/import", "/api/hd/save"):
+                if not is_admin(me):
+                    return self.send(403, {"error": "Hodimlar oyligini faqat admin o'zgartiradi"})
+                if p == "/api/hd/save":
+                    return self.send(*hd_save(body, me))
+                try:
+                    raw = base64.b64decode(str(body.get("file") or ""), validate=False)
+                except Exception:
+                    return self.send(400, {"error": "Fayl o'qilmadi"})
+                if not raw or len(raw) > 20 * 1024 * 1024:
+                    return self.send(400, {"error": "Excel faylni tanlang (20 MB gacha)"})
+                try:
+                    return self.send(200, hd_import(raw, me))
+                except ValueError as e:
                     return self.send(400, {"error": str(e)})
             if p == "/api/firms/save":
                 if not is_admin(me):
