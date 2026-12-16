@@ -4558,7 +4558,7 @@ def _lk_get(f, path, timeout=90):
 
 
 def firm_rows(f, all_orders=False):
-    """[(kalit, valyuta, yuk sanasi, qolgan qarz)] — ochiq qarzli buyurtmalar (all_orders — hammasi, qarzsizlari ham)."""
+    """[(kalit, valyuta, yuk sanasi, qolgan qarz, agent)] — ochiq qarzli buyurtmalar (all_orders — hammasi, qarzsizlari ham)."""
     out = []
     if FIRMS[f]["kind"] == "salesdoc":
         raw = _firm_sd_get(f, SD_DEBT_PATH.format(st=1 if all_orders else 2), "qarzlar ro'yxatini", timeout=300)
@@ -4574,7 +4574,8 @@ def firm_rows(f, all_orders=False):
             dolg = _sd_num(r.get("dolg"))
             debt = -dolg if dolg < -0.005 else 0.0
             if debt > 0.005 or all_orders:
-                out.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10], debt))
+                out.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10], debt,
+                            " ".join(str(r.get("agent") or "").split())))
         return out
     path, n = "sales/order/?exclude_cancelled=True&status=3&page_size=500", 0     # status 3 — yetkazilgan
     while path and n < 400:
@@ -4586,10 +4587,11 @@ def firm_rows(f, all_orders=False):
             bal = max(_sd_num(o.get("total_balance")), 0.0)
             if bal <= 0.005 and not all_orders:
                 continue
-            cl, cur = o.get("client"), o.get("currency")
+            cl, cur, u = o.get("client"), o.get("currency"), o.get("user")
             cur = (cur.get("name") if isinstance(cur, dict) else cur) or ""
+            ag = " ".join(f"{u.get('first_name') or ''} {u.get('second_name') or ''}".split()) if isinstance(u, dict) else ""
             out.append((dq_fkey(cl.get("name") if isinstance(cl, dict) else ""),
-                        "usd" if re.search(r"usd|dollar|\$", str(cur), re.I) else "uzs", str(o.get("created_date") or "")[:10], bal))
+                        "usd" if re.search(r"usd|dollar|\$", str(cur), re.I) else "uzs", str(o.get("created_date") or "")[:10], bal, ag))
         nx = j.get("next")
         if nx:
             u = urlsplit(str(nx))
@@ -4601,7 +4603,7 @@ def firm_rows(f, all_orders=False):
 
 def _firm_group(rows):
     g = {}
-    for k, cur, od, d in rows:
+    for k, cur, od, d, *_ in rows:
         if d > 0.005:
             g[(k, cur, od)] = g.get((k, cur, od), 0.0) + d
     return g
@@ -4631,14 +4633,71 @@ def firm_known(f):
         return set()
 
 
+DQ_MATCH_DAYS = 7      # «Qo'lda» qator: shu nomli, shu valyutadagi va yuk sanasi ±7 kun ichidagi buyurtma qidiriladi
+
+
+def orders_save(f, keys):
+    """f tizimidagi hamma buyurtmalar (yopilganlari ham): [(mijoz kaliti, valyuta, yuk sanasi)]."""
+    keys = sorted({(k, cur, od) for k, cur, od in keys if k and od})
+    with db.lock:
+        db.conn.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (f"orders:{f}", json.dumps(keys, ensure_ascii=False)))
+        db.conn.commit()
+
+
+def orders_index(f):
+    """{(mijoz kaliti, valyuta): [yuk sanalari]}"""
+    try:
+        keys = json.loads(dq_info().get(f"orders:{f}") or "[]")
+    except ValueError:
+        keys = []
+    out = {}
+    for k, cur, od in keys:
+        out.setdefault((k, cur), []).append(od)
+    return out
+
+
+def sd_orders_refresh():
+    """Asosiy SalesDoc'dagi hamma buyurtmalar (og'ir so'rov — kuniga bir marta)."""
+    rows = _sd_debt_rows(1, timeout=300)
+    orders_save("salesdoc", [(dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]) for r in rows])
+    return len(rows)
+
+
+def firm_agents(f):
+    """{mijoz kaliti: agent} — Garnier/Linko'dagi agent (ulanmagan bo'lsa — bo'sh)."""
+    if not firm_on(f):
+        return {}
+    try:
+        return json.loads(dq_info().get(f"firm_agents:{f}") or "{}")
+    except ValueError:
+        return {}
+
+
+def dq_eff_jav(m, fa=""):
+    """Mijoz javobgari. Garnier/Linko mijozida (fa — o'sha tizimdagi agent) javobgar — o'sha agent; faqat dashboard'da
+    qo'lda o'zgartirilgan bo'lsa (Excel'dagi oxirgi qiymatdan boshqa) — qo'lda kiritilgani qoladi."""
+    m = m or {}
+    jav = " ".join((m.get("javobgar") or "").split())
+    if fa and (not jav or _jkey(jav) == _jkey(m.get("xl_jav") or "")):
+        return fa
+    return jav
+
+
 def firm_snapshot(f, day=None):
     """Hamma buyurtmalar: mijozlar ro'yxati (qaysi Excel mijozi shu tizimda bor) va kun boshi qarzlari nusxasi."""
     rows = firm_rows(f, all_orders=True)
     keys = sorted({r[0] for r in rows if r[0]})
     g = _firm_group(rows)
+    orders_save(f, [r[:3] for r in rows])
+    # mijoz agenti: qarzi bor eng so'nggi buyurtmadagi agent (qarzi yo'q bo'lsa — eng so'nggi buyurtmadagi)
+    ags = {}
+    for k, cur, od, d, ag in sorted(rows, key=lambda r: (r[3] > 0.005, r[2])):
+        if k and ag:
+            ags[k] = ag
     with db.lock:
         c = db.conn
         c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (f"firm_keys:{f}", json.dumps(keys, ensure_ascii=False)))
+        c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (f"firm_agents:{f}", json.dumps(ags, ensure_ascii=False)))
         if day:
             c.execute("DELETE FROM sd_firm_snap WHERE firm=? AND date=?", (f, day))
             c.executemany("INSERT INTO sd_firm_snap(firm, date, fkey, currency, odate, debt) VALUES(?,?,?,?,?,?)",
@@ -4659,10 +4718,32 @@ def _firm_snap(f, day):
             for r in db.q("SELECT fkey, currency, odate, debt FROM sd_firm_snap WHERE firm=? AND date=?", (f, day))}
 
 
+SD_ORDERS_STATE = {"try_at": 0, "day": ""}
+
+
 def firm_tick():
     """Har kuni 00:05 dan keyin Garnier/Linko kun boshi nusxasi (xato bo'lsa 5 daqiqadan keyin qayta)."""
     now = now_local()
     day = now.date().isoformat()
+    info = dq_info()
+    st = SD_ORDERS_STATE
+    if sd_cfg()["username"] and time.time() - st["try_at"] > 1800 and \
+            ("orders:salesdoc" not in info or (st["day"] != day and (now.hour, now.minute) >= SD_DEBT_SNAP_AT)):
+        st["try_at"] = time.time()
+        try:
+            n = sd_orders_refresh()
+            st["day"] = day
+            print(f"[qarzdorlik] SalesDoc hamma buyurtmalar ro'yxati: {n} ta", flush=True)
+        except SalesDocError as e:
+            print(f"[qarzdorlik] SalesDoc buyurtmalar ro'yxati: {e}", flush=True)
+    for f in FIRMS:          # yangilangan versiyada hali agentlar olinmagan bo'lsa — darhol (kunlik nusxani kutmay)
+        st = FIRM_STATE[f]
+        if firm_on(f) and f"firm_agents:{f}" not in info and time.time() - st["try_at"] > 300:
+            st["try_at"] = time.time()
+            try:
+                firm_snapshot(f)
+            except SalesDocError as e:
+                st.update(error=f"{now.strftime('%d.%m %H:%M')} · {e}", fail_at=time.time())
     if (now.hour, now.minute) < SD_DEBT_SNAP_AT:
         return
     for f in FIRMS:
@@ -4734,6 +4815,19 @@ def firm_save(b):
     return 200, {"ok": True, "found": nk, "open": nr, **firm_public(f)}
 
 
+def _add_days(d, n):
+    return (date.fromisoformat(d) + timedelta(days=n)).isoformat()
+
+
+def _sd_by_okey(rows):
+    """Asosiy SalesDoc ochiq qarzlari: {(mijoz kaliti, valyuta, yuk sanasi): qarz} (Garnier/Linko bilan bir xil ko'rinishda)."""
+    g = {}
+    for r in rows.values():
+        k = (dq_fkey(r["client"]), r["currency"], r.get("odate") or "")
+        g[k] = g.get(k, 0.0) + float(r["debt"] or 0)
+    return g
+
+
 def _firm_by_client(g, base_day):
     """Excel kunigacha chiqqan buyurtmalardagi qarz — mijoz + valyuta bo'yicha."""
     out = {}
@@ -4760,12 +4854,13 @@ def sd_paid_report(d1, d2, live_age=0):
         return None, f"Hisob {_ddmm(base_day)} dan boshlanadi (Excel — {info.get('label') or ''})."
     d1 = max(d1, base_day)
     if d1 == base_day:
-        s_open, start_at = None, info.get("label") or ""
+        s_open, s_rows, start_at = None, None, info.get("label") or ""
     else:
         r = db.q("SELECT taken FROM sd_debt_days WHERE date=?", (d1,))
         if not r:
             return None, f"{_ddmm(d1)} uchun kun boshi nusxasi yo'q (dashboard o'sha kuni o'chiq bo'lgan bo'lishi mumkin)."
-        s_open, start_at = _sd_open_by_key(_sd_snap(d1)), r[0]["taken"]
+        s_rows = _sd_snap(d1)
+        s_open, start_at = _sd_open_by_key(s_rows), r[0]["taken"]
     if d2 >= today:
         e_rows, end_at = sd_open_debts(live_age), fmt_time(now_local())
     else:
@@ -4789,7 +4884,7 @@ def sd_paid_report(d1, d2, live_age=0):
                           "promise": m.get("promise") or "", "comment": m.get("comment") or "",
                           "staff": dq_is_staff(b["client"], m.get("javobgar"), dq_agent_of(m, b["agent"])),
                           "base": 0.0, "start": 0.0, "left": 0.0, "orders": 0, "odates": [], "odates_all": [], "srok": "",
-                          "sync": False}
+                          "sync": False, "sync_src": ""}
         c = clients[k]
         c["tel"] = c["tel"] or b["tel"] or ""
         c["base"] += b["amount"]
@@ -4810,6 +4905,7 @@ def sd_paid_report(d1, d2, live_age=0):
     # Garnier/Linko ulangan bo'lsa — o'sha tizimdagi qarz bo'yicha (davr oxiri: jonli yoki keyingi kun nusxasi;
     # davr boshi: Excel kuni bo'lsa — Excel summasi, kun nusxasi bo'lsa — o'sha, bo'lmasa — davrda uchgani 0)
     fsync = {}
+    xl_day = info.get("xl_day") or base_day
     for f in FIRMS:
         known = firm_known(f) if firm_on(f) else set()
         if not known:
@@ -4824,20 +4920,65 @@ def sd_paid_report(d1, d2, live_age=0):
         if d1 == base_day:
             s = None
         elif db.q("SELECT 1 FROM sd_firm_days WHERE firm=? AND date=?", (f, d1)):
-            s = _firm_by_client(_firm_snap(f, d1), base_day)
+            s = _firm_by_client(_firm_snap(f, d1), xl_day)
         else:
             s = "left"
-        fsync[f] = (known, _firm_by_client(e, base_day), s)
+        fsync[f] = (known, _firm_by_client(e, xl_day), s, e, _firm_snap(f, d1) if isinstance(s, dict) else s)
     fbase = {}       # bir mijoz Excel'da bir necha nom bilan bo'lsa — qarz Excel summalariga mutanosib bo'linadi
     for c in clients.values():
         if c["source"] in fsync and dq_fkey(c["client"]) in fsync[c["source"]][0]:
             c["sync"] = True
             fk = (c["source"], dq_fkey(c["client"]), c["currency"])
             fbase[fk] = fbase.get(fk, 0.0) + c["base"]
+    # «Qo'lda» qatorlar: Excel yuklanganda SalesDoc buyurtmasi bilan sanasi mos kelmagan bo'lishi mumkin. Shu nomli, shu
+    # valyutadagi, yuk sanasi ±7 kun ichidagi buyurtma SalesDoc / Garnier / Linko'da topilsa — o'sha buyurtma qoldig'i
+    # bo'yicha kuzatiladi. Xodimlar, o'zimizning do'konlar va dashboard'da uchirilgan summa kiritilganlarga tegilmaydi.
+    qsys = []
+    sd_idx = orders_index("salesdoc") if sd_cfg()["username"] else {}
+    if sd_idx:
+        by = lambda rows: {} if rows is None else _sd_by_okey(rows)
+        qsys.append(("salesdoc", sd_idx, by(e_rows), None if s_open is None else by(s_rows)))
+    for f, (known, _, s, e_raw, s_raw) in fsync.items():
+        qsys.append((f, orders_index(f), e_raw, None if s is None else s_raw))
+    own = {dq_ckey(x) for x in DQ_OWN_SHOPS}
+    qmatch = {}
     for k, c in clients.items():
-        if c["sync"]:
-            known, e, s = fsync[c["source"]]
+        if c["source"] != "qolda" or c["staff"] or c["ckey"] in own or pays.get(k):
+            continue
+        fk = dq_fkey(c["client"])
+        for sysn, idx, e_map, s_map in qsys:
+            cand = set()
+            for od in c["odates_all"]:
+                if not od:
+                    continue
+                lo, hi = _add_days(od, -DQ_MATCH_DAYS), min(_add_days(od, DQ_MATCH_DAYS), xl_day)
+                cand |= {(fk, c["currency"], x) for x in idx.get((fk, c["currency"]), []) if lo <= x <= hi}
+            if cand:
+                qmatch[k] = (sysn, cand, e_map, s_map)
+                c["sync"], c["sync_src"] = True, sysn
+                break
+    fagents = {f: firm_agents(f) for f in fsync}
+    for k, c in clients.items():
+        if k in qmatch:                         # «Qo'lda» — topilgan buyurtmalar qoldig'i bo'yicha
+            sysn, cand, e_map, s_map = qmatch[k]
+            c["left"] = min(sum(e_map.get(x, 0.0) for x in cand), c["base"])
+            c["start"] = c["base"] if s_map is None else c["left"] if s_map == "left" else \
+                min(sum(s_map.get(x, 0.0) for x in cand), c["base"])
+            c["start"] = max(c["start"], c["left"])
+            fa = (fagents.get(sysn) or {}).get(dq_fkey(c["client"])) if sysn in FIRMS else ""
+            if fa:
+                m = meta.get(c["ckey"]) or {}
+                c["agent0"], c["agent"] = fa, dq_agent_of(m, fa)
+                c["javobgar"] = dq_eff_jav(m, fa) or DQ_NONE
+        elif c["sync"]:
+            known, e, s = fsync[c["source"]][:3]
             fk = (dq_fkey(c["client"]), c["currency"])
+            fa = fagents[c["source"]].get(fk[0]) or ""
+            if fa:                       # agent va javobgar — Garnier/Linko'dagi agent (qo'lda o'zgartirilgani qoladi)
+                m = meta.get(c["ckey"]) or {}
+                c["agent0"], c["agent"] = fa, dq_agent_of(m, fa)
+                c["javobgar"] = dq_eff_jav(m, fa) or DQ_NONE
+                c["staff"] = dq_is_staff(c["client"], c["javobgar"], c["agent"])
             part = c["base"] / fbase[(c["source"], *fk)] if fbase[(c["source"], *fk)] > 0.005 else 0.0
             c["left"] = min(e.get(fk, 0.0) * part, c["base"])
             c["start"] = c["base"] if s is None else c["left"] if s == "left" else min(s.get(fk, 0.0) * part, c["base"])
@@ -5170,13 +5311,17 @@ def dq_reassign(b, by):
     if not dst:
         return 400, {"error": "Kimga o'tkazilishini yozing"}
     none = src.startswith("—")                 # «— belgilanmagan / ko'rsatilmagan» guruhi
-    meta, names, ags = dq_meta(), {}, {}
-    for r in db.q("SELECT ckey, client, agent FROM dq_base"):
+    meta, names, ags, fas = dq_meta(), {}, {}, {}
+    fag = {f: firm_agents(f) for f in FIRMS}
+    for r in db.q("SELECT ckey, client, agent, source FROM dq_base"):
         names.setdefault(r["ckey"], r["client"])
-        ags.setdefault(r["ckey"], set()).add(r["agent"] or "")   # so'm va $ qarzida agent har xil bo'lishi mumkin
+        fa = (fag.get(r["source"]) or {}).get(dq_fkey(r["client"])) or ""
+        if fa:
+            fas[r["ckey"]] = fa
+        ags.setdefault(r["ckey"], set()).add(fa or r["agent"] or "")   # so'm va $ qarzida agent har xil bo'lishi mumkin
     if kind == "jav":
         dst = dq_jav_name(dst)
-        cur = lambda ck: {" ".join(((meta.get(ck) or {}).get("javobgar") or "").split())}
+        cur = lambda ck: {dq_eff_jav(meta.get(ck), fas.get(ck, ""))}
     else:
         cur = lambda ck: {dq_agent_of(meta.get(ck), a) for a in ags[ck]}
     cks = [ck for ck in names if any((not v) if none else _jkey(v) == _jkey(src) for v in cur(ck))]
@@ -5602,11 +5747,13 @@ def dq_import(raw, xl_day, label, by, update=False):
     # yangilashda ilgari bor qator manbasini saqlaydi (SalesDoc javobi o'zgarsa ham tarix boshqa manbaga o'tib ketmasin)
     old_src = {(r["ckey"], r["currency"], r["odate"]): r["source"]
                for r in db.q("SELECT ckey, source, currency, odate FROM dq_base")} if update else {}
-    all_keys, sd_names = set(), set()
+    all_keys, sd_names, sd_all = set(), set(), []
     for r in _sd_debt_rows(1, timeout=300):           # hamma buyurtmalar (yopilganlari ham) — qator SalesDoc'nikimi?
         ck = dq_ckey(r.get("client"))
         sd_names.add(ck)
         all_keys.add((ck, _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]))
+        sd_all.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]))
+    orders_save("salesdoc", sd_all)
     base, meta, stat, odd = {}, {}, {}, []
     for r in rows:
         ck = dq_ckey(r["client"])
