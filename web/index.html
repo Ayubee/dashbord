@@ -2565,7 +2565,8 @@ const DQ_CARDS = [
   ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", dqLate],
   ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => c.holat === "Unadigan" && !dqLate(c)],
   ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqVdKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
-  ["paid", () => `${dqPer()} berilgan pullar`, "green", c => c.paid > 0.005],
+  // bugun — «Fakt pullar», boshqa davr yoki sana tanlansa — «Fakt pullar · 7 kunda» kabi
+  ["paid", () => dqPer() === "Bugun" ? "Fakt pullar" : `Fakt pullar · ${dqPer()}`, "green", c => c.paid > 0.005],
   ["closed", () => "Qarzi yopilganlar", "green", c => !dqOpen(c)],
   ["tom", () => "Ertaga kutilayotgan", "yel", c => { const v = vdOf(c); return !!v && v.sana === addDays(localToday(), 1) && dqOpen(c); }],
 ];
