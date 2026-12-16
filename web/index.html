@@ -676,8 +676,8 @@ tr.dqg.open td{background:var(--yel-bg)}
 .dqgh .gl{min-width:200px}
 .dqgh .ar{width:12px;color:var(--muted)}
 .dqgh b{font-weight:600}
-.dqgh .gl b{color:var(--red)} .dqgh .gp b{color:var(--green)}
-.dqgh .gl,.dqgh .gp{display:inline-flex;align-items:flex-start;gap:6px;font-size:13px;font-variant-numeric:tabular-nums}
+.dqgh .gl b{color:var(--red)}
+.dqgh .gl{display:inline-flex;align-items:flex-start;gap:6px;font-size:13px;font-variant-numeric:tabular-nums}
 .dqgh .gv{display:inline-flex;flex-direction:column;gap:1px;line-height:1.35}
 .dqgh .gv small{font-size:11.5px}
 .dqkurs .dinput{width:120px}
@@ -2396,8 +2396,8 @@ function renderDq(){
   if (grouped){
     const G = new Map();
     rows.forEach(c => { const k = dqWho(c);
-      if (!G.has(k)) G.set(k, {k, l: [], left: {uzs: 0, usd: 0}, paid: {uzs: 0, usd: 0}, n: new Set()});
-      const g = G.get(k); g.l.push(c); g.left[c.currency] += c.left; g.paid[c.currency] += c.paid; if (c.left > 0.005 || c.paid > 0.005) g.n.add(c.source + "|" + c.ckey); });
+      if (!G.has(k)) G.set(k, {k, l: [], left: {uzs: 0, usd: 0}, n: new Set()});
+      const g = G.get(k); g.l.push(c); g.left[c.currency] += c.left; if (c.left > 0.005 || c.paid > 0.005) g.n.add(c.source + "|" + c.ckey); });
     const key = g => dqKurs > 0 ? g.left.uzs + g.left.usd * dqKurs : g.left.uzs;
     const gs = [...G.values()].sort((a, b) => key(b) - key(a) || b.left.usd - a.left.usd || a.k.localeCompare(b.k));
     gN = gs.length;
@@ -2406,7 +2406,7 @@ function renderDq(){
       const conv = dqConv() && g.left.uzs > 0.005 ? `<small class="muted">jami ≈ ${usd(g.left.uzs / dqKurs + g.left.usd)} $</small>` : "";
       const col = v => `<span class="gv">${curs.filter(x => v[x] > 0.005).map(x => `<b>${mny(v[x], x)}</b>`).join("") || "<b>0</b>"}`;   // tagma-tag
       return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="gn"><span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="muted">${g.n.size || g.l.length} ta mijoz</span></span>
-        <span class="gl">Qoldi:${col(g.left)}${conv}</span></span>${g.paid.uzs > 0.005 || g.paid.usd > 0.005 ? `<span class="gp">${per} uchdi:${col(g.paid)}</span></span>` : ""}</div></td></tr>`
+        <span class="gl">Qoldi:${col(g.left)}${conv}</span></span></div></td></tr>`
         + (op ? g.l.map(row).join("") : ""); }).join("");
   } else {
     const shown = rows.slice(0, 400); more = rows.length - shown.length;
