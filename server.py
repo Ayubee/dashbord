@@ -4387,7 +4387,7 @@ def _ddmm(d):
     return f"{d[8:]}.{d[5:7]}.{d[:4]}"
 
 
-def sd_paid_report(d1, d2, live_age=0, facts=False):
+def sd_paid_report(d1, d2, live_age=0):
     """Excel qatorlari bo'yicha hisobot. Har mijoz (+valyuta, manba): base — boshlang'ich qarz (Excel), start — davr
     boshida qolgani, paid — davrda uchirilgani, left — davr oxirida qolgani, total — Excel'dan beri jami uchirilgani.
     (natija, None) yoki (None, xato_matni)."""
@@ -4446,8 +4446,6 @@ def sd_paid_report(d1, d2, live_age=0, facts=False):
                     c["srok"] = sr
         elif b["odate"]:
             c["odates"].append(b["odate"])
-    if facts:
-        _dq_facts(clients, d1, d2, base_day, s_open, e_open, pays, today)
     for k, c in clients.items():
         if c["source"] != "salesdoc":           # qo'lda: Excel summasi minus kiritilgan uchirilgan summalar
             pl = pays.get(k, [])
@@ -4486,38 +4484,6 @@ def sd_paid_report(d1, d2, live_age=0, facts=False):
     return {"from": d1, "to": d2, "base_day": base_day, "base_label": info.get("label") or "", "start_at": start_at,
             "end_at": end_at, "summary": summ, "clients": lst, "javobgar": group("javobgar"), "holat": group("holat"),
             "source": group("source", lambda x: DQ_SRC.get(x, x))}, None
-
-
-def _dq_facts(clients, d1, d2, base_day, s_open, e_open, pays, today):
-    """Har mijozga «fact»: {sana: shu kuni tushgan pul} — davr ichida, kunma-kun.
-    SalesDoc: kun boshi nusxalari farqi (d kuni 00:05 dagi nusxa — d-1 kun oxiri), bugungisi — hozirgi holatdan.
-    Qo'lda yuritiladiganlar: kiritilgan uchirilgan summalar sanasi bilan."""
-    for c in clients.values():
-        c["fact"] = {}
-    days = [r["date"] for r in db.q("SELECT date FROM sd_debt_days WHERE date>? AND date<=? ORDER BY date",
-                                    (d1, min(d2, today)))]
-    snaps = {d: _sd_open_by_key(_sd_snap(d)) for d in days if d != base_day}
-    for b in db.q("SELECT ckey, source, currency, odate, amount FROM dq_base WHERE source='salesdoc'"):
-        c = clients.get((b["ckey"], b["currency"], b["source"]))
-        if not c:
-            continue
-        ok, amt = (b["ckey"], b["currency"], b["odate"]), b["amount"]
-        prev = amt if s_open is None else min(s_open.get(ok, 0.0), amt)
-        steps = [(d, snaps[d]) for d in days if d in snaps]
-        if d2 >= today:
-            steps.append((None, e_open))
-        for d, op in steps:
-            cur = min(op.get(ok, 0.0), amt)
-            day = today if d is None else (date.fromisoformat(d) - timedelta(days=1)).isoformat()
-            if prev - cur > 0.005 and d1 <= day <= d2:
-                c["fact"][day] = round(c["fact"].get(day, 0.0) + prev - cur, 2)
-            prev = cur
-    for k, c in clients.items():
-        if c["source"] == "salesdoc":
-            continue
-        for d, a in pays.get(k, []):
-            if d1 <= d <= d2:
-                c["fact"][d] = round(c["fact"].get(d, 0.0) + a, 2)
 
 
 def _sd_srok_by_key(rows):
@@ -4705,7 +4671,7 @@ def dq_list(admin=False, days=1):
     today = now_local().date().isoformat()
     days = days if days in DQ_PERIODS else 1
     d1, want = dq_period_start(days)
-    rep, err = sd_paid_report(d1, today, live_age=120, facts=True)
+    rep, err = sd_paid_report(d1, today, live_age=120)
     if err:
         return {"connected": bool(sd_cfg()["username"]), "error": err, "clients": [], "summary": {},
                 "empty": not dq_info().get("base_day"), "admin": admin, "vadalar": []}
