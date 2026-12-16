@@ -664,6 +664,10 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .dqstats .stat .z{opacity:.45}
 .dqsub{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:-2px 0 14px}
 .dqtog{flex:0 0 auto}
+.dqkurs{display:inline-flex;align-items:center;gap:6px}
+.dqkurs .dinput{width:120px}
+td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-top:1px}
+.dqstats .stat .cv2{font-size:12.5px;color:var(--text);opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 
 /* ---- To'lov va'dasi (faqat admin) */
 :root{--yel:#ffd34d;--yel-bg:rgba(255,211,77,.15);--yel-ln:rgba(255,211,77,.32)}
@@ -829,6 +833,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
         <select class="sel" id="dqHol" title="Holat bo'yicha"><option value="">Hamma holatlar</option></select>
         <select class="sel" id="dqSrc" title="Manba bo'yicha"><option value="">Hamma manbalar</option></select>
         <select class="sel" id="dqCur" title="Valyuta"><option value="">So'm va $</option><option value="uzs">So'm</option><option value="usd">$</option></select>
+        <span class="dqkurs" id="dqKursBox" hidden title="Faqat sizga (admin) ko'rinadi: so'mdagi qarzlarni shu kurs bo'yicha $da ham ko'rsatish"><span class="muted">Kurs</span><input class="dinput" id="dqKurs" inputmode="decimal" autocomplete="off" placeholder="Kurs: 1 $ = … so'm"><button class="btn ghost sm" id="dqUsd" type="button">💱 $da ko'rsatish</button></span>
         <select class="sel" id="dqVd" title="To'lov va'dasi bo'yicha" hidden>
           <option value="">Barcha va'dalar</option><option value="today">📅 Bugun pul beradiganlar</option>
           <option value="late">Va'da berib to'lamaganlar</option><option value="future">Keyingi kunlarga va'da berganlar</option>
@@ -2155,6 +2160,21 @@ const dqOpen = c => c.left > 0.005;
 // biror filtr tanlanganmi — tanlangan bo'lsa, qarzi yopilganlar ham ro'yxatda ko'rinadi
 const dqFiltered = () => ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"].some(id => $(id).value) || !!$("q").value.trim()
   || dqCard === "paid";
+// kurs: so'mdagi qarzlarni $da ham ko'rsatish (faqat admin; shu qurilmada saqlanadi)
+let dqKurs = 0, dqUsdOn = false;
+try{ dqKurs = +localStorage.getItem("dq-kurs") || 0; dqUsdOn = localStorage.getItem("dq-usd") === "1"; }catch(e){}
+const dqConv = () => vdAdmin && dqUsdOn && dqKurs > 0;
+const dqUz$ = v => dqConv() && v > 0.005 ? `<small class="cv">≈ ${usd(v / dqKurs)} $</small>` : "";
+const dqKursSave = () => { try{ localStorage.setItem("dq-kurs", dqKurs || ""); localStorage.setItem("dq-usd", dqUsdOn ? "1" : ""); }catch(e){} };
+$("dqKurs").value = dqKurs ? String(dqKurs) : "";
+$("dqKurs").oninput = () => {
+  dqKurs = parseFloat($("dqKurs").value.replace(/[\s\u00a0]/g, "").replace(",", ".")) || 0;
+  dqKursSave(); if (dqUsdOn) renderDq();
+};
+$("dqUsd").onclick = () => {
+  if (!dqUsdOn && !(dqKurs > 0)){ $("dqKurs").focus(); return toast("Avval kursni kiriting (1 $ necha so'm)"); }
+  dqUsdOn = !dqUsdOn; dqKursSave(); renderDq();
+};
 const dqAg = c => c.agent || "— (ko'rsatilmagan)";
 const dqWho = c => dqBy === "agent" ? dqAg(c) : c.javobgar;
 function dqJavFill(){
@@ -2182,7 +2202,7 @@ async function loadDq(){
   try{
     const d = await j("/api/dq?days=" + dqDays);
     if (seq !== dqSeq) return;
-    DQ = d; vdAdmin = !!d.admin; vdIndex(); $("dqVd").hidden = !vdAdmin; if (!vdAdmin) $("dqVd").value = "";
+    DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); $("dqVd").hidden = !vdAdmin; if (!vdAdmin) $("dqVd").value = "";
     $("dqNot").hidden = d.connected !== false;
     $("dqErr").hidden = !d.error; $("dqErr").textContent = d.error || "";
     if (d.empty && d.connected !== false) $("dqErr").innerHTML = "Boshlang'ich holat yo'q. <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
@@ -2314,6 +2334,7 @@ function renderDq(){
   const box = $("dqBody");
   $("dqClr").hidden = !["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"].some(id => $(id).value) && !$("q").value.trim() && !dqCard && !dqClosedOn;
   renderClosedBtn();
+  $("dqUsd").classList.toggle("on", dqConv()); $("dqUsd").textContent = dqConv() ? "✕ $da ko'rsatish" : "💱 $da ko'rsatish";
   if (!DQ || DQ.connected === false || DQ.error){ box.innerHTML = ""; return; }
   const all = dqRows(false), rows = dqRows(), T = {uzs: {base: 0, total: 0, left: 0, paid: 0, n: 0}, usd: {base: 0, total: 0, left: 0, paid: 0, n: 0}};
   all.forEach(c => { const t = T[c.currency]; t.base += c.base; t.total += c.total; t.left += c.left; t.paid += c.paid; t.n++; });
@@ -2328,12 +2349,13 @@ function renderDq(){
     const vdN = x => new Set(all.filter(c => dqVdKind(c) === x && (x === "today" || c.left > 0.005)).map(c => c.source + "|" + c.ckey)).size;
     const sub = k === "vd" && !dqVdSub ? `bugun ${vdN("today")} ta · muddati o'tgan ${vdN("late")} ta` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "hodim" : k === "own" ? "do'kon" : "mijoz"}`;
     return `<div class="card stat${on ? " cf-on" : ""}" data-cf="${k}" title="${esc(DQ_CARD_TIP[k] || "")}${DQ_CARD_TIP[k] ? "\n" : ""}Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})">
-      <div class="l">${label()}</div>${vals}<div class="s2">${sub}</div></div>`;
+      <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
   };
   const cards = DQ_CARDS.map(card).join("");
   const shown = rows.slice(0, 400);
   const showAg = $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
   const zero = c => `<span class="muted">0 ${un(c)}</span>`;
+  const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
   const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Beriladigan pullar:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Bugun"], ["late", "⚠️ Muddati o'tgan"]]
     .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
   box.innerHTML = `<div class="stats dqstats">${cards}</div>${vdSeg}
@@ -2345,11 +2367,11 @@ function renderDq(){
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
         <td class="dqd">${dqOdate(c)}</td><td class="dqd">${dqSrok(c)}</td>
-        <td class="num">${mny(c.base, c.currency)}</td>
-        <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>` : zero(c.currency)}</td>
+        <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}</td>
+        <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>${cv(c, c.total)}` : zero(c.currency)}</td>
         <td class="num">${c.total > 0.005 ? dqPc(c.total, c.base) : '<span class="muted">0%</span>'}</td>
-        <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) : "0 " + un(c.currency) + " ✓"}</td>
-        <td class="num">${c.paid > 0.005 ? `<b style="color:var(--green)">${mny(c.paid, c.currency)}</b>` : '<span class="muted">—</span>'}</td>
+        <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) + cv(c, c.left) : "0 " + un(c.currency) + " ✓"}</td>
+        <td class="num">${c.paid > 0.005 ? `<b style="color:var(--green)">${mny(c.paid, c.currency)}</b>${cv(c, c.paid)}` : '<span class="muted">—</span>'}</td>
         <td class="num ${late ? "bad" : ""}">${c.promise ? ddmm(c.promise) + (late ? " ⚠" : "") : '<span class="muted">—</span>'}</td>
         <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; }).join("")
         || `<tr class="empty"><td colspan="13">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
