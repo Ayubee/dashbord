@@ -4264,6 +4264,9 @@ DQ_SRC = {"salesdoc": "SalesDoc", "qolda": "Qo'lda", "garnier": "Garnier", "link
 DQ_NONE = "— (belgilanmagan)"
 # «O'zimizning magazinlar» tugmasi shu mijozlarni ko'rsatadi (nomi dq_ckey bo'yicha solishtiriladi)
 DQ_OWN_SHOPS = ["Ubaydulloh UZ", "Nodirxon Do'kon", "Sherxon Do'kon Bozor", "Rafiq", "Aravon Mini Market"]
+# SalesDoc'da bir nechta mijoz bo'lib turgan, dashboard'da bitta ko'rinadigan mijozlar: {SalesDoc nomi: dashboard nomi}.
+# Excel'da bu mijoz qo'lda yozilgan bo'lsa ham, qarzi SalesDoc buyurtmalari bo'yicha kuzatiladi (dq_alias_fix).
+DQ_ALIAS = {"Rafiq Чархий": "Rafiq", "Rafiq Навоий": "Rafiq", "Rafiq Космонавт": "Rafiq"}
 DQ_STAFF = "Hodimlar"           # javobgari yoki agenti shu — hodim qarzi
 DQ_STAFF_RE = re.compile(r"ишхак|ишхақ|ishhaq|ishxaq|ishhak|ishxak")   # nomida «иш хаки»
 DQ_PERIODS = (1, 7, 15, 30)
@@ -4283,7 +4286,20 @@ def dq_ckey(name):
     s = (name or "").lower().replace("ё", "е")
     for a in "ʻ’`ʼ‘'\\":
         s = s.replace(a, "")
+    s = re.sub(r"[\W_]+", "", s)
+    return _DQ_ALIAS_K.get(s, s) if _DQ_ALIAS_K else s
+
+
+def _dq_key0(name):
+    s = (name or "").lower().replace("ё", "е")
+    for a in "ʻ’`ʼ‘'\\":
+        s = s.replace(a, "")
     return re.sub(r"[\W_]+", "", s)
+
+
+_DQ_ALIAS_K = {}
+_DQ_ALIAS_K.update({_dq_key0(a): _dq_key0(b) for a, b in DQ_ALIAS.items()})
+DQ_ALIAS_TARGETS = {_dq_key0(b): b for b in DQ_ALIAS.values()}
 
 
 def _sd_debt_rows(status, timeout=240):
@@ -4387,10 +4403,54 @@ def _ddmm(d):
     return f"{d[8:]}.{d[5:7]}.{d[:4]}"
 
 
+def dq_alias_fix(live_rows=None):
+    """DQ_ALIAS mijozlari: dq_base'dagi SalesDoc'dan boshqa (qo'lda) qatorlari o'rniga SalesDoc buyurtmalari qo'yiladi.
+    Boshlang'ich summa — Excel kunidan keyingi birinchi kun boshi nusxasidagi qarz (nusxa yo'q bo'lsa — hozirgi qarz).
+    Qayta chaqirilsa hech narsa qilmaydi (qo'lda qator qolmagan bo'lsa)."""
+    tg = list(DQ_ALIAS_TARGETS)
+    if not tg:
+        return False
+    qm = ",".join("?" * len(tg))
+    old = db.q(f"SELECT * FROM dq_base WHERE ckey IN ({qm}) AND source<>'salesdoc'", tg)
+    if not old:
+        return False
+    base_day = dq_info().get("base_day") or ""
+    snap = db.q("SELECT MIN(date) AS d FROM sd_debt_snap WHERE date>=?", (base_day,))
+    day = snap[0]["d"] if snap and snap[0]["d"] else ""
+    rows = list(_sd_snap(day).values()) if day else list((live_rows if live_rows is not None else sd_open_debts(0)).values())
+    new = {}
+    for r in rows:
+        ck = dq_ckey(r.get("client"))
+        if ck not in DQ_ALIAS_TARGETS or float(r.get("debt") or 0) <= 0.005:
+            continue
+        x = new.setdefault((ck, r["currency"], r.get("odate") or ""), {"agent": r.get("agent") or "", "tel": r.get("tel") or "", "amount": 0.0})
+        x["amount"] += float(r["debt"])
+        x["tel"] = x["tel"] or r.get("tel") or ""
+    fixed = {ck for ck, _, _ in new}
+    if not fixed:
+        return False                     # SalesDoc'da hali topilmadi — qo'lda qatorlar o'z joyida qoladi
+    tel = {o["ckey"]: o["tel"] for o in old if o["tel"]}
+    with db.lock:
+        c = db.conn
+        c.executemany("DELETE FROM dq_base WHERE ckey=? AND source<>'salesdoc'", [(ck,) for ck in fixed])
+        c.executemany("DELETE FROM dq_base WHERE ckey=? AND source='salesdoc'", [(ck,) for ck in fixed])
+        c.executemany("INSERT INTO dq_base(ckey, source, currency, odate, client, agent, tel, amount) VALUES(?,?,?,?,?,?,?,?)",
+                      [(k[0], "salesdoc", k[1], k[2], DQ_ALIAS_TARGETS[k[0]], x["agent"], x["tel"] or tel.get(k[0], ""),
+                        round(x["amount"], 2)) for k, x in new.items()])
+        c.commit()
+    print(f"[qarzdorlik] {', '.join(DQ_ALIAS_TARGETS[k] for k in fixed)} SalesDoc buyurtmalariga o'tkazildi "
+          f"({day or 'hozirgi qarz'}, {len(new)} qator)", flush=True)
+    return True
+
+
 def sd_paid_report(d1, d2, live_age=0):
     """Excel qatorlari bo'yicha hisobot. Har mijoz (+valyuta, manba): base — boshlang'ich qarz (Excel), start — davr
     boshida qolgani, paid — davrda uchirilgani, left — davr oxirida qolgani, total — Excel'dan beri jami uchirilgani.
     (natija, None) yoki (None, xato_matni)."""
+    try:
+        dq_alias_fix()
+    except SalesDocError:
+        pass
     info = dq_info()
     base_day = info.get("base_day")
     if not base_day:
@@ -5052,7 +5112,7 @@ def dq_import(raw, xl_day, label, by, update=False):
         ag = dq_ckey(r["agent"])
         src = old_src.get(k) or ("garnier" if ag in ("garnier", "garner") else "linko" if ag == "linko" else
                                  "salesdoc" if k in all_keys else "qolda")
-        if src == "qolda" and ck in sd_names:
+        if src == "qolda" and ck in sd_names and ck not in DQ_ALIAS_TARGETS:
             odd.append(f"{r['client']} ({r['odate'] or 'sanasiz'}, {_money(r['amount'], r['currency'])})")
         st = stat.setdefault(DQ_SRC[src], {"rows": 0, "uzs": 0.0, "usd": 0.0})
         st["rows"] += 1
@@ -5125,6 +5185,10 @@ def dq_import(raw, xl_day, label, by, update=False):
                       "VALUES(?,?,?,?,?,?,?,?)", (ck, mm["name"], jav, hol, prom, comment, now, by))
         c.commit()
     SD_OPEN_CACHE.clear()
+    try:
+        dq_alias_fix()
+    except Exception as e:          # SalesDoc javob bermasa — keyingi ochilishda qayta urinadi
+        print(f"[qarzdorlik] dq_alias_fix: {e}", flush=True)
     vd_sync_now()
     return {"ok": True, "sheet": sheet, "rows": len(rows), "sources": stat, "clients": len(meta),
             "odd": odd[:30], "odd_count": len(odd), "base_day": base_day, "label": label,
