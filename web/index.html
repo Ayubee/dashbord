@@ -2560,6 +2560,8 @@ const DQ_LATE = 15;   // «Unadigan» qarz yuk chiqqan sanadan shuncha kundan ko
 const dqLate = c => c.holat === "Unadigan" && !!c.odate && dayDiff(c.odate, localToday()) > DQ_LATE;
 // va'da (yoki «Beriladigan sana»): bugun — «today»; o'tib ketgan va qarz hali bor — «late»
 const dqVdKind = c => { const k = vdKind(vdOf(c)); return k === "today" || (k === "late" && dqOpen(c)) ? k : ""; };
+// «Kutilayotgan summa»: va'dasi bugun / aytgan kunida bermagan; va'dasi yo'q bo'lsa — SalesDoc «To'lov muddati» o'tgan
+const dqExpKind = c => dqVdKind(c) || (c.srok && c.srok < localToday() && dqOpen(c) && !vdOf(c) ? "srok" : "");
 const DQ_CARDS = [
   ["all", () => "Umumiy qarzdorlik", "red", () => true],
   ["own", () => "O'zimizning do'konlar", "orange", c => dqOwnSet().has(c.ckey)],
@@ -2568,14 +2570,14 @@ const DQ_CARDS = [
   ["good", () => "Unadigan", "teal", c => c.holat === "Unadigan"],
   ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", dqLate],
   ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => c.holat === "Unadigan" && !dqLate(c)],
-  ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqVdKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
-  // bugun — «Fakt pullar», boshqa davr yoki sana tanlansa — «Fakt pullar · 7 kunda» kabi
-  ["paid", () => dqPer() === "Bugun" ? "Fakt pullar" : `Fakt pullar · ${dqPer()}`, "green", c => c.paid > 0.005],
+  ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqExpKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
+  // bugun — «Kirim summa», boshqa davr yoki sana tanlansa — «Kirim summa · 7 kunda» kabi
+  ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPer()}`, "green", c => c.paid > 0.005],
   ["closed", () => "Qarzi yopilganlar", "green", c => !dqOpen(c)],
   ["tom", () => "Ertaga kutilayotgan", "yel", c => { const v = vdOf(c); return !!v && v.sana === addDays(localToday(), 1) && dqOpen(c); }],
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan», eng eski to'lanmagan yuk chiqqaniga ${DQ_LATE} kundan ko'p bo'lgan`,
-  fresh: `Holati «Unadigan», yuk chiqqaniga ${DQ_LATE} kun to'lmagan (yoki sana yo'q)`, vd: "Va'da yoki «Beriladigan sana» bugun. Aytgan kunida bermaganlar (sana o'tgan, qarz hali bor) ham bugungiga qo'shiladi",
+  fresh: `Holati «Unadigan», yuk chiqqaniga ${DQ_LATE} kun to'lmagan (yoki sana yo'q)`, vd: "Va'da yoki «Beriladigan sana» bugun. Aytgan kunida bermaganlar (sana o'tgan, qarz hali bor) va va'dasi yo'q, lekin SalesDoc «To'lov muddati» o'tganlar ham qo'shiladi",
   paid: "Tanlangan davrda uchirilgan (to'langan) summa", tom: "Va'da yoki «Beriladigan sana» ertaga bo'lgan mijozlar — ertaga keladigan pul",
   closed: "Qarzi to'liq uchirilgan (qoldi 0) mijozlar — summa: ular uchirgan pul. Boshqa kartochkalarda ular ko'rinmaydi"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
@@ -2645,8 +2647,8 @@ function renderDq(){
     const on = k === "all" ? !dqCard : dqCard === k;
     // so'm va $ — bir qatorda yonma-yon (joy yetmasa pastga tushadi)
     const vals = `<div class="vv">${curs.map((x, i) => `<div class="${i ? "v2" : "v sm"}${s[x] > 0.005 ? "" : " z"}">${fmt(s[x], x)}<small>${un(x)}</small></div>`).join("")}</div>`;
-    const vdN = x => new Set(all.filter(c => dqVdKind(c) === x && (x === "today" || c.left > 0.005)).map(c => c.source + "|" + c.ckey)).size;
-    const sub = k === "vd" && !dqVdSub ? `${n.size} ta mijoz · shundan aytgan kunida bermagan ${vdN("late")} ta` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "hodim" : k === "own" ? "do'kon" : "mijoz"}`;
+    const vdN = x => new Set(all.filter(c => dqExpKind(c) === x && (x === "today" || c.left > 0.005)).map(c => c.source + "|" + c.ckey)).size;
+    const sub = k === "vd" && !dqVdSub ? `${n.size} ta mijoz · va'dada bermagan ${vdN("late")} · muddati o'tgan ${vdN("srok")}` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "hodim" : k === "own" ? "do'kon" : "mijoz"}`;
     return `<div class="card stat${on ? " cf-on" : ""}" data-cf="${k}" title="${esc(DQ_CARD_TIP[k] || "")}${DQ_CARD_TIP[k] ? "\n" : ""}Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})">
       <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
   };
@@ -2656,7 +2658,7 @@ function renderDq(){
   const cards = `<div class="stats dqstats dqcols">${DQ_ORDER.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`;
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
-  const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Kutilayotgan summa:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"]]
+  const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Kutilayotgan summa:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"], ["srok", "⏰ To'lov muddati o'tganlar"]]
     .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
   // agent/javobgar bo'yicha guruhlar (ro'yxatdan tanlanmagan, qidiruv yo'q) — bosilsa mijozlari ochiladi
   const canGroup = !$("dqJav").value && !$("q").value.trim() && dqCard !== "closed", grouped = canGroup && !dqFlat;
