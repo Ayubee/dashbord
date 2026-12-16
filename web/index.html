@@ -658,8 +658,9 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .stat[data-cf]:hover{transform:translateY(-1px)}
 .stat.cf-on{box-shadow:0 0 0 2px currentColor,inset 0 1px 0 var(--hi)}
 .dqstats{grid-template-columns:repeat(auto-fill,minmax(205px,1fr))}
-.dqstats .stat .v2{font-size:16px;font-weight:600;margin-top:1px;font-variant-numeric:tabular-nums}
-.dqstats .stat .v2 small{font-size:12px;color:var(--muted);font-weight:500;margin-left:4px}
+.dqstats .stat .v2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
+.dqstats .stat .v2 small{font-size:13px;color:var(--muted);font-weight:500;margin-left:4px}
+@media (max-width:760px){ .dqstats .stat .v2{font-size:18px} }
 .dqstats .stat .s2{font-size:12px;color:var(--muted);margin-top:6px;overflow-wrap:anywhere}
 .dqstats .stat .z{opacity:.45}
 .dqsub{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:-2px 0 14px}
@@ -2332,7 +2333,7 @@ const DQ_CARDS = [
   ["good", () => "Unadigan", "teal", c => c.holat === "Unadigan"],
   ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", dqLate],
   ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => c.holat === "Unadigan" && !dqLate(c)],
-  ["vd", () => "Bugun beriladigan pullar", "yel", c => { const k = dqVdKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
+  ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqVdKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
   ["paid", () => `${DQ_PER[dqDays] || "Bugun"} berilgan pullar`, "green", c => c.paid > 0.005],
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan», eng eski to'lanmagan yuk chiqqaniga ${DQ_LATE} kundan ko'p bo'lgan`,
@@ -2371,7 +2372,7 @@ function renderDq(){
   const cards = DQ_CARDS.map(card).join("");
   const zero = c => `<span class="muted">0 ${un(c)}</span>`;
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
-  const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Bugun beriladigan:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"]]
+  const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Kutilayotgan summa:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"]]
     .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
   // agent/javobgar bo'yicha guruhlar (ro'yxatdan tanlanmagan, qidiruv yo'q) — bosilsa mijozlari ochiladi
   const canGroup = !$("dqJav").value && !$("q").value.trim() && !dqClosedOn, grouped = canGroup && !dqFlat;
