@@ -666,8 +666,9 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .stat[data-cf]:hover{transform:translateY(-1px)}
 .stat.cf-on{box-shadow:0 0 0 2px currentColor,inset 0 1px 0 var(--hi)}
 .dqstats{grid-template-columns:repeat(auto-fill,minmax(205px,1fr))}
-/* 2 qator: 1 — umumiy, kutilayotgan/berilgan pullar, do'konlar, hodimlar; 2 — unadigan/unmaydigan, yopilganlar */
-@media (min-width:1100px){ .dqstats.dqrow{grid-template-columns:repeat(5,minmax(0,1fr))} }
+/* juftlar ustma-ust (ustunma-ustun to'ldiriladi): umumiy/yopilganlar, kutilayotgan/berilgan, unadigan/unmaydigan,
+   15 kundan o'tgan/o'tmagan, do'konlar/hodimlar */
+@media (min-width:1100px){ .dqstats.dqcols{grid-template-columns:none;grid-template-rows:repeat(2,auto);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)} }
 .dqstats .stat .v2{font-size:21px;font-weight:600;letter-spacing:-.01em;margin-top:2px;font-variant-numeric:tabular-nums}
 .dqstats .stat .v2 small{font-size:13px;color:var(--muted);font-weight:500;margin-left:4px}
 @media (max-width:760px){ .dqstats .stat .v2{font-size:18px} }
@@ -2507,8 +2508,8 @@ function renderDq(){
     return `<div class="card stat${on ? " cf-on" : ""}" data-cf="${k}" title="${esc(DQ_CARD_TIP[k] || "")}${DQ_CARD_TIP[k] ? "\n" : ""}Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})">
       <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
   };
-  const DQ_ROWS = [["all", "vd", "paid", "own", "staff"], ["good", "late", "fresh", "bad", "closed"]];
-  const cards = DQ_ROWS.map(r => `<div class="stats dqstats dqrow">${r.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`).join("");
+  const DQ_PAIRS = [["all", "closed"], ["vd", "paid"], ["good", "bad"], ["late", "fresh"], ["own", "staff"]];   // har juft — tepada/pastda
+  const cards = `<div class="stats dqstats dqcols">${DQ_PAIRS.flat().map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`;
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
   const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Kutilayotgan summa:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"]]
