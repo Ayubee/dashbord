@@ -665,6 +665,16 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .dqsub{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:-2px 0 14px}
 .dqtog{flex:0 0 auto}
 .dqkurs{display:inline-flex;align-items:center;gap:6px}
+.dqgbar{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:10px 16px 4px;font-size:13px}
+.dqgbar .sp{flex:1}
+tr.dqg td{background:var(--g1);cursor:pointer;padding:11px 14px;border-top:1px solid var(--line)}
+tr.dqg:hover td{background:var(--g2)}
+tr.dqg.open td{background:var(--yel-bg)}
+.dqgh{display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;position:sticky;left:14px;max-width:calc(100vw - 60px)}
+.dqgh .ar{width:12px;color:var(--muted)}
+.dqgh b{font-weight:600}
+.dqgh .gl b{color:var(--red)} .dqgh .gp b{color:var(--green)}
+.dqgh .gl,.dqgh .gp{font-size:13px;font-variant-numeric:tabular-nums}
 .dqkurs .dinput{width:120px}
 td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-top:1px}
 .dqstats .stat .cv2{font-size:12.5px;color:var(--text);opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -2155,7 +2165,8 @@ $("qzForm").onsubmit = async ev => {
 };
 
 /* ---------- QARZDORLIK sahifasi */
-let DQ = null, dqSeq = 0, dqCur = null, dqDays = 1, dqCard = "", dqVdSub = "", dqClosedOn = false, dqBy = "jav";
+let DQ = null, dqSeq = 0, dqCur = null, dqDays = 1, dqCard = "", dqVdSub = "", dqClosedOn = false, dqBy = "jav", dqFlat = false;
+const dqGOpen = new Set();   // ochilgan agent/javobgar guruhlari
 const dqOpen = c => c.left > 0.005;
 // biror filtr tanlanganmi — tanlangan bo'lsa, qarzi yopilganlar ham ro'yxatda ko'rinadi
 const dqFiltered = () => ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"].some(id => $(id).value) || !!$("q").value.trim()
@@ -2183,7 +2194,7 @@ function dqJavFill(){
   $("dqJav").title = ag ? "Agent bo'yicha" : "Javobgar bo'yicha";
   $$("#dqBy [data-by]").forEach(b => b.classList.toggle("on", b.dataset.by === dqBy));
 }
-$$("#dqBy [data-by]").forEach(b => b.onclick = () => { if (dqBy === b.dataset.by) return; dqBy = b.dataset.by; $("dqJav").value = ""; dqJavFill(); renderDq(); });
+$$("#dqBy [data-by]").forEach(b => b.onclick = () => { if (dqBy === b.dataset.by) return; dqBy = b.dataset.by; $("dqJav").value = ""; dqGOpen.clear(); dqJavFill(); renderDq(); });
 const DQ_PER = {1: "Bugun", 7: "7 kunda", 15: "15 kunda", 30: "1 oyda"};
 const dqOwnSet = () => new Set((DQ && DQ.own) || []);
 const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
@@ -2354,15 +2365,15 @@ function renderDq(){
       <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
   };
   const cards = DQ_CARDS.map(card).join("");
-  const shown = rows.slice(0, 400);
-  const showAg = $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
   const zero = c => `<span class="muted">0 ${un(c)}</span>`;
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
   const vdSeg = dqCard !== "vd" ? "" : `<div class="dqsub"><span class="muted">Bugun beriladigan:</span><div class="seg" id="dqVdSub">${[["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["late", "⚠️ Aytgan kunida bermaganlar"]]
     .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
-  box.innerHTML = `<div class="stats dqstats">${cards}</div>${vdSeg}
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Manba</th><th>${showAg ? "Agent" : "Javobgar"}</th><th>Holati</th><th title="SalesDoc: «Дата отгрузки»">Yuk chiqqan</th><th title="SalesDoc: «Срок оплаты»">To'lov muddati</th><th class="num">Boshlang'ich qarz</th><th class="num">Uchirildi</th><th class="num">Uchdi</th><th class="num">Qoldi</th><th class="num">${DQ_PER[dqDays] || "Bugun"}</th><th>Beriladigan sana</th><th>Izoh</th></tr></thead><tbody>
-      ${shown.map(c => { const late = c.promise && c.promise < today && c.left > 0.005;
+  // agent/javobgar bo'yicha guruhlar (ro'yxatdan tanlanmagan, qidiruv yo'q) — bosilsa mijozlari ochiladi
+  const canGroup = !$("dqJav").value && !$("q").value.trim() && !dqClosedOn, grouped = canGroup && !dqFlat;
+  const showAg = grouped ? dqBy === "jav" : $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
+  const per = DQ_PER[dqDays] || "Bugun", gWho = dqBy === "agent" ? "Agentlar" : "Javobgarlar";
+  const row = c => { const late = c.promise && c.promise < today && c.left > 0.005;
         return `<tr data-dq="${DQ.clients.indexOf(c)}" style="cursor:pointer" title="Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}">
         <td class="dqcl"><b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
         <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : `<span class="pill p-term">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
@@ -2375,9 +2386,36 @@ function renderDq(){
         <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) + cv(c, c.left) : "0 " + un(c.currency) + " ✓"}</td>
         <td class="num">${c.paid > 0.005 ? `<b style="color:var(--green)">${mny(c.paid, c.currency)}</b>${cv(c, c.paid)}` : '<span class="muted">—</span>'}</td>
         <td class="num ${late ? "bad" : ""}">${c.promise ? ddmm(c.promise) + (late ? " ⚠" : "") : '<span class="muted">—</span>'}</td>
-        <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; }).join("")
-        || `<tr class="empty"><td colspan="13">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
-    </tbody></table></div>${rows.length > shown.length ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${rows.length - shown.length} ta — qidiruv yoki filtr bilan toping.</div>` : ""}${dqClosedHint()}</div>`;
+        <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; };
+  const sumTxt = v => curs.filter(x => v[x] > 0.005).map(x => mny(v[x], x)).join(" · ") || "0";
+  let body = "", more = 0, gN = 0;
+  if (grouped){
+    const G = new Map();
+    rows.forEach(c => { const k = dqWho(c);
+      if (!G.has(k)) G.set(k, {k, l: [], left: {uzs: 0, usd: 0}, paid: {uzs: 0, usd: 0}, n: new Set()});
+      const g = G.get(k); g.l.push(c); g.left[c.currency] += c.left; g.paid[c.currency] += c.paid; if (c.left > 0.005 || c.paid > 0.005) g.n.add(c.source + "|" + c.ckey); });
+    const key = g => dqKurs > 0 ? g.left.uzs + g.left.usd * dqKurs : g.left.uzs;
+    const gs = [...G.values()].sort((a, b) => key(b) - key(a) || b.left.usd - a.left.usd || a.k.localeCompare(b.k));
+    gN = gs.length;
+    body = gs.map(g => { const op = dqGOpen.has(g.k);
+      const nm = g.k.startsWith("—") ? `<span class="muted">${dqBy === "agent" ? "Agent ko'rsatilmagan" : "Javobgar belgilanmagan"}</span>` : esc(g.k);
+      const conv = dqConv() && g.left.uzs > 0.005 ? ` <small class="muted">(jami ≈ ${usd(g.left.uzs / dqKurs + g.left.usd)} $)</small>` : "";
+      return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="muted">${g.n.size || g.l.length} ta mijoz</span>
+        <span class="gl">Qoldi: <b>${sumTxt(g.left)}</b>${conv}</span>${g.paid.uzs > 0.005 || g.paid.usd > 0.005 ? `<span class="gp">${per} uchdi: <b>${sumTxt(g.paid)}</b></span>` : ""}</div></td></tr>`
+        + (op ? g.l.map(row).join("") : ""); }).join("");
+  } else {
+    const shown = rows.slice(0, 400); more = rows.length - shown.length;
+    body = shown.map(row).join("");
+  }
+  const bar = !canGroup ? "" : `<div class="dqgbar"><span class="muted">${grouped ? `${gWho} bo'yicha · ${gN} ta — ismni bosing, mijozlari ochiladi${dqGOpen.size ? ` · <a class="link" id="dqGClose" style="padding:0;min-height:0;display:inline">hammasini yopish</a>` : ""}` : "Hamma mijozlar ro'yxati"}</span><span class="sp"></span>
+    <button class="btn ghost sm" id="dqFlat" type="button">${grouped ? "📋 Mijozlar jadvali" : `👥 ${gWho} bo'yicha`}</button></div>`;
+  box.innerHTML = `<div class="stats dqstats">${cards}</div>${vdSeg}
+    <div class="card tablecard">${bar}<div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Manba</th><th>${showAg ? "Agent" : "Javobgar"}</th><th>Holati</th><th title="SalesDoc: «Дата отгрузки»">Yuk chiqqan</th><th title="SalesDoc: «Срок оплаты»">To'lov muddati</th><th class="num">Boshlang'ich qarz</th><th class="num">Uchirildi</th><th class="num">Uchdi</th><th class="num">Qoldi</th><th class="num">${per}</th><th>Beriladigan sana</th><th>Izoh</th></tr></thead><tbody>
+      ${body || `<tr class="empty"><td colspan="13">${DQ.clients.length ? "Filtrga mos qarz yo'q" : "Qarz yo'q"}</td></tr>`}
+    </tbody></table></div>${more > 0 ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${more} ta — qidiruv yoki filtr bilan toping.</div>` : ""}${dqClosedHint()}</div>`;
+  box.querySelectorAll("tr.dqg").forEach(tr => tr.onclick = () => { const k = tr.dataset.g; if (dqGOpen.has(k)) dqGOpen.delete(k); else dqGOpen.add(k); renderDq(); });
+  if ($("dqFlat")) $("dqFlat").onclick = () => { dqFlat = !dqFlat; renderDq(); };
+  if ($("dqGClose")) $("dqGClose").onclick = () => { dqGOpen.clear(); renderDq(); };
   box.querySelectorAll("[data-dq]").forEach(tr => tr.onclick = () => openDq(DQ.clients[+tr.dataset.dq]));
   box.querySelectorAll("[data-vs]").forEach(b => b.onclick = () => { dqVdSub = b.dataset.vs; renderDq(); });
   box.querySelectorAll("[data-cf]").forEach(el => el.onclick = () => { const k = el.dataset.cf; dqCard = k === "all" || dqCard === k ? "" : k; dqVdSub = ""; renderDq(); });
