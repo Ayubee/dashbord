@@ -4558,7 +4558,8 @@ def _lk_get(f, path, timeout=90):
 
 
 def firm_rows(f, all_orders=False):
-    """[(kalit, valyuta, yuk sanasi, qolgan qarz, agent)] — ochiq qarzli buyurtmalar (all_orders — hammasi, qarzsizlari ham)."""
+    """[(kalit, valyuta, yuk sanasi, qolgan qarz, agent, buyurtma summasi, mijoz nomi)] — ochiq qarzli buyurtmalar
+    (all_orders — hammasi, qarzsizlari ham)."""
     out = []
     if FIRMS[f]["kind"] == "salesdoc":
         raw = _firm_sd_get(f, SD_DEBT_PATH.format(st=1 if all_orders else 2), "qarzlar ro'yxatini", timeout=300)
@@ -4575,7 +4576,8 @@ def firm_rows(f, all_orders=False):
             debt = -dolg if dolg < -0.005 else 0.0
             if debt > 0.005 or all_orders:
                 out.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10], debt,
-                            " ".join(str(r.get("agent") or "").split())))
+                            " ".join(str(r.get("agent") or "").split()), abs(_sd_num(r.get("summa"))),
+                            " ".join(str(r.get("client") or "").split())))
         return out
     path, n = "sales/order/?exclude_cancelled=True&status=3&page_size=500", 0     # status 3 — yetkazilgan
     while path and n < 400:
@@ -4590,8 +4592,9 @@ def firm_rows(f, all_orders=False):
             cl, cur, u = o.get("client"), o.get("currency"), o.get("user")
             cur = (cur.get("name") if isinstance(cur, dict) else cur) or ""
             ag = " ".join(f"{u.get('first_name') or ''} {u.get('second_name') or ''}".split()) if isinstance(u, dict) else ""
-            out.append((dq_fkey(cl.get("name") if isinstance(cl, dict) else ""),
-                        "usd" if re.search(r"usd|dollar|\$", str(cur), re.I) else "uzs", str(o.get("created_date") or "")[:10], bal, ag))
+            nm = " ".join(str(cl.get("name") or "").split()) if isinstance(cl, dict) else ""
+            out.append((dq_fkey(nm), "usd" if re.search(r"usd|dollar|\$", str(cur), re.I) else "uzs",
+                        str(o.get("created_date") or "")[:10], bal, ag, max(_sd_num(o.get("total_price")), bal), nm))
         nx = j.get("next")
         if nx:
             u = urlsplit(str(nx))
@@ -4609,6 +4612,21 @@ def _firm_group(rows):
     return g
 
 
+def _firm_open_meta(rows):
+    """Ochiq buyurtmalar: {(kalit, valyuta, sana): {summa, mijoz, agent}} — bugun chiqqan yangi yuklar uchun."""
+    out = {}
+    for r in rows:
+        if r[3] > 0.005:
+            x = out.setdefault(r[:3], {"summa": 0.0, "client": r[6], "agent": r[4], "tel": ""})
+            x["summa"] += r[5]
+    return out
+
+
+def firm_open_meta(f):
+    hit = FIRM_CACHE.get(f)
+    return hit[2] if hit and len(hit) > 2 else {}
+
+
 def firm_open(f, max_age=0):
     """{(kalit, valyuta, yuk sanasi): qolgan qarz} — hozirgi holat. Olib bo'lmasa — oxirgi olingani yoki None."""
     hit, st = FIRM_CACHE.get(f), FIRM_STATE[f]
@@ -4617,11 +4635,12 @@ def firm_open(f, max_age=0):
     if time.time() - st["fail_at"] < 120:
         return hit[1] if hit else None
     try:
-        g = _firm_group(firm_rows(f))
+        rows = firm_rows(f)
+        g = _firm_group(rows)
     except SalesDocError as e:
         st.update(error=f"{now_local().strftime('%d.%m %H:%M')} · {e}", fail_at=time.time())
         return hit[1] if hit else None
-    FIRM_CACHE[f] = (time.time(), g)
+    FIRM_CACHE[f] = (time.time(), g, _firm_open_meta(rows))
     st.update(error=None, ok_at=fmt_time(now_local()))
     return g
 
@@ -4636,9 +4655,16 @@ def firm_known(f):
 DQ_MATCH_DAYS = 7      # «Qo'lda» qator: shu nomli, shu valyutadagi va yuk sanasi ±7 kun ichidagi buyurtma qidiriladi
 
 
-def orders_save(f, keys):
-    """f tizimidagi hamma buyurtmalar (yopilganlari ham): [(mijoz kaliti, valyuta, yuk sanasi)]."""
-    keys = sorted({(k, cur, od) for k, cur, od in keys if k and od})
+def orders_save(f, rows):
+    """f tizimidagi hamma buyurtmalar (yopilganlari ham): [(mijoz kaliti, valyuta, yuk sanasi, summa, mijoz, agent)],
+    kalit + valyuta + sana bo'yicha jamlangan."""
+    g = {}
+    for k, cur, od, sm, nm, ag in rows:
+        if k and od:
+            x = g.setdefault((k, cur, od), [k, cur, od, 0.0, nm, ag])
+            x[3] = round(x[3] + (sm or 0.0), 2)
+            x[5] = x[5] or ag
+    keys = sorted(g.values())
     with db.lock:
         db.conn.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (f"orders:{f}", json.dumps(keys, ensure_ascii=False)))
         db.conn.commit()
@@ -4651,15 +4677,26 @@ def orders_index(f):
     except ValueError:
         keys = []
     out = {}
-    for k, cur, od in keys:
-        out.setdefault((k, cur), []).append(od)
+    for x in keys:
+        out.setdefault((x[0], x[1]), []).append(x[2])
     return out
+
+
+def orders_all(f):
+    """{(mijoz kaliti, valyuta, yuk sanasi): {summa, mijoz, agent}} — hamma buyurtmalar (kunlik ro'yxatdan)."""
+    try:
+        keys = json.loads(dq_info().get(f"orders:{f}") or "[]")
+    except ValueError:
+        keys = []
+    return {(x[0], x[1], x[2]): {"summa": x[3], "client": x[4], "agent": x[5], "tel": ""} for x in keys if len(x) >= 6}
 
 
 def sd_orders_refresh():
     """Asosiy SalesDoc'dagi hamma buyurtmalar (og'ir so'rov — kuniga bir marta)."""
     rows = _sd_debt_rows(1, timeout=300)
-    orders_save("salesdoc", [(dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]) for r in rows])
+    orders_save("salesdoc", [(dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10],
+                              abs(_sd_num(r.get("summa"))), " ".join(str(r.get("client") or "").split()),
+                              " ".join(str(r.get("agent") or "").split())) for r in rows])
     return len(rows)
 
 
@@ -4688,10 +4725,10 @@ def firm_snapshot(f, day=None):
     rows = firm_rows(f, all_orders=True)
     keys = sorted({r[0] for r in rows if r[0]})
     g = _firm_group(rows)
-    orders_save(f, [r[:3] for r in rows])
+    orders_save(f, [(r[0], r[1], r[2], r[5], r[6], r[4]) for r in rows])
     # mijoz agenti: qarzi bor eng so'nggi buyurtmadagi agent (qarzi yo'q bo'lsa — eng so'nggi buyurtmadagi)
     ags = {}
-    for k, cur, od, d, ag in sorted(rows, key=lambda r: (r[3] > 0.005, r[2])):
+    for k, cur, od, d, ag, *_ in sorted(rows, key=lambda r: (r[3] > 0.005, r[2])):
         if k and ag:
             ags[k] = ag
     with db.lock:
@@ -4708,7 +4745,7 @@ def firm_snapshot(f, day=None):
             c.execute("DELETE FROM sd_firm_snap WHERE date<?", (old,))
             c.execute("DELETE FROM sd_firm_days WHERE date<?", (old,))
         c.commit()
-    FIRM_CACHE[f] = (time.time(), g)
+    FIRM_CACHE[f] = (time.time(), g, _firm_open_meta(rows))
     FIRM_STATE[f].update(error=None, ok_at=fmt_time(now_local()), fail_at=0)
     return len(keys), len(g)
 
@@ -4721,6 +4758,14 @@ def _firm_snap(f, day):
 SD_ORDERS_STATE = {"try_at": 0, "day": ""}
 
 
+def _orders_new_fmt(v):
+    try:
+        x = json.loads(v or "[]")
+    except ValueError:
+        return False
+    return not x or len(x[0]) >= 6
+
+
 def firm_tick():
     """Har kuni 00:05 dan keyin Garnier/Linko kun boshi nusxasi (xato bo'lsa 5 daqiqadan keyin qayta)."""
     now = now_local()
@@ -4728,7 +4773,8 @@ def firm_tick():
     info = dq_info()
     st = SD_ORDERS_STATE
     if sd_cfg()["username"] and time.time() - st["try_at"] > 1800 and \
-            ("orders:salesdoc" not in info or (st["day"] != day and (now.hour, now.minute) >= SD_DEBT_SNAP_AT)):
+            ("orders:salesdoc" not in info or not _orders_new_fmt(info["orders:salesdoc"])
+             or (st["day"] != day and (now.hour, now.minute) >= SD_DEBT_SNAP_AT)):
         st["try_at"] = time.time()
         try:
             n = sd_orders_refresh()
@@ -4738,7 +4784,8 @@ def firm_tick():
             print(f"[qarzdorlik] SalesDoc buyurtmalar ro'yxati: {e}", flush=True)
     for f in FIRMS:          # yangilangan versiyada hali agentlar olinmagan bo'lsa — darhol (kunlik nusxani kutmay)
         st = FIRM_STATE[f]
-        if firm_on(f) and f"firm_agents:{f}" not in info and time.time() - st["try_at"] > 300:
+        if firm_on(f) and (f"firm_agents:{f}" not in info or not _orders_new_fmt(info.get(f"orders:{f}"))) \
+                and time.time() - st["try_at"] > 300:
             st["try_at"] = time.time()
             try:
                 firm_snapshot(f)
@@ -4958,8 +5005,71 @@ def sd_paid_report(d1, d2, live_age=0):
                 c["sync"], c["sync_src"] = True, sysn
                 break
     fagents = {f: firm_agents(f) for f in fsync}
+    # Excel'dan keyingi yangi yuklar (yuk sanasi Excel kunidan keyin): boshlang'ich qarz — buyurtma summasi,
+    # qoldi — o'sha tizimdagi hozirgi qoldiq. Davr ichida chiqqan yuk davr boshida to'liq summa bilan hisoblanadi.
+    nsys = []
+    if sd_cfg()["username"]:
+        live = {}
+        if d2 >= today:
+            for r in e_rows.values():
+                x = live.setdefault((dq_fkey(r["client"]), r["currency"], r.get("odate") or ""),
+                                    {"summa": 0.0, "client": r["client"], "agent": r.get("agent") or "", "tel": r.get("tel") or ""})
+                x["summa"] += abs(float(r.get("summa") or 0))
+        srk = {}
+        for r in e_rows.values():
+            sr, kk = r.get("srok") or "", (dq_fkey(r["client"]), r["currency"], r.get("odate") or "")
+            if sr:
+                srk[kk] = min(srk.get(kk) or sr, sr)
+        nsys.append(("salesdoc", orders_all("salesdoc"), live, _sd_by_okey(e_rows),
+                     None if s_rows is None else _sd_by_okey(s_rows), srk))
+    for f, (known, _, s, e_raw, s_raw) in fsync.items():
+        nsys.append((f, orders_all(f), firm_open_meta(f) if d2 >= today else {}, e_raw, None if s is None else s_raw, {}))
+    cidx, newl = {}, {}
     for k, c in clients.items():
-        if k in qmatch:                         # «Qo'lda» — topilgan buyurtmalar qoldig'i bo'yicha
+        cidx.setdefault((c["source"], dq_fkey(c["client"]), c["currency"]), k)
+    for sysn, allo, live, e_map, s_map, srk in nsys:
+        keys = dict(allo)
+        for kk, v in live.items():
+            if kk not in keys or v["summa"] > keys[kk]["summa"]:
+                keys[kk] = {**keys.get(kk, {}), **v}
+        for (fk, cur, od), v in keys.items():
+            summa = float(v.get("summa") or 0)
+            if not od or od <= xl_day or od > d2 or summa <= 0.005:
+                continue
+            left = min(e_map.get((fk, cur, od), 0.0), summa)
+            start = summa if (s_map is None or od >= d1) else left if s_map == "left" else \
+                min(s_map.get((fk, cur, od), 0.0), summa)
+            start = max(start, left)
+            k = cidx.get((sysn, fk, cur))
+            if k is None:
+                ck = dq_ckey(v.get("client"))
+                k = (ck, cur, sysn)
+                cidx[(sysn, fk, cur)] = k
+                if k not in clients:
+                    m = meta.get(ck) or {}
+                    fa = v.get("agent") or ""
+                    ag, jav = dq_agent_of(m, fa), dq_eff_jav(m, fa)
+                    clients[k] = {"ckey": ck, "client": v.get("client") or ck, "currency": cur, "source": sysn,
+                                  "tel": v.get("tel") or "", "agent": ag, "agent0": fa, "javobgar": jav or DQ_NONE,
+                                  "holat": m.get("holat") or "", "promise": m.get("promise") or "", "comment": m.get("comment") or "",
+                                  "staff": dq_is_staff(v.get("client"), jav, ag), "base": 0.0, "start": 0.0, "left": 0.0,
+                                  "orders": 0, "odates": [], "odates_all": [], "srok": "", "sync": sysn in FIRMS,
+                                  "sync_src": "", "only_new": True}
+            n = newl.setdefault(k, {"base": 0.0, "start": 0.0, "left": 0.0, "n": 0, "od": [], "odo": [], "srok": ""})
+            n["base"] += summa
+            n["start"] += start
+            n["left"] += left
+            n["n"] += 1
+            n["odo"].append(od)
+            if left > 0.005:
+                n["od"].append(od)
+                sr = srk.get((fk, cur, od), "")
+                if sr and (not n["srok"] or sr < n["srok"]):
+                    n["srok"] = sr
+    for k, c in clients.items():
+        if c.pop("only_new", False):
+            pass
+        elif k in qmatch:                         # «Qo'lda» — topilgan buyurtmalar qoldig'i bo'yicha
             sysn, cand, e_map, s_map = qmatch[k]
             c["left"] = min(sum(e_map.get(x, 0.0) for x in cand), c["base"])
             c["start"] = c["base"] if s_map is None else c["left"] if s_map == "left" else \
@@ -4987,6 +5097,17 @@ def sd_paid_report(d1, d2, live_age=0):
             pl = pays.get(k, [])
             c["start"] = max(c["base"] - sum(a for d, a in pl if d < d1), 0.0)
             c["left"] = max(c["base"] - sum(a for d, a in pl if d <= d2), 0.0)
+        n = newl.get(k)
+        c["new_base"] = round(n["base"], 2) if n else 0.0
+        if n:
+            c["base"] += n["base"]
+            c["start"] += n["start"]
+            c["left"] += n["left"]
+            c["orders"] += n["n"]
+            c["odates"] += n["od"]
+            c["odates_all"] += n["odo"]
+            if n["srok"] and (not c["srok"] or n["srok"] < c["srok"]):
+                c["srok"] = n["srok"]
         c["paid"] = max(c["start"] - c["left"], 0.0)
         c["total"] = max(c["base"] - c["left"], 0.0)
         od = sorted(x for x in c.pop("odates") if x)
@@ -5065,7 +5186,7 @@ def sd_paid_xlsx(rep, vadalar=None):
         ["Boshlang'ich holat (Excel)", *[rep["base_label"] for _ in curs]],
         ["Davr", *[per for _ in curs]],
         ["Hisob vaqti", *[f"{_sd_dt(rep['start_at'])} → {_sd_dt(rep['end_at'])}" for _ in curs]],
-        ["Boshlang'ich qarzdorlik (Excel)", *[S[c]["base"] for c in curs]],
+        ["Boshlang'ich qarzdorlik (Excel + keyingi yangi yuklar)", *[S[c]["base"] for c in curs]],
         ["Davrda uchirildi", *[S[c]["paid"] for c in curs]],
         ["Davrda uchdi, % (boshlang'ich qarzdan)", *[pc(S[c]["paid"], S[c]["base"]) for c in curs]],
         ["Jami uchirildi (Excel'dan beri)", *[S[c]["total"] for c in curs]],
@@ -5752,7 +5873,9 @@ def dq_import(raw, xl_day, label, by, update=False):
         ck = dq_ckey(r.get("client"))
         sd_names.add(ck)
         all_keys.add((ck, _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]))
-        sd_all.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]))
+        sd_all.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10],
+                       abs(_sd_num(r.get("summa"))), " ".join(str(r.get("client") or "").split()),
+                       " ".join(str(r.get("agent") or "").split())))
     orders_save("salesdoc", sd_all)
     base, meta, stat, odd = {}, {}, {}, []
     for r in rows:

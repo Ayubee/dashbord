@@ -2672,7 +2672,7 @@ function renderDq(){
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
         <td class="dqd">${dqOdate(c)}</td><td class="dqd">${dqSrok(c)}</td>
-        <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}</td>
+        <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}${c.new_base > 0.005 ? `<small class="muted" title="Excel kunidan keyin chiqqan yuklar (SalesDoc / Garnier / Linko'dan)">shundan yangi yuk ${mny(c.new_base, c.currency)}</small>` : ""}</td>
         <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>${cv(c, c.total)}` : zero(c.currency)}</td>
         <td class="num">${c.total > 0.005 ? dqPc(c.total, c.base) : '<span class="muted">0%</span>'}</td>
         <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) + cv(c, c.left) : mny(0, c.currency) + " ✓"}</td>
