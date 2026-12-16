@@ -2512,7 +2512,9 @@ let dqHide = new Set();
 try{ dqHide = new Set(JSON.parse(localStorage.getItem("dq-hide") || "[]").filter(k => DQ_COL_N[k] && k !== "client" && k !== "left")); }catch(e){}
 function dqHideApply(){
   let st = $("dqHideCss"); if (!st){ st = document.createElement("style"); st.id = "dqHideCss"; document.head.appendChild(st); }
-  st.textContent = [...dqHide].map(k => `#dqBody .tablewrap tr>:nth-child(${DQ_COL_N[k]}):not([colspan])`).join(",") + (dqHide.size ? "{display:none}" : "");
+  // ustun yashirilsa jadval butun kenglikka cho'zilmaydi — qolgan ustunlar yonma-yon turadi
+  st.textContent = !dqHide.size ? "" : [...dqHide].map(k => `#dqBody .tablewrap tr>:nth-child(${DQ_COL_N[k]}):not([colspan])`).join(",") + "{display:none}"
+    + "#dqBody .tablewrap table{width:auto;min-width:min(560px,100%)} @media (min-width:761px){ #dqBody .tablewrap td.dqcl{min-width:200px} }";
   $("dqCmBtn").innerHTML = `👁 Ustunlar${dqHide.size ? `<span class="fmn">−${dqHide.size}</span>` : ""}`;
 }
 function renderCm(){
