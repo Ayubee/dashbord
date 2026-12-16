@@ -2567,10 +2567,12 @@ const DQ_CARDS = [
   ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqVdKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
   ["paid", () => `${dqPer()} berilgan pullar`, "green", c => c.paid > 0.005],
   ["closed", () => "Qarzi yopilganlar", "green", c => !dqOpen(c)],
+  ["tom", () => "Ertaga kutilayotgan", "yel", c => { const v = vdOf(c); return !!v && v.sana === addDays(localToday(), 1) && dqOpen(c); }],
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan», eng eski to'lanmagan yuk chiqqaniga ${DQ_LATE} kundan ko'p bo'lgan`,
   fresh: `Holati «Unadigan», yuk chiqqaniga ${DQ_LATE} kun to'lmagan (yoki sana yo'q)`, vd: "Va'da yoki «Beriladigan sana» bugun. Aytgan kunida bermaganlar (sana o'tgan, qarz hali bor) ham bugungiga qo'shiladi",
-  paid: "Tanlangan davrda uchirilgan (to'langan) summa", closed: "Qarzi to'liq uchirilgan (qoldi 0) mijozlar — summa: ular uchirgan pul. Boshqa kartochkalarda ular ko'rinmaydi"};
+  paid: "Tanlangan davrda uchirilgan (to'langan) summa", tom: "Va'da yoki «Beriladigan sana» ertaga bo'lgan mijozlar — ertaga keladigan pul",
+  closed: "Qarzi to'liq uchirilgan (qoldi 0) mijozlar — summa: ular uchirgan pul. Boshqa kartochkalarda ular ko'rinmaydi"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
 function dqRows(withCard = true){
   if (!DQ) return [];
@@ -2645,7 +2647,7 @@ function renderDq(){
   };
   // ustunma-ustun to'ldiriladi: Umumiy (2 qator balandlikda) | do'konlar/hodimlar | unmaydigan/unadigan |
   // 15 kundan o'tgan/o'tmagan | bugun beriladigan/berilgan | yopilganlar
-  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed"];
+  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed", "tom"];
   const cards = `<div class="stats dqstats dqcols">${DQ_ORDER.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`;
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
@@ -2691,7 +2693,7 @@ function renderDq(){
         if (curs.every(x => !(v[x] > 0.005))) sl[0] = am(0, curs[0]);
         return sl.join("") + conv; };
       return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="gn"><span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="gc">${g.n.size || g.l.length} ta mijoz</span></span>
-        <span class="gl"><span class="glb">Qoldi</span>${col(g.left)}</span>${vdAdmin ? `<button type="button" class="gpr gmv" data-mv="${esc(g.k)}" title="Shu ${dqBy === "agent" ? "agentning" : "javobgarning"} hamma mijozlarini boshqasiga o'tkazish">✎ O'tkazish</button>` : ""}<button type="button" class="gpr gpd" data-pr="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini chop etish yoki PDF qilib saqlash">🖨 PDF</button></div></td></tr>`
+        <span class="gl"><span class="glb">Qoldi</span>${col(g.left)}</span>${vdAdmin ? `<button type="button" class="gpr gmv" data-mv="${esc(g.k)}" title="Shu ${dqBy === "agent" ? "agentning" : "javobgarning"} hamma mijozlarini boshqasiga o'tkazish">✎ O'tkazish</button>` : ""}<button type="button" class="gpr gxl" data-xl="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini Excel (.xlsx) qilib yuklab olish">⬇ Excel</button><button type="button" class="gpr gpd" data-pr="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini chop etish yoki PDF qilib saqlash">🖨 PDF</button></div></td></tr>`
         + (op ? g.l.map(row).join("") : ""); }).join("");
   } else {
     const shown = rows.slice(0, 400); more = rows.length - shown.length;
@@ -2705,6 +2707,7 @@ function renderDq(){
     </tbody></table></div>${more > 0 ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${more} ta — qidiruv yoki filtr bilan toping.</div>` : ""}</div>`;
   box.querySelectorAll("tr.dqg").forEach(tr => tr.onclick = () => { const k = tr.dataset.g; if (dqGOpen.has(k)) dqGOpen.delete(k); else dqGOpen.add(k); renderDq(); });
   box.querySelectorAll("[data-mv]").forEach(b => b.onclick = e => { e.stopPropagation(); dqMvOpen(b.dataset.mv); });
+  box.querySelectorAll("[data-xl]").forEach(b => b.onclick = e => { e.stopPropagation(); const g = dqPrG.get(b.dataset.xl); if (g) dqXlsx(g, b); });
   box.querySelectorAll("[data-pr]").forEach(b => b.onclick = e => { e.stopPropagation(); const g = dqPrG.get(b.dataset.pr); if (g) dqPrint(g); });
   box.querySelectorAll("th[data-sk]").forEach(th => th.onclick = () => dqSortClick(th.dataset.sk));
   dqHeadPin(); dqGW();
@@ -2752,24 +2755,50 @@ function dqGW(){
   if (t) $("dqBody").style.setProperty("--dqgw", Math.min(w.clientWidth, t.offsetWidth) + "px");
 }
 addEventListener("resize", () => { if (view === "dq") dqGW(); });
+// guruh jadvali ustunlari: [kalit, sarlavha, PDF katagi, jami kaliti, Excel turi, Excel qiymati, Excel kengligi]
+function dqGCols(ag, per){
+  const amt = k => c => c[k] || 0;
+  return [
+    ["client", "Mijoz", c => `<b>${esc(c.client)}</b>${c.tel ? `<div class="m">${esc(c.tel)}</div>` : ""}`, "", "s", c => c.client, 34],
+    ["tel", "Telefon", null, "", "s", c => c.tel || "", 16],
+    ["src", "Manba", c => esc(SRC_N[c.source] || c.source), "", "s", c => SRC_N[c.source] || c.source, 11],
+    ["who", ag ? "Agent" : "Javobgar", c => esc(ag ? (c.agent || "—") : (c.javobgar.startsWith("—") ? "—" : c.javobgar)), "", "s", c => ag ? (c.agent || "") : (c.javobgar.startsWith("—") ? "" : c.javobgar), 22],
+    ["holat", "Holati", c => esc(c.holat || "—"), "", "s", c => c.holat || "", 13],
+    ["odate", "Yuk chiqqan", c => c.odate ? ddmm(c.odate) : "—", "", "d", c => c.odate || "", 12],
+    ["srok", "To'lov muddati", c => c.srok ? ddmm(c.srok) : "—", "", "d", c => c.srok || "", 13],
+    ["cur", "Valyuta", null, "", "s", c => c.currency === "usd" ? "$" : "so'm", 8],
+    ["base", "Boshlang'ich qarz", c => mny(c.base, c.currency), "base", "u", amt("base"), 17],
+    ["total", "Uchirildi", c => mny(c.total, c.currency), "total", "u", amt("total"), 15],
+    ["pct", "Uchdi", c => c.total > 0.005 ? dqPc(c.total, c.base) : "0%", "", "s", c => c.total > 0.005 ? dqPc(c.total, c.base) : "0%", 8],
+    ["left", "Qoldi", c => `<b>${mny(c.left, c.currency)}</b>`, "left", "u", amt("left"), 17],
+    ["paid", per, c => c.paid > 0.005 ? mny(c.paid, c.currency) : "—", "paid", "u", amt("paid"), 15],
+    ["promise", "Beriladigan sana", c => c.promise ? ddmm(c.promise) : "—", "", "d", c => c.promise || "", 14],
+    ["comment", "Izoh", c => esc(c.comment), "", "s", c => c.comment || "", 60],
+  ].filter(x => !dqHide.has(x[0] === "tel" ? "client" : x[0] === "cur" ? "__" : x[0]));
+}
+const dqGWho = g => g.k.startsWith("—") ? (dqBy === "agent" ? "Agent ko'rsatilmagan" : "Javobgar belgilanmagan") : g.k;
+// bitta javobgar/agent mijozlari — Excel (.xlsx), PDF bilan bir xil: joriy filtr, saralash, yashirilgan ustunlar
+async function dqXlsx(g, btn){
+  const ag = dqBy === "jav", C = dqGCols(ag, dqPer()), cl = g.l, who = dqGWho(g), d = dqOn || localToday();
+  const rows = cl.map(c => C.map(x => x[5](c)));
+  const curs = ["uzs", "usd"].filter(x => cl.some(c => c.currency === x));
+  const foot = curs.map(x => C.map((col, i) => i === 0 ? `Jami (${x === "usd" ? "$" : "so'm"}) — ${cl.filter(c => c.currency === x).length} ta`
+    : col[0] === "cur" ? (x === "usd" ? "$" : "so'm") : col[3] ? cl.filter(c => c.currency === x).reduce((a, c) => a + (c[col[3]] || 0), 0) : ""));
+  if (btn) btn.disabled = true;
+  try{
+    const r = await api("/api/dq/group.xlsx", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name: who, cols: C.map(x => [x[1], x[4], x[6]]), rows, foot})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Xato " + r.status);
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = `qarzdorlik_${who.replace(/[\\/:*?"<>|]+/g, "_")}_${ddmm(d)}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }catch(e){ if (e.message !== "auth") toast(e.message); }
+  finally{ if (btn) btn.disabled = false; }
+}
 function dqPrint(g){
-  const ag = dqBy === "jav", who = g.k.startsWith("—") ? (dqBy === "agent" ? "Agent ko'rsatilmagan" : "Javobgar belgilanmagan") : g.k;
+  const ag = dqBy === "jav", who = dqGWho(g);
   const per = dqPer(), d = dqOn || localToday(), cl = g.l;
-  const C = [
-    ["client", "Mijoz", c => `<b>${esc(c.client)}</b>${c.tel ? `<div class="m">${esc(c.tel)}</div>` : ""}`],
-    ["src", "Manba", c => esc(SRC_N[c.source] || c.source)],
-    ["who", ag ? "Agent" : "Javobgar", c => esc(ag ? (c.agent || "—") : (c.javobgar.startsWith("—") ? "—" : c.javobgar))],
-    ["holat", "Holati", c => esc(c.holat || "—")],
-    ["odate", "Yuk chiqqan", c => c.odate ? ddmm(c.odate) : "—"],
-    ["srok", "To'lov muddati", c => c.srok ? ddmm(c.srok) : "—"],
-    ["base", "Boshlang'ich qarz", c => mny(c.base, c.currency), "base"],
-    ["total", "Uchirildi", c => mny(c.total, c.currency), "total"],
-    ["pct", "Uchdi", c => c.total > 0.005 ? dqPc(c.total, c.base) : "0%"],
-    ["left", "Qoldi", c => `<b>${mny(c.left, c.currency)}</b>`, "left"],
-    ["paid", per, c => c.paid > 0.005 ? mny(c.paid, c.currency) : "—", "paid"],
-    ["promise", "Beriladigan sana", c => c.promise ? ddmm(c.promise) : "—"],
-    ["comment", "Izoh", c => esc(c.comment)],
-  ].filter(x => !dqHide.has(x[0]));
+  const C = dqGCols(ag, per).filter(x => x[2]);
   const T = {uzs: {}, usd: {}};
   cl.forEach(c => C.forEach(x => { if (x[3]) T[c.currency][x[3]] = (T[c.currency][x[3]] || 0) + (c[x[3]] || 0); }));
   const curs = ["uzs", "usd"].filter(x => cl.some(c => c.currency === x));

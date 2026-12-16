@@ -4860,6 +4860,31 @@ def dq_reassign(b, by):
     return 200, {"ok": True, "n": len(cks), "to": dst}
 
 
+def dq_group_xlsx(b):
+    """Bitta javobgar/agent mijozlari — Excel. Jadval sahifada (joriy filtr, saralash, yashirilgan ustunlar bilan)
+    tuziladi; server faqat .xlsx qilib beradi."""
+    cols, rows, foot = b.get("cols"), b.get("rows"), b.get("foot") or []
+    if not isinstance(cols, list) or not isinstance(rows, list) or not isinstance(foot, list) \
+            or not 0 < len(cols) <= 30 or len(rows) > 20000 or len(foot) > 10:
+        return None
+    cc = []
+    for c in cols:
+        if not (isinstance(c, list) and len(c) == 3 and c[1] in ("s", "n", "m", "u", "d")):
+            return None
+        cc.append((str(c[0])[:60], c[1], max(4, min(int(c[2] or 12), 80))))
+
+    def clean(r):
+        if not isinstance(r, list):
+            return None
+        return [v if isinstance(v, (int, float)) and not isinstance(v, bool) else ("" if v is None else str(v)[:2000])
+                for v in r[:len(cc)]]
+    rr, ff = [clean(r) for r in rows], [clean(r) for r in foot]
+    if any(r is None for r in rr + ff):
+        return None
+    name = " ".join(str(b.get("name") or "Qarzdorlik").split())[:31]
+    return xlsx_bytes([(name, cc, rr, ff)])
+
+
 def dq_meta_save(b, by):
     ck = dq_ckey(b.get("ckey") or b.get("client"))
     if not ck:
@@ -7545,6 +7570,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_admin(me):
                     return self.send(403, {"error": "To'lov va'dasini faqat admin belgilaydi"})
                 return self.send(*vd_save(body, me))
+            if p == "/api/dq/group.xlsx":
+                data = dq_group_xlsx(body)
+                if data is None:
+                    return self.send(400, {"error": "Jadval noto'g'ri"})
+                return self.send(200, data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                 {"Content-Disposition": 'attachment; filename="qarzdorlik.xlsx"', "Cache-Control": "no-store"})
             if p == "/api/dq/reassign":
                 if not is_admin(me):
                     return self.send(403, {"error": "Mijozlarni boshqa javobgar/agentga faqat admin o'tkazadi"})
