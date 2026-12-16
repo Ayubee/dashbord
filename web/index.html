@@ -2326,7 +2326,7 @@ function renderFm(){
   if ($("dqFmClr")) $("dqFmClr").onclick = () => { list.forEach(([id]) => $(id).value = ""); dqFmSec = ""; renderDq(); };
 }
 const dqFmClose = () => { $("dqFmPop").hidden = true; dqFmSec = ""; };
-$("dqFmBtn").onclick = () => { const p = $("dqFmPop"); if (p.hidden){ p.hidden = false; renderFm(); } else dqFmClose(); };
+$("dqFmBtn").onclick = () => { const p = $("dqFmPop"); if (p.hidden){ p.hidden = false; renderFm(); popFit(p); } else dqFmClose(); };
 $("dqFmPop").addEventListener("click", e => e.stopPropagation());
 document.addEventListener("click", e => { if (!$("dqFmPop").hidden && !$("dqFm").contains(e.target)) dqFmClose(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("dqFmPop").hidden) dqFmClose(); });
@@ -2523,7 +2523,14 @@ function renderCm(){
   if ($("dqCmAll")) $("dqCmAll").onclick = () => { dqHide.clear(); dqCmSave(); };
 }
 function dqCmSave(){ try{ localStorage.setItem("dq-hide", JSON.stringify([...dqHide])); }catch(e){} dqHideApply(); renderCm(); }
-$("dqCmBtn").onclick = () => { const p = $("dqCmPop"); p.hidden = !p.hidden; if (!p.hidden) renderCm(); };
+// ochiladigan menyu ekran chetidan chiqib ketmasin (aks holda sahifa yonga suriladi)
+function popFit(p){
+  p.style.left = "0px"; p.style.right = "auto";
+  const r = p.getBoundingClientRect(), W = document.documentElement.clientWidth, over = r.right - (W - 8);
+  if (over > 0) p.style.left = Math.round(-Math.min(over, r.left - 8)) + "px";
+}
+addEventListener("resize", () => { for (const id of ["dqCmPop", "dqFmPop"]) if ($(id) && !$(id).hidden) popFit($(id)); });
+$("dqCmBtn").onclick = () => { const p = $("dqCmPop"); p.hidden = !p.hidden; if (!p.hidden){ renderCm(); popFit(p); } };
 $("dqCmPop").addEventListener("click", e => e.stopPropagation());
 document.addEventListener("click", e => { if (!$("dqCmPop").hidden && !$("dqCm").contains(e.target)) $("dqCmPop").hidden = true; });
 document.addEventListener("keydown", e => { if (e.key === "Escape") $("dqCmPop").hidden = true; });
