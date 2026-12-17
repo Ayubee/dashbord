@@ -802,6 +802,15 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
 @media (max-width:1199px){
   .vdsel{grid-template-columns:1fr 1.6fr 1.1fr}
 }
+/* ko'p mijozni belgilash: sana / izoh bir yo'la */
+.dqck{width:18px;height:18px;margin:0 8px 0 0;vertical-align:-3px;cursor:pointer;flex:none}
+#dqBody tr.dqpick td{background:var(--yel-bg)}
+#dqbPm,#dqbCm{flex-wrap:wrap;max-width:100%;width:fit-content}
+#dqSelBtn.on{background:var(--yel-bg);border-color:var(--yel-ln)}
+.dqselbar{position:sticky;bottom:16px;width:fit-content;margin:12px auto 0;z-index:40;display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;
+  background:var(--modal-bg);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);color:var(--text);border:1px solid var(--line2);border-radius:16px;padding:10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.18);max-width:calc(100vw - 24px);font-size:13.5px}
+.dqselbar b{font-size:15px}
+@media (max-width:760px){ .dqselbar{bottom:8px;width:auto} .dqselbar .btn{flex:1 1 auto} }
 </style>
 </head>
 <body>
@@ -957,10 +966,12 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
         <button class="link" id="dqRefresh">↻ Yangilash</button>
         <button class="btn ghost sm" id="dqImp" type="button" title="Qarzdorlik Excel'ini boshlang'ich holat qilib yuklash">Excel'dan yuklash</button>
         <button class="btn ghost sm" id="dqXls" type="button" title="Kunlik / oylik / yillik uchirilgan qarzlar hisoboti — Excel">↓ Hisobot</button>
+        <button class="btn ghost sm" id="dqSelBtn" type="button" title="Bir nechta mijozni belgilab, hammasiga bir yo'la beriladigan sana / izoh kiritish">☑ Belgilash</button>
         <div class="dqfm" id="dqCm"><button class="btn ghost sm" id="dqCmBtn" type="button" title="Jadvalda qaysi ustunlar ko'rinsin">👁 Ustunlar</button><div class="dqfm-pop dqcm-pop" id="dqCmPop" hidden></div></div>
       </div>
       <div class="banner warn" id="dqErr" hidden></div>
       <div id="dqBody"></div>
+      <div class="dqselbar" id="dqSelBar" hidden></div>
     </div>
 
     <!-- ===== HODIMLAR OYLIGI (faqat admin) ===== -->
@@ -1456,6 +1467,20 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
   </div>
 </form></div>
 <datalist id="dqJavList"></datalist><datalist id="dqAgList"></datalist>
+<div class="modal" id="mDqBulk"><form class="mbox sm" id="dqbForm" autocomplete="off">
+  <div class="mhead"><div><h3 id="dqbTitle">Belgilangan mijozlar</h3><div class="muted" id="dqbSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
+  <div class="field"><span>Beriladigan sana</span>
+    <div class="seg" id="dqbPm"><button type="button" data-pm="keep" class="on">O'zgarmasin</button><button type="button" data-pm="set">Sana qo'yish</button><button type="button" data-pm="clear">O'chirish</button></div>
+    <input type="date" id="dqbProm" style="margin-top:8px" hidden>
+    <div class="muted" id="dqbPromInfo" style="font-size:12.5px;margin-top:4px"></div></div>
+  <div class="field"><span>Izoh</span>
+    <div class="seg" id="dqbCm"><button type="button" data-cm="keep">O'zgarmasin</button><button type="button" data-cm="add" class="on">Qo'shish</button><button type="button" data-cm="set">Almashtirish</button><button type="button" data-cm="clear">O'chirish</button></div>
+    <textarea class="inp" id="dqbCom" rows="3" maxlength="2000" style="resize:vertical;font:inherit;color:inherit;margin-top:8px" placeholder="Hamma belgilangan mijozlarga yoziladi"></textarea>
+    <div class="muted" id="dqbComInfo" style="font-size:12.5px;margin-top:4px"></div></div>
+  <div class="muted" id="dqbList" style="max-height:110px;overflow:auto;font-size:12.5px;line-height:1.5;margin:4px 0 14px"></div>
+  <button class="btn full" type="submit" id="dqbBtn">Saqlash</button>
+  <div class="ferr" id="dqbErr"></div>
+</form></div>
 <div class="modal" id="mDqMv"><form class="mbox sm" id="dqMvForm" autocomplete="off">
   <div class="mhead"><div><h3 id="dqMvTitle"></h3><div class="muted" id="dqMvSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
   <label class="field"><span id="dqMvL">Yangi javobgar</span><input id="dqMvTo" maxlength="100" required></label>
@@ -2426,6 +2451,7 @@ $("qzForm").onsubmit = async ev => {
 var dqOn = "";   // tanlangan o'tgan kun (bo'sh — bugun, jonli)
 let DQ = null, dqSeq = 0, dqCur = null, dqDays = 1, dqCard = "", dqVdSub = "", dqBy = "jav", dqFlat = false;
 const dqGOpen = new Set();   // ochilgan agent/javobgar guruhlari
+let dqSel = null;            // belgilash rejimi: Map(ckey → mijoz nomi); null — rejim o'chiq
 const dqOpen = c => c.left > 0.005;
 // kurs: so'mdagi qarzlarni $da ham ko'rsatish (faqat admin; shu qurilmada saqlanadi)
 let dqKurs = 0, dqUsdOn = false;
@@ -2805,8 +2831,9 @@ function renderDq(){
   if (dqSortK && DQ_SORT[dqSortK]) rows.sort(dqCmp(dqSortK, showAg));
   const per = dqPer(), gWho = dqBy === "agent" ? "Agentlar" : "Javobgarlar";
   const row = c => { const late = c.promise && c.promise < today && c.left > 0.005;
-        return `<tr data-dq="${DQ.clients.indexOf(c)}" style="cursor:pointer" title="Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}">
-        <td class="dqcl"><b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
+        const pk = dqSel && dqSel.has(c.ckey);
+        return `<tr data-dq="${DQ.clients.indexOf(c)}"${pk ? ' class="dqpick"' : ""} style="cursor:pointer" title="${dqSel ? "Bosing — belgilash / belgini olish" : `Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}`}">
+        <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
         <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : c.sync ? (c.source === "qolda" && c.sync_src ? `<span class="pill" title="Excel'da qo'lda edi — ${esc(SRC_N[c.sync_src] || c.sync_src)}'da shu mijozning buyurtmasi topildi, qoldig'i o'sha yerdan">Qo'lda → ${esc(SRC_N[c.sync_src] || c.sync_src)} ⟳</span>` : `<span class="pill" title="${esc(SRC_N[c.source] || c.source)} tizimidan avtomatik">${esc(SRC_N[c.source] || c.source)} ⟳</span>`) : `<span class="pill p-term" title="Qo'lda: uchirilgan summa mijoz oynasida yoziladi">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
@@ -2838,7 +2865,7 @@ function renderDq(){
       const col = v => { const sl = curs.map(x => v[x] > 0.005 ? am(v[x], x) : `<b class="ga c-${x} e"></b>`);
         if (curs.every(x => !(v[x] > 0.005))) sl[0] = am(0, curs[0]);
         return sl.join("") + conv; };
-      return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="gn"><span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="gc">${g.n.size || g.l.length} ta mijoz</span></span>
+      return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="gn">${dqSel ? `<input type="checkbox" class="dqck" data-gsel="${esc(g.k)}" title="Shu guruhdagi hamma mijozlarni belgilash"${g.l.every(c => dqSel.has(c.ckey)) ? " checked" : ""}>` : ""}<span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="gc">${g.n.size || g.l.length} ta mijoz</span></span>
         <span class="gl"><span class="glb">Qoldi</span>${col(g.left)}</span>${vdAdmin ? `<button type="button" class="gpr gmv" data-mv="${esc(g.k)}" title="Shu ${dqBy === "agent" ? "agentning" : "javobgarning"} hamma mijozlarini boshqasiga o'tkazish">✎ O'tkazish</button>` : ""}<button type="button" class="gpr gxl" data-xl="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini Excel (.xlsx) qilib yuklab olish">⬇ Excel</button><button type="button" class="gpr gpd" data-pr="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini chop etish yoki PDF qilib saqlash">🖨 PDF</button></div></td></tr>`
         + (op ? g.l.map(row).join("") : ""); }).join("");
   } else {
@@ -2859,11 +2886,75 @@ function renderDq(){
   dqHeadPin(); dqGW();
   if ($("dqFlat")) $("dqFlat").onchange = () => { dqFlat = $("dqFlat").checked; renderDq(); };
   if ($("dqGClose")) $("dqGClose").onclick = () => { dqGOpen.clear(); renderDq(); };
-  box.querySelectorAll("[data-dq]").forEach(tr => tr.onclick = () => openDq(DQ.clients[+tr.dataset.dq]));
+  box.querySelectorAll("[data-dq]").forEach(tr => tr.onclick = () => { const c = DQ.clients[+tr.dataset.dq];
+    if (!dqSel) return openDq(c);
+    if (dqSel.has(c.ckey)) dqSel.delete(c.ckey); else dqSel.set(c.ckey, c.client);
+    renderDq(); });
+  box.querySelectorAll("[data-gsel]").forEach(i => i.onclick = e => { e.stopPropagation(); const g = dqPrG.get(i.dataset.gsel); if (!g) return;
+    if (g.l.every(c => dqSel.has(c.ckey))) g.l.forEach(c => dqSel.delete(c.ckey)); else g.l.forEach(c => dqSel.set(c.ckey, c.client));
+    renderDq(); });
+  dqSelBar(rows);
   box.querySelectorAll("[data-vs]").forEach(b => b.onclick = () => { dqVdSub = b.dataset.vs; renderDq(); });
   box.querySelectorAll("[data-cf]").forEach(el => el.onclick = () => { const k = el.dataset.cf; dqCard = k === "all" || dqCard === k ? "" : k; dqVdSub = ""; renderDq(); });
 }
 for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).onchange = () => renderDq();
+// --- ko'p mijozni belgilash: hammasiga bir yo'la beriladigan sana va/yoki izoh
+function dqSelBar(rows){
+  const bar = $("dqSelBar"); $("dqSelBtn").classList.toggle("on", !!dqSel);
+  $("dqSelBtn").textContent = dqSel ? "✕ Belgilashni tugatish" : "☑ Belgilash";
+  if (!dqSel){ bar.hidden = true; return; }
+  const vis = [...new Set(rows.map(c => c.ckey))], allOn = vis.length > 0 && vis.every(k => dqSel.has(k));
+  bar.hidden = false;
+  bar.innerHTML = `<span><b>${dqSel.size}</b> ta mijoz belgilandi</span>
+    <button type="button" class="link" id="dqsAll">${allOn ? "Ko'rinayotganlardan belgini olish" : `Ko'rinayotganlarni belgilash (${vis.length})`}</button>
+    ${dqSel.size ? `<button type="button" class="link" id="dqsNone">Tozalash</button>` : ""}
+    <button type="button" class="btn sm" id="dqsGo"${dqSel.size ? "" : " disabled"}>📅 Sana / izoh kiritish</button>`;
+  $("dqsAll").onclick = () => { if (allOn) vis.forEach(k => dqSel.delete(k)); else rows.forEach(c => dqSel.set(c.ckey, c.client)); renderDq(); };
+  if ($("dqsNone")) $("dqsNone").onclick = () => { dqSel.clear(); renderDq(); };
+  $("dqsGo").onclick = dqBulkOpen;
+}
+$("dqSelBtn").onclick = () => { dqSel = dqSel ? null : new Map(); renderDq(); };
+let dqbPm = "keep", dqbCm = "add";
+function dqbMode(){
+  $$("#dqbPm [data-pm]").forEach(b => b.classList.toggle("on", b.dataset.pm === dqbPm));
+  $$("#dqbCm [data-cm]").forEach(b => b.classList.toggle("on", b.dataset.cm === dqbCm));
+  $("dqbProm").hidden = dqbPm !== "set"; $("dqbCom").hidden = !["add", "set"].includes(dqbCm);
+  const n = dqSel ? dqSel.size : 0;
+  $("dqbPromInfo").textContent = dqbPm === "set" ? `${n} ta mijozning beriladigan sanasi shu kunga o'zgaradi` : dqbPm === "clear" ? `⚠ ${n} ta mijozning beriladigan sanasi o'chiriladi` : "";
+  $("dqbComInfo").textContent = dqbCm === "add" ? "Eski izoh o'chmaydi — yangi matn uning ostiga qo'shiladi" : dqbCm === "set" ? `⚠ ${n} ta mijozning eski izohi shu matn bilan almashtiriladi`
+    : dqbCm === "clear" ? `⚠ ${n} ta mijozning izohi o'chiriladi` : "";
+  showErr("dqbErr", "");
+}
+$$("#dqbPm [data-pm]").forEach(b => b.onclick = () => { dqbPm = b.dataset.pm; dqbMode(); if (dqbPm === "set") $("dqbProm").focus(); });
+$$("#dqbCm [data-cm]").forEach(b => b.onclick = () => { dqbCm = b.dataset.cm; dqbMode(); if (!$("dqbCom").hidden) $("dqbCom").focus(); });
+function dqBulkOpen(){
+  if (!dqSel || !dqSel.size) return;
+  dqbPm = "keep"; dqbCm = "add"; $("dqbProm").value = ""; $("dqbCom").value = "";
+  const names = [...dqSel.values()];
+  $("dqbTitle").textContent = `${dqSel.size} ta mijoz`;
+  $("dqbSub").textContent = "Belgilangan hamma mijozlarga bir yo'la yoziladi";
+  $("dqbList").innerHTML = "<b>Mijozlar:</b> " + names.slice(0, 300).map(esc).join(" · ") + (names.length > 300 ? ` · … yana ${names.length - 300} ta` : "");
+  dqbMode(); openModal("mDqBulk");
+}
+$("dqbForm").onsubmit = async ev => {
+  ev.preventDefault(); showErr("dqbErr", "");
+  if (!dqSel || !dqSel.size) return;
+  const b = {clients: [...dqSel].map(([ckey, client]) => ({ckey, client}))}, lost = [];
+  if (dqbPm === "set"){ if (!$("dqbProm").value) return showErr("dqbErr", "Sanani tanlang"); b.promise = $("dqbProm").value; }
+  if (dqbPm === "clear"){ b.promise = ""; lost.push("beriladigan sanasi"); }
+  const com = $("dqbCom").value.trim();
+  if (dqbCm === "add" && com){ b.comment = com; b.comment_mode = "add"; }
+  if (dqbCm === "set"){ if (!com) return showErr("dqbErr", "Izoh matnini yozing"); b.comment = com; b.comment_mode = "set"; lost.push("eski izohi (yangisi bilan almashtiriladi)"); }
+  if (dqbCm === "clear"){ b.comment_mode = "clear"; lost.push("izohi"); }
+  if (!("promise" in b) && !b.comment_mode) return showErr("dqbErr", "Sana yoki izohni kiriting");
+  if (lost.length && !confirm(`${dqSel.size} ta mijozning ${lost.join(" va ")} o'chadi. Davom etilsinmi?`)) return;
+  const btn = $("dqbBtn"); btn.disabled = true;
+  try{
+    const r = await post("/api/dq/meta/bulk", b);
+    closeModal($("mDqBulk")); toast(`${r.n} ta mijozga saqlandi`); dqSel = null; loadDq();
+  }catch(e){ if (e.message !== "auth") showErr("dqbErr", e.message); }
+  finally{ btn.disabled = false; }
+};
 $("dqClr").onclick = () => { for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).value = ""; dqCard = ""; dqVdSub = ""; qReset(); renderDq(); };
 $$("#dqDays [data-days]").forEach(b => b.onclick = () => {
   dqDays = +b.dataset.days; $$("#dqDays [data-days]").forEach(x => x.classList.toggle("on", x === b)); loadDq(); });

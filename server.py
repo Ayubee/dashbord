@@ -5573,6 +5573,57 @@ def dq_meta_save(b, by):
     return 200, {"ok": True}
 
 
+def dq_meta_bulk(b, by):
+    """Belgilangan bir nechta mijozga bir yo'la «Beriladigan sana» va/yoki izoh.
+    Berilmagan maydon o'zgarmaydi; izoh «add» bo'lsa — eskisi o'chmaydi, oxiriga qo'shiladi."""
+    items = b.get("clients")
+    if not isinstance(items, list) or not items:
+        return 400, {"error": "Mijoz belgilanmagan"}
+    if len(items) > 5000:
+        return 400, {"error": "Juda ko'p mijoz"}
+    cl = {}
+    for it in items:
+        it = it if isinstance(it, dict) else {}
+        ck = dq_ckey(it.get("ckey") or it.get("client"))
+        if ck:
+            cl.setdefault(ck, str(it.get("client") or ""))
+    if not cl:
+        return 400, {"error": "Mijoz belgilanmagan"}
+    f = {}
+    if "promise" in b:
+        promise = str(b.get("promise") or "").strip()
+        if promise:
+            try:
+                date.fromisoformat(_dq_date(promise))
+            except ValueError:
+                return 400, {"error": "Beriladigan sana noto'g'ri"}
+        f["promise"] = promise
+    com, mode = str(b.get("comment") or "").strip()[:2000], b.get("comment_mode") or "add"
+    if mode not in ("add", "set", "clear"):
+        return 400, {"error": "Izoh rejimi noto'g'ri"}
+    if mode == "clear":
+        com = ""
+    elif not com:
+        mode = ""
+    if not f and not mode:
+        return 400, {"error": "Beriladigan sana yoki izohni kiriting"}
+    with db.lock:
+        c = db.conn
+        old = {r["ckey"]: r["comment"] or "" for r in c.execute("SELECT ckey, comment FROM dq_meta").fetchall()}
+        for ck, name in cl.items():
+            g = dict(f)
+            if mode == "add":
+                o = old.get(ck, "")
+                g["comment"] = o if com in o else ((o + "\n" + com) if o else com)[-2000:]
+            elif mode:
+                g["comment"] = com
+            _dq_meta_upsert(c, ck, name, by, **g)
+        c.commit()
+    print(f"[qarzdorlik] {by}: {len(cl)} ta mijozga birdaniga" + (f" sana «{f['promise'] or 'o‘chirildi'}»" if f else "")
+          + (f" izoh ({mode})" if mode else ""), flush=True)
+    return 200, {"ok": True, "n": len(cl)}
+
+
 def _dq_money(v):
     try:
         v = round(float(str(v).replace(" ", "").replace(",", ".")), 2)
@@ -8529,6 +8580,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not is_admin(me):
                     return self.send(403, {"error": "Mijozlarni boshqa javobgar/agentga faqat admin o'tkazadi"})
                 return self.send(*dq_reassign(body, me))
+            if p == "/api/dq/meta/bulk":
+                return self.send(*dq_meta_bulk(body, me))
             if p in ("/api/dq/meta", "/api/dq/pay", "/api/dq/pay/del"):
                 fn = {"/api/dq/meta": lambda: dq_meta_save(body, me), "/api/dq/pay": lambda: dq_pay_add(body, me),
                       "/api/dq/pay/del": lambda: dq_pay_del(body)}[p]
