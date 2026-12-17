@@ -4289,9 +4289,9 @@ DQ_STAFF_RE = re.compile(r"ишхак|ишхақ|ishhaq|ishxaq|ishhak|ishxak")  
 DQ_PERIODS = (1, 7, 15, 30)
 
 
-def dq_is_staff(client, javobgar, agent):
-    return DQ_STAFF in (" ".join((javobgar or "").split()), " ".join((agent or "").split())) \
-        or bool(DQ_STAFF_RE.search(dq_ckey(client)))
+def dq_is_staff(client, javobgar=None, agent=None):
+    """Hodim qarzi — faqat mijoz nomida «иш хаки» (ish haqi) bo'lsa (javobgar/agent «Hodimlar» bo'lsa ham emas)."""
+    return bool(DQ_STAFF_RE.search(dq_ckey(client)))
 
 
 def _sd_cur(c):
@@ -5317,6 +5317,68 @@ def sd_paid_send(day):
 
 
 # --- qarzdorlik sahifasi: ro'yxat, izoh, qo'lda to'lov va qarz
+# --- Kirim summa: SalesDoc (va Garnier) «Оплаты клиентов» — davrdagi haqiqiy to'lovlar (faqat o'qiladi)
+SD_PAY_PATH = ("/clients/finans/AjaxIndex?summa_from=&summa_to=&payment_type=&datestart={d1}&endstart={d2}&by_date=DATE"
+               "&draw=1&start=0&length=-1&search%5Bvalue%5D=&search%5Bregex%5D=false")
+SD_PAY_CACHE = {}
+
+
+def sd_payments(d1, d2, firm=None, max_age=120):
+    """[{mijoz, valyuta, summa, sana}] — d1..d2 dagi «Оплата» yozuvlari."""
+    key = (firm or "salesdoc", d1, d2)
+    hit = SD_PAY_CACHE.get(key)
+    if hit and time.time() - hit[0] < max_age:
+        return hit[1]
+    path = SD_PAY_PATH.format(d1=d1, d2=d2)
+    raw = _firm_sd_get(firm, path, "to'lovlar ro'yxatini", timeout=120) if firm \
+        else sd_get(path, "to'lovlar ro'yxatini", xhr=True, timeout=120)
+    try:
+        j = json.loads(raw)
+    except ValueError:
+        j = None
+    if not isinstance(j, dict):
+        raise SalesDocError("SalesDoc to'lovlar ro'yxati tushunarsiz ko'rinishda keldi.")
+    out, objs = [], j.get("dataObjs")
+    if isinstance(objs, list) and objs and isinstance(objs[0], dict):
+        for o in objs:
+            out.append({"type": str(o.get("transType") or ""), "cur": _sd_cur(o.get("currency")),
+                        "amount": _sd_num(o.get("sumOrigin") or o.get("sum")),
+                        "client": " ".join(str(o.get("clientName") or o.get("name") or "").split()), "date": o.get("date") or ""})
+    else:
+        for r in j.get("data") or []:
+            if isinstance(r, list) and len(r) > 21:
+                out.append({"type": str(r[7] or ""), "cur": _sd_cur(r[8]), "amount": _sd_num(r[20]),
+                            "client": " ".join(str(r[21] or r[5] or "").split()), "date": r[0]})
+    out = [x for x in out if x["type"].strip().lower() in ("оплата", "") and x["amount"] > 0.005]
+    SD_PAY_CACHE[key] = (time.time(), out)
+    return out
+
+
+def dq_kirim(d1, d2):
+    """Davrdagi to'lovlar jami (SalesDoc + Garnier) va mijoz bo'yicha {kalit|valyuta: summa}."""
+    tot = {"uzs": 0.0, "usd": 0.0, "n": 0, "by": {}, "src": {}, "errors": [], "from": d1, "to": d2}
+    srcs = ([(None, "SalesDoc")] if sd_cfg()["username"] else []) + \
+        [(f, FIRMS[f]["name"]) for f in FIRMS if FIRMS[f]["kind"] == "salesdoc" and firm_on(f)]
+    for f, nm in srcs:
+        try:
+            rows = sd_payments(d1, d2, f)
+        except SalesDocError as e:
+            tot["errors"].append(f"{nm}: {e}")
+            continue
+        sx = tot["src"].setdefault(nm, {"uzs": 0.0, "usd": 0.0, "n": 0})
+        for x in rows:
+            tot[x["cur"]] += x["amount"]
+            sx[x["cur"]] += x["amount"]
+            sx["n"] += 1
+            tot["n"] += 1
+            k = f"{dq_fkey(x['client'])}|{x['cur']}"
+            tot["by"][k] = tot["by"].get(k, 0.0) + x["amount"]
+    for x in [tot, *tot["src"].values()]:
+        x["uzs"], x["usd"] = round(x["uzs"], 2), round(x["usd"], 2)
+    tot["ok"] = bool(srcs) and len(tot["errors"]) < len(srcs)
+    return tot
+
+
 def dq_period_start(days, end=None):
     """`end` kunigacha (yo'q bo'lsa — bugungacha) oxirgi `days` kun boshi: kun boshi nusxasi bor eng yaqin kun
     (Excel kunidan oldin emas)."""
@@ -5346,7 +5408,11 @@ def dq_list(admin=False, days=1, on=""):
             [r["javobgar"] for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''")]:
         names.setdefault(_jkey(n), n)
     names = sorted(names.values(), key=str.lower)
-    return {"connected": True, "clients": rep["clients"], "summary": rep["summary"], "base_label": rep["base_label"],
+    kirim = dq_kirim(want, on or today)
+    by = kirim.pop("by")
+    for c in rep["clients"]:
+        c["kirim"] = round(by.get(f"{dq_fkey(c['client'])}|{c['currency']}", 0.0), 2)
+    return {"connected": True, "clients": rep["clients"], "kirim": kirim, "summary": rep["summary"], "base_label": rep["base_label"],
             "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC,
             "admin": admin, "vadalar": vd_list() if admin else [],
             "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS],
