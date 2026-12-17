@@ -4287,11 +4287,13 @@ DQ_ALIAS = {"Rafiq Чархий": "Rafiq", "Rafiq Навоий": "Rafiq", "Rafiq
 DQ_STAFF = "Hodimlar"           # javobgari yoki agenti shu — hodim qarzi
 DQ_STAFF_RE = re.compile(r"ишхак|ишхақ|ishhaq|ishxaq|ishhak|ishxak")   # nomida «иш хаки»
 DQ_PERIODS = (1, 7, 15, 30)
+DQ_OLD_FROM = "2026-01-01"      # Excel'ga kirmagan eski yuklar — shu sanadan (yil boshidan) beri chiqqanlari
+DQ_OLD_SKIP_AGENTS = ("Ofis",)  # ichki hisoblar (tekshiruv, sklad, «Ritmga o'tgan tovarlar») — qarzdorlikka kirmaydi
 
 
 def dq_is_staff(client, javobgar=None, agent=None):
-    """Hodim qarzi — faqat mijoz nomida «иш хаки» (ish haqi) bo'lsa (javobgar/agent «Hodimlar» bo'lsa ham emas)."""
-    return bool(DQ_STAFF_RE.search(dq_ckey(client)))
+    """Hodim qarzi — mijoz nomida «иш хаки» (ish haqi) bo'lsa yoki javobgari «Hodimlar» bo'lsa (agentiga qaralmaydi)."""
+    return bool(DQ_STAFF_RE.search(dq_ckey(client))) or _jkey(javobgar or "") == _jkey(DQ_STAFF)
 
 
 def _sd_cur(c):
@@ -5026,6 +5028,7 @@ def sd_paid_report(d1, d2, live_age=0):
                      None if s_rows is None else _sd_by_okey(s_rows), srk))
     for f, (known, _, s, e_raw, s_raw) in fsync.items():
         nsys.append((f, orders_all(f), firm_open_meta(f) if d2 >= today else {}, e_raw, None if s is None else s_raw, {}))
+    xl_has = {(dq_fkey(c["client"]), c["currency"]) for c in clients.values()}
     cidx, newl = {}, {}
     for k, c in clients.items():
         cidx.setdefault((c["source"], dq_fkey(c["client"]), c["currency"]), k)
@@ -5068,6 +5071,62 @@ def sd_paid_report(d1, d2, live_age=0):
                 sr = srk.get((fk, cur, od), "")
                 if sr and (not n["srok"] or sr < n["srok"]):
                     n["srok"] = sr
+    # Excel'dan oldingi eski yuklar (DQ_OLD_FROM dan Excel kunigacha chiqqan): Excel'da UMUMAN yo'q mijozlarning
+    # SalesDoc / Garnier / Linko'dagi qarzi. Mijoz shu valyutada Excel'da bor bo'lsa qo'shilmaydi — ikki marta
+    # sanalmasin (masalan, «Rafiq» Excel'da do'konlarning jami qarzi bo'lib bitta qatorda turibdi).
+    # Boshlang'ich qarz — Excel kunidan keyingi birinchi kun boshi nusxasidagi qarz (bo'lmasa — hozirgi qoldiq).
+    skip_ag = {_jkey(a) for a in DQ_OLD_SKIP_AGENTS}
+    osys = []
+    if sd_cfg()["username"]:
+        fd = db.q("SELECT MIN(date) d FROM sd_debt_days WHERE date>=?", (base_day,))
+        b0rows = _sd_snap(fd[0]["d"]) if fd and fd[0]["d"] else {}
+        om = {}
+        for r in list(b0rows.values()) + list(e_rows.values()):
+            om[(dq_fkey(r["client"]), r["currency"], r.get("odate") or "")] = {
+                "client": r["client"], "agent": r.get("agent") or "", "tel": r.get("tel") or ""}
+        osys.append(("salesdoc", _sd_by_okey(e_rows), None if s_rows is None else _sd_by_okey(s_rows), _sd_by_okey(b0rows), om))
+    for f, (known, _, s, e_raw, s_raw) in fsync.items():
+        fd = db.q("SELECT MIN(date) d FROM sd_firm_days WHERE firm=? AND date>=?", (f, base_day))
+        om = {**orders_all(f), **(firm_open_meta(f) if d2 >= today else {})}
+        osys.append((f, e_raw, None if s is None else s_raw, _firm_snap(f, fd[0]["d"]) if fd and fd[0]["d"] else {}, om))
+    for sysn, e_map, s_map, b0, om in osys:
+        for key in set(e_map) | set(b0):
+            fk, cur, od = key
+            if not od or od < DQ_OLD_FROM or od > xl_day or (fk, cur) in xl_has:
+                continue
+            v = om.get(key) or {}
+            if _jkey(v.get("agent")) in skip_ag:
+                continue
+            left = e_map.get(key, 0.0)
+            b = max(b0.get(key, 0.0), left)
+            if b <= 0.005:
+                continue
+            start = b if s_map is None else left if s_map == "left" else min(s_map.get(key, 0.0), b)
+            start = max(start, left)
+            k = cidx.get((sysn, fk, cur))
+            if k is None:
+                ck = dq_ckey(v.get("client") or fk)
+                k = (ck, cur, sysn)
+                cidx[(sysn, fk, cur)] = k
+                if k not in clients:
+                    m = meta.get(ck) or {}
+                    fa = v.get("agent") or ""
+                    ag, jav = dq_agent_of(m, fa), dq_eff_jav(m, fa)
+                    clients[k] = {"ckey": ck, "client": v.get("client") or ck, "currency": cur, "source": sysn,
+                                  "tel": v.get("tel") or "", "agent": ag, "agent0": fa, "javobgar": jav or DQ_NONE,
+                                  "holat": m.get("holat") or "", "promise": m.get("promise") or "", "comment": m.get("comment") or "",
+                                  "staff": dq_is_staff(v.get("client"), jav, ag), "base": 0.0, "start": 0.0, "left": 0.0,
+                                  "orders": 0, "odates": [], "odates_all": [], "srok": "", "sync": sysn in FIRMS,
+                                  "sync_src": "", "only_new": True}
+            n = newl.setdefault(k, {"base": 0.0, "start": 0.0, "left": 0.0, "n": 0, "od": [], "odo": [], "srok": ""})
+            n["base"] += b
+            n["old"] = n.get("old", 0.0) + b
+            n["start"] += start
+            n["left"] += left
+            n["n"] += 1
+            n["odo"].append(od)
+            if left > 0.005:
+                n["od"].append(od)
     for k, c in clients.items():
         if c.pop("only_new", False):
             pass
@@ -5082,6 +5141,7 @@ def sd_paid_report(d1, d2, live_age=0):
                 m = meta.get(c["ckey"]) or {}
                 c["agent0"], c["agent"] = fa, dq_agent_of(m, fa)
                 c["javobgar"] = dq_eff_jav(m, fa) or DQ_NONE
+                c["staff"] = dq_is_staff(c["client"], c["javobgar"], c["agent"])
         elif c["sync"]:
             known, e, s = fsync[c["source"]][:3]
             fk = (dq_fkey(c["client"]), c["currency"])
@@ -5100,7 +5160,8 @@ def sd_paid_report(d1, d2, live_age=0):
             c["start"] = max(c["base"] - sum(a for d, a in pl if d < d1), 0.0)
             c["left"] = max(c["base"] - sum(a for d, a in pl if d <= d2), 0.0)
         n = newl.get(k)
-        c["new_base"] = round(n["base"], 2) if n else 0.0
+        c["new_base"] = round(n["base"] - n.get("old", 0.0), 2) if n else 0.0
+        c["old_base"] = round(n.get("old", 0.0), 2) if n else 0.0     # Excel'ga kirmagan eski yuklar
         if n:
             c["base"] += n["base"]
             c["start"] += n["start"]

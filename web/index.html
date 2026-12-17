@@ -2724,7 +2724,7 @@ const dqKirimOn = () => !!(DQ && DQ.kirim && DQ.kirim.ok);
 const DQ_CARDS = [
   ["all", () => "Umumiy qarzdorlik", "red", () => true],
   ["own", () => "O'zimizning do'konlar", "orange", c => dqOwnSet().has(c.ckey)],
-  ["staff", () => "Hodimlar qarzi", "orange", c => !!c.staff],
+  ["staff", () => "Hodimlar qarzi", "orange", c => !!c.staff && !dqOwnSet().has(c.ckey)],
   ["bad", () => "Unmaydigan", "red", c => dqPlain(c) && c.holat === "Unmaydigon"],
   ["good", () => "Unadigan", "teal", c => dqPlain(c) && c.holat === "Unadigan"],
   ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", c => dqPlain(c) && dqLate(c)],
@@ -2738,7 +2738,7 @@ const DQ_CARDS = [
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan», eng eski to'lanmagan yuk chiqqaniga ${DQ_LATE} kundan ko'p bo'lgan`,
   fresh: `Holati «Unadigan», yuk chiqqaniga ${DQ_LATE} kun to'lmagan (yoki sana yo'q)`, vd: `Va'da yoki «Beriladigan sana» bugun, aytgan kunida bermaganlar, va'dasi yo'q bo'lsa — yuk chiqqaniga bugun ${DQ_LATE}-kun bo'lganlar`,
   bad: "Holati «Unmaydigon» (o'zimizning do'konlar va hodimlar qarzisiz)", good: "Holati «Unadigan» (o'zimizning do'konlar va hodimlar qarzisiz)",
-  own: "O'zimizning do'konlar — alohida", staff: "Faqat nomida «иш хаки» (ish haqi) bor mijozlar",
+  own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Va'da yoki «Beriladigan sana» ertaga bo'lgan mijozlar — ertaga keladigan pul",
   closed: "Excel kunidan (12-dekabr) beri qarzini uchirib kelayotgan mijozlar: qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
@@ -2838,7 +2838,7 @@ function renderDq(){
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
         <td class="dqd">${dqOdate(c)}</td><td class="dqd">${dqSrok(c)}</td>
-        <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}${c.new_base > 0.005 ? `<small class="muted" title="Excel kunidan keyin chiqqan yuklar (SalesDoc / Garnier / Linko'dan)">shundan yangi yuk ${mny(c.new_base, c.currency)}</small>` : ""}</td>
+        <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}${c.new_base > 0.005 ? `<small class="muted" title="Excel kunidan keyin chiqqan yuklar (SalesDoc / Garnier / Linko'dan)">shundan yangi yuk ${mny(c.new_base, c.currency)}</small>` : ""}${c.old_base > 0.005 ? `<small class="muted" title="Excel'ga kirmagan eski yuklar (yil boshidan, SalesDoc / Garnier / Linko'dan)">${c.old_base >= c.base - 0.005 ? "Excel'da yo'q · eski yuk" : "shundan Excel'da yo'q eski yuk " + mny(c.old_base, c.currency)}</small>` : ""}</td>
         <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>${cv(c, c.total)}` : zero(c.currency)}</td>
         <td class="num">${c.total > 0.005 ? dqPc(c.total, c.base) : '<span class="muted">0%</span>'}</td>
         <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) + cv(c, c.left) : mny(0, c.currency) + " ✓"}</td>
