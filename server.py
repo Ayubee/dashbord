@@ -4465,8 +4465,8 @@ def dq_alias_fix(live_rows=None):
 # --- Garnier va Linko: qarzlari boshqa tizimlarda (Garnier — alohida SalesDoc, Linko — app.linko.uz).
 # Ulangan bo'lsa Excel'dagi Garnier/Linko qatorlari o'sha tizimdagi ochiq qarz bo'yicha kuzatiladi (qo'lda kiritish
 # shart emas). Excel qatorlarida yuk sanasi yo'q, shuning uchun mijoz bo'yicha solishtiriladi: Excel kunigacha
-# (shu kun ham) chiqqan buyurtmalardagi qolgan qarz — «qoldi» (Excel summasidan oshmaydi). Excel'dan keyingi yangi
-# yuklar hisobga kirmaydi. Mijoz o'sha tizimda topilmasa — avvalgidek qo'lda. Ikkala tizimdan ham faqat O'QILADI.
+# (shu kun ham) chiqqan buyurtmalardagi qolgan qarz — «qoldi». Excel summasidan ortig'i «eski yuk» bo'lib, Excel'dan
+# keyingi yuklar «yangi yuk» bo'lib qo'shiladi. Mijoz o'sha tizimda topilmasa — avvalgidek qo'lda. Ikkala tizimdan ham faqat O'QILADI.
 FIRMS = {"garnier": {"name": "Garnier", "kind": "salesdoc", "cfg": "salesdoc_garnier", "host": "rafiqgarnier.salesdoc.io"},
          "linko": {"name": "Linko", "kind": "linko", "cfg": "linko", "host": ""}}
 FIRM_STATE = {f: {"error": None, "ok_at": None, "fail_at": 0, "try_at": 0} for f in FIRMS}
@@ -5089,10 +5089,13 @@ def sd_paid_report(d1, d2, live_age=0):
             om[(dq_fkey(r["client"]), r["currency"], r.get("odate") or "")] = {
                 "client": r["client"], "agent": r.get("agent") or "", "tel": r.get("tel") or ""}
         osys.append(("salesdoc", _sd_by_okey(e_rows), None if s_rows is None else _sd_by_okey(s_rows), _sd_by_okey(b0rows), om))
+    fb0 = {}              # {tizim: {(mijoz, valyuta): Excel kunigacha chiqqan yuklarning birinchi nusxadagi qarzi}}
     for f, (known, _, s, e_raw, s_raw) in fsync.items():
         fd = db.q("SELECT MIN(date) d FROM sd_firm_days WHERE firm=? AND date>=?", (f, base_day))
         om = {**orders_all(f), **(firm_open_meta(f) if d2 >= today else {})}
-        osys.append((f, e_raw, None if s is None else s_raw, _firm_snap(f, fd[0]["d"]) if fd and fd[0]["d"] else {}, om))
+        b0 = _firm_snap(f, fd[0]["d"]) if fd and fd[0]["d"] else {}
+        fb0[f] = _firm_by_client(b0, xl_day)
+        osys.append((f, e_raw, None if s is None else s_raw, b0, om))
     for sysn, e_map, s_map, b0, om in osys:
         for key in set(e_map) | set(b0):
             fk, cur, od = key
@@ -5132,6 +5135,7 @@ def sd_paid_report(d1, d2, live_age=0):
             if left > 0.005:
                 n["od"].append(od)
     for k, c in clients.items():
+        xo = None         # Garnier/Linko: eski qarzning Excel summasidan ortig'i (boshlang'ich, davr boshi, qoldi)
         if c.pop("only_new", False):
             # Excel'da yo'q mijoz — holati avtomatik «Unadigan» (qo'lda qo'yilgani ustun; boshqa valyutada Excel'da
             # bo'lsa — o'sha yerdagi holati). Hodimlar va o'zimizning do'konlar alohida yuradi.
@@ -5162,6 +5166,12 @@ def sd_paid_report(d1, d2, live_age=0):
             c["left"] = min(e.get(fk, 0.0) * part, c["base"])
             c["start"] = c["base"] if s is None else c["left"] if s == "left" else min(s.get(fk, 0.0) * part, c["base"])
             c["start"] = max(c["start"], c["left"])
+            over = lambda m: max(m.get(fk, 0.0) * part - c["base"], 0.0)
+            xl = over(e)
+            xb = max(over(fb0[c["source"]]), xl)
+            if xb > 0.005:
+                xs = xb if s is None else xl if s == "left" else min(over(s), xb)
+                xo = (xb, max(xs, xl), xl)
         elif c["source"] != "salesdoc":           # qo'lda: Excel summasi minus kiritilgan uchirilgan summalar
             pl = pays.get(k, [])
             c["start"] = max(c["base"] - sum(a for d, a in pl if d < d1), 0.0)
@@ -5178,6 +5188,11 @@ def sd_paid_report(d1, d2, live_age=0):
             c["odates_all"] += n["odo"]
             if n["srok"] and (not c["srok"] or n["srok"] < c["srok"]):
                 c["srok"] = n["srok"]
+        if xo:
+            c["old_base"] = round(c["old_base"] + xo[0], 2)
+            c["base"] += xo[0]
+            c["start"] += xo[1]
+            c["left"] += xo[2]
         c["paid"] = max(c["start"] - c["left"], 0.0)
         c["total"] = max(c["base"] - c["left"], 0.0)
         od = sorted(x for x in c.pop("odates") if x)
