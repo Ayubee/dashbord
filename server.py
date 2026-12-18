@@ -4625,7 +4625,7 @@ def _firm_open_meta(rows):
             x = out.setdefault(r[:3], {"summa": 0.0, "client": r[6], "agent": r[4], "tel": "", "ids": []})
             x["summa"] += r[5]
             if len(r) > 7 and r[7]:
-                x["ids"].append(r[7])
+                x["ids"].append((r[7], r[3], r[5]))
     return out
 
 
@@ -4869,6 +4869,53 @@ def firm_save(b):
     return 200, {"ok": True, "found": nk, "open": nr, **firm_public(f)}
 
 
+def _dq_load_index(e_rows, firms):
+    """Ochiq yuklar (buyurtmalar) kaliti bo'yicha: {(tizim, mijoz kaliti, valyuta, sana): [[ID, sana, summa, qoldi, muddati]]}.
+    «salesdoc#» — Excel qatorlaridagi kabi to'liq nom kaliti (dq_ckey) bilan."""
+    g = {}
+    for oid, r in e_rows.items():
+        od = r.get("odate") or ""
+        x = [str(oid), od, abs(float(r.get("summa") or 0)), float(r["debt"] or 0), r.get("srok") or ""]
+        g.setdefault(("salesdoc", dq_fkey(r["client"]), r["currency"], od), []).append(x)
+        g.setdefault(("salesdoc#", dq_ckey(r["client"]), r["currency"], od), []).append(x)
+    for f, (e_raw, meta) in firms.items():
+        for key, debt in e_raw.items():
+            v = meta.get(key) or {}
+            ids = v.get("ids") or []
+            if ids and abs(sum(x[1] for x in ids) - debt) < 0.02:
+                g[(f, *key)] = [[i, key[2], sm, d, ""] for i, d, sm in ids]
+            elif debt > 0.005:      # o'tgan kun nusxasida buyurtma ID si yo'q — kun bo'yicha jami
+                g[(f, *key)] = [["", key[2], max(v.get("summa") or 0.0, debt), debt, ""]]
+    return g
+
+
+def _dq_loads(c, keys, idx, xrows):
+    """Mijozning ochiq yuklari: [ID, yuk sanasi, yuk summasi, qoldi, to'lov muddati], eskisi oldin. Qoldilar yig'indisi
+    doim mijoz qarziga (left) teng: yuki topilmagan qism — ID siz qator."""
+    left = c["left"]
+    if left <= 0.005:
+        return []
+    out, seen = [], set()
+    for key, part in keys:
+        for i, x in enumerate(idx.get(key, [])):
+            u = (key[0].rstrip("#"), x[0]) if x[0] else (key, i)
+            if u not in seen and x[3] * part > 0.005:
+                seen.add(u)
+                out.append([x[0], x[1], round(x[2] * part, 2), round(x[3] * part, 2), x[4]])
+    out.sort(key=lambda x: (x[1] or "9", x[0]))
+    diff = round(left - sum(x[3] for x in out), 2)
+    if not out and len(xrows) > 1 and abs(sum(a for _, a in xrows) - left) < 0.02:
+        return sorted([["", d, round(a, 2), round(a, 2), ""] for d, a in xrows if a > 0.005], key=lambda x: x[1] or "9")
+    if diff > 0.005:
+        out.append(["", "" if out else c["odate"], diff if out else c["base"], diff, ""])
+    for x in reversed(out):         # hisobga kirmaydigan ortiqcha (Excel summasidan oshgan) — eng yangi yukdan ayiriladi
+        if diff >= -0.005:
+            break
+        t = min(x[3], -diff)
+        x[3], diff = round(x[3] - t, 2), round(diff + t, 2)
+    return [x for x in out if x[3] > 0.005]
+
+
 def _add_days(d, n):
     return (date.fromisoformat(d) + timedelta(days=n)).isoformat()
 
@@ -4927,7 +4974,7 @@ def sd_paid_report(d1, d2, live_age=0):
     pays = {}
     for p in db.q("SELECT ckey, source, currency, date, amount FROM dq_pay WHERE date>=?", (base_day,)):
         pays.setdefault((p["ckey"], p["currency"], p["source"]), []).append((p["date"], p["amount"]))
-    clients = {}
+    clients, xrows = {}, {}
     for b in db.q("SELECT * FROM dq_base"):
         k = (b["ckey"], b["currency"], b["source"])
         if k not in clients:
@@ -4944,6 +4991,7 @@ def sd_paid_report(d1, d2, live_age=0):
         c["base"] += b["amount"]
         c["orders"] += 1
         c["odates_all"].append(b["odate"])
+        xrows.setdefault(k, []).append((b["odate"] or "", b["amount"]))
         if b["source"] == "salesdoc":
             ok = (b["ckey"], b["currency"], b["odate"])
             c["start"] += b["amount"] if s_open is None else min(s_open.get(ok, 0.0), b["amount"])
@@ -5036,7 +5084,7 @@ def sd_paid_report(d1, d2, live_age=0):
     for c in clients.values():
         fk = dq_fkey(c["client"])
         xl_hol[fk] = xl_hol.get(fk) or c["holat"]
-    cidx, newl = {}, {}
+    cidx, newl, nkeys = {}, {}, {}      # nkeys — mijozga qo'shilgan yangi/eski yuklar kaliti
     for k, c in clients.items():
         cidx.setdefault((c["source"], dq_fkey(c["client"]), c["currency"]), k)
     for sysn, allo, live, e_map, s_map, srk in nsys:
@@ -5074,6 +5122,7 @@ def sd_paid_report(d1, d2, live_age=0):
             n["n"] += 1
             n["odo"].append(od)
             if left > 0.005:
+                nkeys.setdefault(k, []).append((sysn, fk, cur, od))
                 n["od"].append(od)
                 sr = srk.get((fk, cur, od), "")
                 if sr and (not n["srok"] or sr < n["srok"]):
@@ -5102,7 +5151,7 @@ def sd_paid_report(d1, d2, live_age=0):
         fd = db.q("SELECT MIN(date) d FROM sd_firm_days WHERE firm=? AND date>=?", (f, base_day))
         om = {**orders_all(f), **(firm_open_meta(f) if d2 >= today else {})}
         for (k1, cu1, od1), v in firm_open_meta(f).items():
-            for oid in v.get("ids") or []:
+            for oid, *_ in v.get("ids") or []:
                 oids.setdefault((f, k1, cu1), {})[oid] = od1
         b0 = _firm_snap(f, fd[0]["d"]) if fd and fd[0]["d"] else {}
         fb0[f] = _firm_by_client(b0, xl_day)
@@ -5156,8 +5205,19 @@ def sd_paid_report(d1, d2, live_age=0):
             n["n"] += 1
             n["odo"].append(od)
             if left > 0.005:
+                nkeys.setdefault(k, []).append((sysn, fk, cur, od))
                 n["od"].append(od)
+    lidx = _dq_load_index(e_rows, {f: (v[3], firm_open_meta(f) if d2 >= today else {}) for f, v in fsync.items()})
     for k, c in clients.items():
+        lkeys, lpart = [(x, 1.0) for x in nkeys.get(k, [])], 1.0
+        if k in qmatch:
+            lkeys += [((qmatch[k][0], *x), 1.0) for x in qmatch[k][1]]
+        elif c["source"] == "salesdoc" and not c.get("only_new"):
+            lkeys += [(("salesdoc#", c["ckey"], c["currency"], x), 1.0) for x in set(c["odates_all"])]
+        elif c["sync"] and not c.get("only_new"):
+            fk = (dq_fkey(c["client"]), c["currency"])
+            lpart = c["base"] / fbase[(c["source"], *fk)] if fbase[(c["source"], *fk)] > 0.005 else 0.0
+            lkeys += [((c["source"], *x), lpart) for x in fsync[c["source"]][3] if x[:2] == fk and (not x[2] or x[2] <= xl_day)]
         xo = None         # Garnier/Linko: eski qarzning Excel summasidan ortig'i (boshlang'ich, davr boshi, qoldi)
         if c.pop("only_new", False):
             # Excel'da yo'q yuk: mijoz boshqa valyutada Excel'da bo'lsa — o'sha yerdagi holati
@@ -5230,6 +5290,7 @@ def sd_paid_report(d1, d2, live_age=0):
         c["odate"], c["odate_last"] = (od[0], od[-1]) if od else ("", "")
         for f in ("base", "start", "left", "paid", "total"):
             c[f] = round(c[f], 2)
+        c["loads"] = _dq_loads(c, lkeys, lidx, xrows.get(k, []))
     lst = list(clients.values())
     F = ("base", "start", "paid", "left", "total")
     summ = {}
