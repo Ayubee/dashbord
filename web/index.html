@@ -1891,7 +1891,7 @@ $("qForm").onsubmit = e => { e.preventDefault(); $("q").blur(); };   // Enter / 
 function qPh(){
   if (view === "sales") return shopSel ? "Sotuvchi yoki rasxod..." : ({sales: "Sotuvchi yoki mahsulot...", shops: "Do'kon...", stock: "Mahsulot yoki SKU...", debts: "Mijoz, telefon yoki do'kon...", exp: "Kategoriya, turi yoki izoh..."})[sv] || "Qidirish...";
   if (view === "exp") return "Fond, statya, izoh yoki muallif...";
-  if (view === "dq") return "Mijoz, javobgar, telefon yoki izoh...";
+  if (view === "dq") return "Mijoz, javobgar, telefon yoki yuk ID...";
   return "Xodim, tabel raqami yoki bo'lim...";
 }
 function qReset(){ const q = $("q"); q.value = ""; $("qClr").hidden = true; qTyped = false; q.placeholder = qPh(); }
@@ -2747,13 +2747,18 @@ const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan», eng e
   paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Va'da yoki «Beriladigan sana» ertaga bo'lgan mijozlar — ertaga keladigan pul",
   closed: "Excel kunidan (12-dekabr) beri qarzini uchirib kelayotgan mijozlar: qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
+// yuk ID bo'yicha qidirish: «d0_20296» yoki faqat «20296» — to'liq mos kelishi kerak (telefon va nomlar bilan adashmasin)
+function dqOid(c){
+  const q = $("q").value.trim().toLowerCase();
+  return /^([a-z]\w*_)?\d+$/.test(q) ? (c.oids || []).find(([id]) => { id = id.toLowerCase(); return id === q || id.split("_").pop() === q; }) : null;
+}
 function dqRows(withCard = true){
   if (!DQ) return [];
   // qarzi 0 bo'lganlar faqat «Qarzi yopilganlar» kartochkasida (va «berilgan pullar»da — bugun to'liq uchirganlar)
-  if (withCard) return dqRows(false).filter(c => dqCardOk(c) && (dqOpen(c) || dqCard === "closed" || dqCard === "paid"));
+  if (withCard) return dqRows(false).filter(c => dqCardOk(c) && (dqOpen(c) || dqCard === "closed" || dqCard === "paid" || dqOid(c)));
   const jv = $("dqJav").value, hl = $("dqHol").value, sr = $("dqSrc").value, cu = $("dqCur").value, vf = vdAdmin ? $("dqVd").value : "";
   return DQ.clients.filter(c => (!jv || dqWho(c) === jv) && (!hl || (c.holat || "— (ko'rsatilmagan)") === hl)
-    && (!sr || (SRC_N[c.source] || c.source) === sr) && (!cu || c.currency === cu) && vdMatch(c, vf) && qm(c.client, c.javobgar, c.agent, c.tel, c.comment));
+    && (!sr || (SRC_N[c.source] || c.source) === sr) && (!cu || c.currency === cu) && vdMatch(c, vf) && (qm(c.client, c.javobgar, c.agent, c.tel, c.comment) || !!dqOid(c)));
 }
 // yashiriladigan ustunlar (Mijoz va Qoldi doim ko'rinadi); shu qurilmada saqlanadi
 const DQ_COLS_OPT = [["src", "Manba"], ["who", "Javobgar / Agent"], ["holat", "Holati"], ["odate", "Yuk chiqqan"], ["srok", "To'lov muddati"],
@@ -2835,10 +2840,10 @@ function renderDq(){
   const showAg = grouped ? dqBy === "jav" : $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
   if (dqSortK && DQ_SORT[dqSortK]) rows.sort(dqCmp(dqSortK, showAg));
   const per = dqPer(), gWho = dqBy === "agent" ? "Agentlar" : "Javobgarlar";
-  const row = c => { const late = c.promise && c.promise < today && c.left > 0.005;
+  const row = c => { const late = c.promise && c.promise < today && c.left > 0.005, oid = dqOid(c);
         const pk = dqSel && dqSel.has(c.ckey);
         return `<tr data-dq="${DQ.clients.indexOf(c)}"${pk ? ' class="dqpick"' : ""} style="cursor:pointer" title="${dqSel ? "Bosing — belgilash / belgini olish" : `Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}`}">
-        <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
+        <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${oid ? `<div style="font-size:12px;color:var(--teal)">Yuk ${esc(oid[0])}${oid[1] ? " · " + ddmm(oid[1]) : ""}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
         <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : c.sync ? (c.source === "qolda" && c.sync_src ? `<span class="pill" title="Excel'da qo'lda edi — ${esc(SRC_N[c.sync_src] || c.sync_src)}'da shu mijozning buyurtmasi topildi, qoldig'i o'sha yerdan">Qo'lda → ${esc(SRC_N[c.sync_src] || c.sync_src)} ⟳</span>` : `<span class="pill" title="${esc(SRC_N[c.source] || c.source)} tizimidan avtomatik">${esc(SRC_N[c.source] || c.source)} ⟳</span>`) : `<span class="pill p-term" title="Qo'lda: uchirilgan summa mijoz oynasida yoziladi">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
@@ -3122,7 +3127,7 @@ async function dqOrders(c){
     const t = localToday();
     box.innerHTML = `<div class="sec" style="margin-top:4px">Yuklar va to'lov muddati${d.firm ? " · " + esc(d.firm) : ""}</div>
       <div class="ordwrap"><table class="ordt"><thead><tr><th>Yuk chiqqan</th><th>To'lov muddati</th><th class="num">Qarz (Excel)</th><th class="num">Uchirildi</th><th class="num">Qoldi</th></tr></thead><tbody>
-      ${d.orders.map(o => `<tr><td>${ddmm(o.odate)}</td>
+      ${d.orders.map(o => `<tr><td>${ddmm(o.odate)}${(o.ids || []).map(i => `<small class="muted" style="display:block">${esc(i)}</small>`).join("")}</td>
         <td class="${o.overdue ? "bad" : ""}">${o.srok ? ddmm(o.srok) + (o.overdue ? ` · ${dayDiff(o.srok, t)} kun o'tdi` : "") : '<span class="muted">—</span>'}</td>
         <td class="num">${mny(o.base, c.currency)}</td>
         <td class="num" style="color:var(--teal)">${o.paid > 0.005 ? mny(o.paid, c.currency) : '<span class="muted">0</span>'}</td>

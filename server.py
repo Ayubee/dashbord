@@ -4562,7 +4562,7 @@ def _lk_get(f, path, timeout=90):
 
 
 def firm_rows(f, all_orders=False):
-    """[(kalit, valyuta, yuk sanasi, qolgan qarz, agent, buyurtma summasi, mijoz nomi)] — ochiq qarzli buyurtmalar
+    """[(kalit, valyuta, yuk sanasi, qolgan qarz, agent, buyurtma summasi, mijoz nomi, buyurtma ID)] — ochiq qarzli buyurtmalar
     (all_orders — hammasi, qarzsizlari ham)."""
     out = []
     if FIRMS[f]["kind"] == "salesdoc":
@@ -4581,7 +4581,7 @@ def firm_rows(f, all_orders=False):
             if debt > 0.005 or all_orders:
                 out.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10], debt,
                             " ".join(str(r.get("agent") or "").split()), abs(_sd_num(r.get("summa"))),
-                            " ".join(str(r.get("client") or "").split())))
+                            " ".join(str(r.get("client") or "").split()), str(r["id"])))
         return out
     path, n = "sales/order/?exclude_cancelled=True&status=3&page_size=500", 0     # status 3 — yetkazilgan
     while path and n < 400:
@@ -4598,7 +4598,8 @@ def firm_rows(f, all_orders=False):
             ag = " ".join(f"{u.get('first_name') or ''} {u.get('second_name') or ''}".split()) if isinstance(u, dict) else ""
             nm = " ".join(str(cl.get("name") or "").split()) if isinstance(cl, dict) else ""
             out.append((dq_fkey(nm), "usd" if re.search(r"usd|dollar|\$", str(cur), re.I) else "uzs",
-                        str(o.get("created_date") or "")[:10], bal, ag, max(_sd_num(o.get("total_price")), bal), nm))
+                        str(o.get("created_date") or "")[:10], bal, ag, max(_sd_num(o.get("total_price")), bal), nm,
+                        str(o.get("id") or "")))
         nx = j.get("next")
         if nx:
             u = urlsplit(str(nx))
@@ -4621,8 +4622,10 @@ def _firm_open_meta(rows):
     out = {}
     for r in rows:
         if r[3] > 0.005:
-            x = out.setdefault(r[:3], {"summa": 0.0, "client": r[6], "agent": r[4], "tel": ""})
+            x = out.setdefault(r[:3], {"summa": 0.0, "client": r[6], "agent": r[4], "tel": "", "ids": []})
             x["summa"] += r[5]
+            if len(r) > 7 and r[7]:
+                x["ids"].append(r[7])
     return out
 
 
@@ -5081,10 +5084,14 @@ def sd_paid_report(d1, d2, live_age=0):
     # Boshlang'ich qarz — Excel kunidan keyingi birinchi kun boshi nusxasidagi qarz (bo'lmasa — hozirgi qoldiq).
     skip_ag = {_jkey(a) for a in DQ_OLD_SKIP_AGENTS}
     osys = []
+    oids = {}             # yuk ID bo'yicha qidirish uchun: {(tizim, mijoz kaliti, valyuta): {ID: yuk sanasi}}
     if sd_cfg()["username"]:
         fd = db.q("SELECT MIN(date) d FROM sd_debt_days WHERE date>=?", (base_day,))
         b0rows = _sd_snap(fd[0]["d"]) if fd and fd[0]["d"] else {}
         om = {}
+        for rs in (b0rows, s_rows or {}, e_rows):
+            for oid, r in rs.items():
+                oids.setdefault(("salesdoc", dq_fkey(r["client"]), r["currency"]), {})[str(oid)] = r.get("odate") or ""
         for r in list(b0rows.values()) + list(e_rows.values()):
             om[(dq_fkey(r["client"]), r["currency"], r.get("odate") or "")] = {
                 "client": r["client"], "agent": r.get("agent") or "", "tel": r.get("tel") or ""}
@@ -5094,6 +5101,9 @@ def sd_paid_report(d1, d2, live_age=0):
     for f, (known, _, s, e_raw, s_raw) in fsync.items():
         fd = db.q("SELECT MIN(date) d FROM sd_firm_days WHERE firm=? AND date>=?", (f, base_day))
         om = {**orders_all(f), **(firm_open_meta(f) if d2 >= today else {})}
+        for (k1, cu1, od1), v in firm_open_meta(f).items():
+            for oid in v.get("ids") or []:
+                oids.setdefault((f, k1, cu1), {})[oid] = od1
         b0 = _firm_snap(f, fd[0]["d"]) if fd and fd[0]["d"] else {}
         fb0[f] = _firm_by_client(b0, xl_day)
         # yuk chiqqan sana (Excel qatorida yo'q): hozir ochiq buyurtmalar sanasi; qarzi yopilgan mijozda — birinchi
@@ -5210,6 +5220,8 @@ def sd_paid_report(d1, d2, live_age=0):
             c["base"] += xo[0]
             c["start"] += xo[1]
             c["left"] += xo[2]
+        src = c["sync_src"] or ("salesdoc" if c["source"] == "qolda" else c["source"])
+        c["oids"] = sorted(oids.get((src, dq_fkey(c["client"]), c["currency"]), {}).items(), key=lambda x: x[1])
         c["paid"] = max(c["start"] - c["left"], 0.0)
         c["total"] = max(c["base"] - c["left"], 0.0)
         od = sorted(x for x in c.pop("odates") if x)
@@ -5531,17 +5543,19 @@ def dq_orders(ckey, source, currency):
     info = dq_info()
     base_day = info.get("base_day") or today
     days = [r["date"] for r in db.q("SELECT date FROM sd_debt_days WHERE date>? AND date<=? ORDER BY date", (base_day, today))]
-    snaps = {}
+    snaps, ids = {}, {}
     for d in days:
         g = {}
-        for r in db.q("SELECT client, currency, odate, debt FROM sd_debt_snap WHERE date=?", (d,)):
+        for r in db.q("SELECT oid, client, currency, odate, debt FROM sd_debt_snap WHERE date=?", (d,)):
             if dq_ckey(r["client"]) == ck and r["currency"] == currency:
+                ids.setdefault(r["odate"], set()).add(str(r["oid"]))
                 g[r["odate"]] = g.get(r["odate"], 0.0) + r["debt"]
         snaps[d] = g
     live, srok, summa, closed, firm = {}, {}, {}, {}, ""
-    for r in sd_open_debts(120).values():
+    for oid, r in sd_open_debts(120).items():
         if dq_ckey(r["client"]) == ck and r["currency"] == currency:
             o = r["odate"]
+            ids.setdefault(o, set()).add(str(oid))
             live[o] = live.get(o, 0.0) + r["debt"]
             summa[o] = summa.get(o, 0.0) + r["summa"]
             closed[o] = closed.get(o, 0.0) + r.get("closed", 0.0)
@@ -5562,7 +5576,7 @@ def dq_orders(ckey, source, currency):
                 x["orders"].append(o)
             prev = cur
         left = min(live.get(o, 0.0), amt)
-        orders.append({"odate": o, "srok": srok.get(o, ""), "base": round(amt, 2), "left": round(left, 2),
+        orders.append({"odate": o, "ids": sorted(ids.get(o, ())), "srok": srok.get(o, ""), "base": round(amt, 2), "left": round(left, 2),
                        "paid": round(max(amt - left, 0.0), 2), "summa": round(summa.get(o, 0.0), 2),
                        "closed": round(closed.get(o, 0.0), 2), "overdue": bool(srok.get(o) and srok[o] < today and left > 0.005)})
     pl = sorted(pays.values(), key=lambda x: x["date"], reverse=True)
