@@ -765,10 +765,15 @@ tr.dqg.open td{background:var(--yel-bg)}
 .dqgh .ga{display:inline-block;text-align:right}
 .dqgh .ga.c-uzs{min-width:205px} .dqgh .ga.c-usd{min-width:150px}
 .dqgh .gcv{font-size:13px;color:var(--muted)}
+.dqgh .gp{display:flex;align-items:baseline;gap:2px 14px;font-variant-numeric:tabular-nums}
+.dqgh .gp .glb{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-right:-4px}
+.dqgh .gpv{display:inline-flex;align-items:baseline;gap:4px;min-width:92px;font-size:15px;font-weight:700;color:var(--green);white-space:nowrap;position:relative;padding-bottom:5px}
+.dqgh .gpv small{font-size:11.5px;font-weight:600;color:var(--muted)}
+.dqgh .gpv i{position:absolute;left:0;right:8px;bottom:0;height:3px;border-radius:3px;background:linear-gradient(90deg,var(--green) var(--p),var(--line) var(--p))}
 .dqgh .gpr{flex:none;font:inherit;font-size:12px;font-weight:600;color:var(--muted);background:var(--g2);border:1px solid var(--line);border-radius:999px;padding:4px 11px;cursor:pointer;white-space:nowrap}
 .dqgh .gpr:hover{color:var(--text);border-color:var(--teal)}
 .dqgh .gpr:first-of-type{margin-left:auto} .dqgh .gpr + .gpr{margin-left:-10px}
-@media (max-width:760px){ .dqgh{left:10px;max-width:calc(100vw - 84px);gap:4px 14px} .dqgh .gn{flex:1 1 100%} .dqgh .gl{padding-left:24px;gap:2px 14px;flex:1 1 100%;flex-wrap:wrap} .dqgh .ga.c-uzs,.dqgh .ga.c-usd{min-width:0;text-align:left} .dqgh .ga.e{display:none} .dqgh .gpr + .gpr{margin-left:-6px} .dqgh .ga{font-size:16px} }
+@media (max-width:760px){ .dqgh{left:10px;max-width:calc(100vw - 84px);gap:4px 14px} .dqgh .gn{flex:1 1 100%} .dqgh .gl{padding-left:24px;gap:2px 14px;flex:1 1 100%;flex-wrap:wrap} .dqgh .ga.c-uzs,.dqgh .ga.c-usd{min-width:0;text-align:left} .dqgh .ga.e{display:none} .dqgh .gp{padding-left:24px;flex:1 1 100%} .dqgh .gpv{min-width:0} .dqgh .gpv.e{display:none} .dqgh .gpr + .gpr{margin-left:-6px} .dqgh .ga{font-size:16px} }
 .dqkurs .dinput{width:120px}
 td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-top:1px}
 .dqstats .stat .cv2{font-size:12.5px;color:var(--text);opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
@@ -2851,6 +2856,11 @@ function renderDq(){
     rows.forEach(c => { const k = dqWho(c);
       if (!G.has(k)) G.set(k, {k, l: [], left: {uzs: 0, usd: 0}, n: new Set()});
       const g = G.get(k); g.l.push(c); g.left[c.currency] += c.left; if (c.left > 0.005 || c.paid > 0.005) g.n.add(c.source + "|" + c.ckey); });
+    // yig'ilgan foiz: boshlang'ich qarzdan qanchasi uchirildi — qarzi to'liq yopilgan mijozlar ham hisobga kiradi
+    const PC = new Map();
+    dqRows(false).filter(dqCardOk).forEach(c => { const k = dqWho(c);
+      if (!PC.has(k)) PC.set(k, {base: {uzs: 0, usd: 0}, tot: {uzs: 0, usd: 0}});
+      const p = PC.get(k); p.base[c.currency] += c.base; p.tot[c.currency] += c.total; });
     const key = g => dqKurs > 0 ? g.left.uzs + g.left.usd * dqKurs : g.left.uzs;
     // guruhlar: «Mijoz» bo'yicha saralansa — nomi bo'yicha, «Qoldi» bo'yicha — qarzi bo'yicha, aks holda ko'p qarz tepada
     const gs = [...G.values()].sort((a, b) => dqSortK === "client" ? (a.k.startsWith("—") - b.k.startsWith("—")) || dqSortD * dqColl.compare(a.k, b.k)
@@ -2865,8 +2875,13 @@ function renderDq(){
       const col = v => { const sl = curs.map(x => v[x] > 0.005 ? am(v[x], x) : `<b class="ga c-${x} e"></b>`);
         if (curs.every(x => !(v[x] > 0.005))) sl[0] = am(0, curs[0]);
         return sl.join("") + conv; };
+      const pc = PC.get(g.k), pcs = curs.map(x => { const b = pc ? pc.base[x] : 0, t = pc ? pc.tot[x] : 0;
+        if (!(b > 0.005)) return `<b class="gpv e"></b>`;
+        const r = Math.max(0, Math.min(100, t / b * 100)), un = x === "usd" ? "$" : "so'm";
+        return `<b class="gpv" title="${un}: ${x === "usd" ? usd(b) : sum(b)} ${un} qarzdan ${x === "usd" ? usd(t) : sum(t)} ${un} yig'ildi"><i style="--p:${r.toFixed(1)}%"></i>${dqPc(t, b)}<small>${un}</small></b>`; });
+      const gp = pcs.some(h => !h.includes(" e\"")) ? `<span class="gp"><span class="glb">Yig'di</span>${pcs.join("")}</span>` : "";
       return `<tr class="dqg${op ? " open" : ""}" data-g="${esc(g.k)}" title="${op ? "Bosing — yopish" : "Bosing — mijozlarini ko'rsatish"}"><td colspan="13"><div class="dqgh"><span class="gn">${dqSel ? `<input type="checkbox" class="dqck" data-gsel="${esc(g.k)}" title="Shu guruhdagi hamma mijozlarni belgilash"${g.l.every(c => dqSel.has(c.ckey)) ? " checked" : ""}>` : ""}<span class="ar">${op ? "▾" : "▸"}</span><b>${nm}</b><span class="gc">${g.n.size || g.l.length} ta mijoz</span></span>
-        <span class="gl"><span class="glb">Qoldi</span>${col(g.left)}</span>${vdAdmin ? `<button type="button" class="gpr gmv" data-mv="${esc(g.k)}" title="Shu ${dqBy === "agent" ? "agentning" : "javobgarning"} hamma mijozlarini boshqasiga o'tkazish">✎ O'tkazish</button>` : ""}<button type="button" class="gpr gxl" data-xl="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini Excel (.xlsx) qilib yuklab olish">⬇ Excel</button><button type="button" class="gpr gpd" data-pr="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini chop etish yoki PDF qilib saqlash">🖨 PDF</button></div></td></tr>`
+        <span class="gl"><span class="glb">Qoldi</span>${col(g.left)}</span>${gp}${vdAdmin ? `<button type="button" class="gpr gmv" data-mv="${esc(g.k)}" title="Shu ${dqBy === "agent" ? "agentning" : "javobgarning"} hamma mijozlarini boshqasiga o'tkazish">✎ O'tkazish</button>` : ""}<button type="button" class="gpr gxl" data-xl="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini Excel (.xlsx) qilib yuklab olish">⬇ Excel</button><button type="button" class="gpr gpd" data-pr="${esc(g.k)}" title="Faqat shu ${dqBy === "agent" ? "agent" : "javobgar"} mijozlarini chop etish yoki PDF qilib saqlash">🖨 PDF</button></div></td></tr>`
         + (op ? g.l.map(row).join("") : ""); }).join("");
   } else {
     const shown = rows.slice(0, 400); more = rows.length - shown.length;
