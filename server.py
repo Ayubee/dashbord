@@ -5089,12 +5089,25 @@ def sd_paid_report(d1, d2, live_age=0):
             om[(dq_fkey(r["client"]), r["currency"], r.get("odate") or "")] = {
                 "client": r["client"], "agent": r.get("agent") or "", "tel": r.get("tel") or ""}
         osys.append(("salesdoc", _sd_by_okey(e_rows), None if s_rows is None else _sd_by_okey(s_rows), _sd_by_okey(b0rows), om))
+    fod = {}              # {tizim: (ochiq yuklar sanasi, qarzi yopilganlarniki)}
     fb0 = {}              # {tizim: {(mijoz, valyuta): Excel kunigacha chiqqan yuklarning birinchi nusxadagi qarzi}}
     for f, (known, _, s, e_raw, s_raw) in fsync.items():
         fd = db.q("SELECT MIN(date) d FROM sd_firm_days WHERE firm=? AND date>=?", (f, base_day))
         om = {**orders_all(f), **(firm_open_meta(f) if d2 >= today else {})}
         b0 = _firm_snap(f, fd[0]["d"]) if fd and fd[0]["d"] else {}
         fb0[f] = _firm_by_client(b0, xl_day)
+        # yuk chiqqan sana (Excel qatorida yo'q): hozir ochiq buyurtmalar sanasi; qarzi yopilgan mijozda — birinchi
+        # nusxada ochiq bo'lganlari, u ham bo'lmasa — Excel kunigacha chiqqan oxirgi buyurtma
+        op, cl = {}, {}
+        for m, g in ((e_raw, op), (b0, cl)):
+            for (k1, cu1, od1), debt in m.items():
+                if od1 and od1 <= xl_day and debt > 0.005:
+                    g.setdefault((k1, cu1), []).append(od1)
+        for kk, ds in orders_index(f).items():
+            ds = [x for x in ds if x and x <= xl_day]
+            if ds and kk not in cl:
+                cl[kk] = [max(ds)]
+        fod[f] = (op, cl)
         osys.append((f, e_raw, None if s is None else s_raw, b0, om))
     for sysn, e_map, s_map, b0, om in osys:
         for key in set(e_map) | set(b0):
@@ -5164,6 +5177,8 @@ def sd_paid_report(d1, d2, live_age=0):
             c["left"] = min(e.get(fk, 0.0) * part, c["base"])
             c["start"] = c["base"] if s is None else c["left"] if s == "left" else min(s.get(fk, 0.0) * part, c["base"])
             c["start"] = max(c["start"], c["left"])
+            c["odates"] += fod[c["source"]][0].get(fk, [])
+            c["odates_all"] += fod[c["source"]][1].get(fk, [])
             over = lambda m: max(m.get(fk, 0.0) * part - c["base"], 0.0)
             xl = over(e)
             xb = max(over(fb0[c["source"]]), xl)
