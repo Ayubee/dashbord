@@ -2926,10 +2926,19 @@ function dqSelBar(rows){
   bar.innerHTML = `<span><b>${dqSel.size}</b> ta mijoz belgilandi</span>
     <button type="button" class="link" id="dqsAll">${allOn ? "Ko'rinayotganlardan belgini olish" : `Ko'rinayotganlarni belgilash (${vis.length})`}</button>
     ${dqSel.size ? `<button type="button" class="link" id="dqsNone">Tozalash</button>` : ""}
+    <button type="button" class="btn sm ghost" id="dqsXl"${dqSel.size ? "" : " disabled"} title="Faqat belgilangan mijozlarni Excel (.xlsx) qilib yuklab olish">⬇ Excel</button>
     <button type="button" class="btn sm" id="dqsGo"${dqSel.size ? "" : " disabled"}>📅 Sana / izoh kiritish</button>`;
   $("dqsAll").onclick = () => { if (allOn) vis.forEach(k => dqSel.delete(k)); else rows.forEach(c => dqSel.set(c.ckey, c.client)); renderDq(); };
   if ($("dqsNone")) $("dqsNone").onclick = () => { dqSel.clear(); renderDq(); };
   $("dqsGo").onclick = dqBulkOpen;
+  $("dqsXl").onclick = () => { const l = dqSelRows(rows); if (l.length) dqXlsx({k: dqSel.size === 1 ? l[0].client : `Belgilangan ${dqSel.size} ta mijoz`, l, both: true}, $("dqsXl")); };
+}
+// belgilangan mijozlarning qatorlari: jadvalda ko'rinayotgani (tartibi bilan); belgilangandan keyin filtr yashirgan
+// mijoz ham tushib qolmaydi — ochiq qarzlari (qarzi yopilgan bo'lsa — hamma qatori) oxiriga qo'shiladi
+function dqSelRows(rows){
+  const l = rows.filter(c => dqSel.has(c.ckey)), seen = new Set(l.map(c => c.ckey)), rest = DQ.clients.filter(c => dqSel.has(c.ckey) && !seen.has(c.ckey));
+  const open = new Set(rest.filter(dqOpen).map(c => c.ckey));
+  return [...l, ...rest.filter(c => dqOpen(c) || !open.has(c.ckey))];
 }
 $("dqSelBtn").onclick = () => { dqSel = dqSel ? null : new Map(); renderDq(); };
 let dqbPm = "keep", dqbCm = "add";
@@ -3011,13 +3020,15 @@ function dqGW(){
 }
 addEventListener("resize", () => { if (view === "dq") dqGW(); });
 // guruh jadvali ustunlari: [kalit, sarlavha, PDF katagi, jami kaliti, Excel turi, Excel qiymati, Excel kengligi]
-function dqGCols(ag, per){
+// both — aralash ro'yxat (belgilangan mijozlar): agent ham, javobgar ham
+function dqGCols(ag, per, both){
   const amt = k => c => c[k] || 0;
   return [
     ["client", "Mijoz", c => `<b>${esc(c.client)}</b>${c.tel ? `<div class="m">${esc(c.tel)}</div>` : ""}`, "", "s", c => c.client, 34],
     ["tel", "Telefon", null, "", "s", c => c.tel || "", 16],
     ["src", "Manba", c => esc(SRC_N[c.source] || c.source), "", "s", c => SRC_N[c.source] || c.source, 11],
     ["who", ag ? "Agent" : "Javobgar", c => esc(ag ? (c.agent || "—") : (c.javobgar.startsWith("—") ? "—" : c.javobgar)), "", "s", c => ag ? (c.agent || "") : (c.javobgar.startsWith("—") ? "" : c.javobgar), 22],
+    ...(both ? [["jav", "Javobgar", null, "", "s", c => c.javobgar.startsWith("—") ? "" : c.javobgar, 22]] : []),
     ["holat", "Holati", c => esc(c.holat || "—"), "", "s", c => c.holat || "", 13],
     ["odate", "Yuk chiqqan", c => c.odate ? ddmm(c.odate) : "—", "", "d", c => c.odate || "", 12],
     ["srok", "To'lov muddati", c => c.srok ? ddmm(c.srok) : "—", "", "d", c => c.srok || "", 13],
@@ -3029,12 +3040,12 @@ function dqGCols(ag, per){
     ["paid", per, c => c.paid > 0.005 ? mny(c.paid, c.currency) : "—", "paid", "u", amt("paid"), 15],
     ["promise", "Beriladigan sana", c => c.promise ? ddmm(c.promise) : "—", "", "d", c => c.promise || "", 14],
     ["comment", "Izoh", c => esc(c.comment), "", "s", c => c.comment || "", 60],
-  ].filter(x => !dqHide.has(x[0] === "tel" ? "client" : x[0] === "cur" ? "__" : x[0]));
+  ].filter(x => !dqHide.has(x[0] === "tel" ? "client" : x[0] === "cur" ? "__" : x[0] === "jav" ? "who" : x[0]));
 }
 const dqGWho = g => g.k.startsWith("—") ? (dqBy === "agent" ? "Agent ko'rsatilmagan" : "Javobgar belgilanmagan") : g.k;
 // bitta javobgar/agent mijozlari — Excel (.xlsx), PDF bilan bir xil: joriy filtr, saralash, yashirilgan ustunlar
 async function dqXlsx(g, btn){
-  const ag = dqBy === "jav", C = dqGCols(ag, dqPer()), cl = g.l, who = dqGWho(g), d = dqOn || localToday();
+  const ag = g.both || dqBy === "jav", C = dqGCols(ag, dqPer(), g.both), cl = g.l, who = dqGWho(g), d = dqOn || localToday();
   const rows = cl.map(c => C.map(x => x[5](c)));
   const curs = ["uzs", "usd"].filter(x => cl.some(c => c.currency === x));
   const foot = curs.map(x => C.map((col, i) => i === 0 ? `Jami (${x === "usd" ? "$" : "so'm"}) — ${cl.filter(c => c.currency === x).length} ta`
