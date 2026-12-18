@@ -5029,6 +5029,10 @@ def sd_paid_report(d1, d2, live_age=0):
     for f, (known, _, s, e_raw, s_raw) in fsync.items():
         nsys.append((f, orders_all(f), firm_open_meta(f) if d2 >= today else {}, e_raw, None if s is None else s_raw, {}))
     xl_has = {(dq_fkey(c["client"]), c["currency"]) for c in clients.values()}
+    xl_hol = {}           # Excel'dagi mijozlar (valyutasidan qat'i nazar) va holati
+    for c in clients.values():
+        fk = dq_fkey(c["client"])
+        xl_hol[fk] = xl_hol.get(fk) or c["holat"]
     cidx, newl = {}, {}
     for k, c in clients.items():
         cidx.setdefault((c["source"], dq_fkey(c["client"]), c["currency"]), k)
@@ -5129,7 +5133,10 @@ def sd_paid_report(d1, d2, live_age=0):
                 n["od"].append(od)
     for k, c in clients.items():
         if c.pop("only_new", False):
-            pass
+            # Excel'da yo'q mijoz — holati avtomatik «Unadigan» (qo'lda qo'yilgani ustun; boshqa valyutada Excel'da
+            # bo'lsa — o'sha yerdagi holati). Hodimlar va o'zimizning do'konlar alohida yuradi.
+            if not c["holat"] and not c["staff"] and c["ckey"] not in own:
+                c["holat"] = xl_hol.get(dq_fkey(c["client"]), DQ_HOLAT[0])
         elif k in qmatch:                         # «Qo'lda» — topilgan buyurtmalar qoldig'i bo'yicha
             sysn, cand, e_map, s_map = qmatch[k]
             c["left"] = min(sum(e_map.get(x, 0.0) for x in cand), c["base"])
