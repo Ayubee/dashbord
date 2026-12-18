@@ -686,8 +686,8 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
    15 kundan o'tgan/o'tmagan, do'konlar/hodimlar */
 @media (min-width:1100px){
   .dqstats.dqcols{grid-template-columns:none;grid-template-rows:repeat(2,1fr);grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
-  .dqstats.dqcols .stat[data-cf="all"]{grid-row:span 2;display:flex;flex-direction:column;justify-content:center}
-  .dqstats.dqcols .stat[data-cf="all"] .v.sm{font-size:30px} .dqstats.dqcols .stat[data-cf="all"] .v2{font-size:24px}
+  .dqstats.dqcols .stat[data-cf="all"]:not(:has(+ .stat[data-cf="none"])){grid-row:span 2;display:flex;flex-direction:column;justify-content:center}
+  .dqstats.dqcols .stat[data-cf="all"] .v.sm{font-size:24px} .dqstats.dqcols .stat[data-cf="all"] .v2{font-size:21px}
 }
 /* ixcham kartochkalar */
 .dqstats.dqcols .stat{padding:11px 14px}
@@ -2732,6 +2732,8 @@ const DQ_CARDS = [
   ["staff", () => "Hodimlar qarzi", "orange", c => !!c.staff && !dqOwnSet().has(c.ckey)],
   ["bad", () => "Unmaydigan", "red", c => dqPlain(c) && c.holat === "Unmaydigon"],
   ["good", () => "Unadigan", "teal", c => dqPlain(c) && c.holat === "Unadigan"],
+  // qolgan hammasi — do'konlar + hodimlar + unmaydigan + unadigan + shu = Umumiy
+  ["none", () => "Holati belgilanmagan", "orange", c => dqPlain(c) && c.holat !== "Unadigan" && c.holat !== "Unmaydigon"],
   ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", c => dqPlain(c) && dqLate(c)],
   ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => dqPlain(c) && c.holat === "Unadigan" && !dqLate(c)],
   ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqExpKind(c); return !!k && (!dqVdSub || k === dqVdSub); }],
@@ -2743,6 +2745,7 @@ const DQ_CARDS = [
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan», eng eski to'lanmagan yuk chiqqaniga ${DQ_LATE} kundan ko'p bo'lgan`,
   fresh: `Holati «Unadigan», yuk chiqqaniga ${DQ_LATE} kun to'lmagan (yoki sana yo'q)`, vd: `Va'da yoki «Beriladigan sana» bugun, aytgan kunida bermaganlar, va'dasi yo'q bo'lsa — yuk chiqqaniga bugun ${DQ_LATE}-kun bo'lganlar`,
   bad: "Holati «Unmaydigon» (o'zimizning do'konlar va hodimlar qarzisiz)", good: "Holati «Unadigan» (o'zimizning do'konlar va hodimlar qarzisiz)",
+  none: "Holati bo'sh yoki «Nomalum» (o'zimizning do'konlar va hodimlar qarzisiz). Mijozni bosib holatini qo'ysangiz, o'z kartochkasiga o'tadi",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Va'da yoki «Beriladigan sana» ertaga bo'lgan mijozlar — ertaga keladigan pul",
   closed: "Excel kunidan (12-dekabr) beri qarzini uchirib kelayotgan mijozlar: qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
@@ -2811,7 +2814,7 @@ function renderDq(){
     l.forEach(c => { const v = kir ? c.kirim : pd ? c.paid : c.left; if (v > 0.005 || cl){ s[c.currency] += v; n.add(c.source + "|" + c.ckey); if (cl) edi[c.currency] += c.base; } });
     const filt = ["dqJav", "dqHol", "dqSrc", "dqCur"].some(id => $(id).value) || $("q").value.trim();
     if (kir && !filt){ s.uzs = DQ.kirim.uzs; s.usd = DQ.kirim.usd; }
-    if ((k === "own" || k === "staff") && !l.length) return "";
+    if ((k === "own" || k === "staff") && !l.length || k === "none" && !n.size && dqCard !== k) return "";
     const on = k === "all" ? !dqCard : dqCard === k;
     // so'm va $ — bir qatorda yonma-yon (joy yetmasa pastga tushadi)
     const vals = `<div class="vv">${curs.map((x, i) => `<div class="${i ? "v2" : "v sm"}${s[x] > 0.005 ? "" : " z"}">${fmt(s[x], x)}<small>${un(x)}</small></div>`).join("")}</div>`;
@@ -2822,9 +2825,9 @@ function renderDq(){
     return `<div class="card stat${on ? " cf-on" : ""}" data-cf="${k}" title="${esc(DQ_CARD_TIP[k] || "")}${DQ_CARD_TIP[k] ? "\n" : ""}Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})">
       <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
   };
-  // ustunma-ustun to'ldiriladi: Umumiy (2 qator balandlikda) | do'konlar/hodimlar | unmaydigan/unadigan |
+  // ustunma-ustun to'ldiriladi: Umumiy/holati belgilanmagan (u bo'lmasa Umumiy 2 qator) | do'konlar/hodimlar | unmaydigan/unadigan |
   // 15 kundan o'tgan/o'tmagan | bugun beriladigan/berilgan | yopilganlar
-  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed", "tom"];
+  const DQ_ORDER = ["all", "none", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed", "tom"];
   const cards = `<div class="stats dqstats dqcols">${DQ_ORDER.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`;
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
