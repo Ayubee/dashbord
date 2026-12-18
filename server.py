@@ -5137,10 +5137,8 @@ def sd_paid_report(d1, d2, live_age=0):
     for k, c in clients.items():
         xo = None         # Garnier/Linko: eski qarzning Excel summasidan ortig'i (boshlang'ich, davr boshi, qoldi)
         if c.pop("only_new", False):
-            # Excel'da yo'q mijoz — holati avtomatik «Unadigan» (qo'lda qo'yilgani ustun; boshqa valyutada Excel'da
-            # bo'lsa — o'sha yerdagi holati). Hodimlar va o'zimizning do'konlar alohida yuradi.
-            if not c["holat"] and not c["staff"] and c["ckey"] not in own:
-                c["holat"] = xl_hol.get(dq_fkey(c["client"]), DQ_HOLAT[0])
+            # Excel'da yo'q yuk: mijoz boshqa valyutada Excel'da bo'lsa — o'sha yerdagi holati
+            c["holat"] = c["holat"] or xl_hol.get(dq_fkey(c["client"])) or ""
         elif k in qmatch:                         # «Qo'lda» — topilgan buyurtmalar qoldig'i bo'yicha
             sysn, cand, e_map, s_map = qmatch[k]
             c["left"] = min(sum(e_map.get(x, 0.0) for x in cand), c["base"])
@@ -5176,6 +5174,10 @@ def sd_paid_report(d1, d2, live_age=0):
             pl = pays.get(k, [])
             c["start"] = max(c["base"] - sum(a for d, a in pl if d < d1), 0.0)
             c["left"] = max(c["base"] - sum(a for d, a in pl if d <= d2), 0.0)
+        # holati bo'sh yoki «Nomalum» — «Unadigan» hisoblanadi (bazadagi yozuv o'zgarmaydi). Hodimlar va o'zimizning
+        # do'konlar alohida yuradi.
+        if c["holat"] not in DQ_HOLAT[:2] and not c["staff"] and c["ckey"] not in own:
+            c["holat"] = DQ_HOLAT[0]
         n = newl.get(k)
         c["new_base"] = round(n["base"] - n.get("old", 0.0), 2) if n else 0.0
         c["old_base"] = round(n.get("old", 0.0), 2) if n else 0.0     # Excel'ga kirmagan eski yuklar
@@ -5496,7 +5498,7 @@ def dq_list(admin=False, days=1, on=""):
     for c in rep["clients"]:
         c["kirim"] = round(by.get(f"{dq_fkey(c['client'])}|{c['currency']}", 0.0), 2)
     return {"connected": True, "clients": rep["clients"], "kirim": kirim, "summary": rep["summary"], "base_label": rep["base_label"],
-            "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT, "sources": DQ_SRC,
+            "start_at": rep["start_at"], "end_at": rep["end_at"], "javobgars": names, "holats": DQ_HOLAT[:2], "sources": DQ_SRC,
             "admin": admin, "vadalar": vd_list() if admin else [],
             "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS],
             "upd_at": dq_info().get("upd_at", ""), "on": on, "base_day": rep["base_day"],
