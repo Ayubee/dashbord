@@ -689,13 +689,6 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   .dqstats.dqcols .stat[data-cf="all"]{grid-row:span 2;display:flex;flex-direction:column;justify-content:center}
   .dqstats.dqcols .stat[data-cf="all"] .v.sm{font-size:30px} .dqstats.dqcols .stat[data-cf="all"] .v2{font-size:24px}
 }
-/* «sanasi yo'q» bo'lsa — o'sha ustunda uchta kartochka, qolganlari ikkitadan */
-@media (min-width:1100px){
-  .dqstats.dqcols:has([data-cf="nod"]){grid-template-rows:repeat(6,auto)}
-  .dqstats.dqcols:has([data-cf="nod"]) .stat{grid-row:span 3}
-  .dqstats.dqcols:has([data-cf="nod"]) .stat[data-cf="all"]{grid-row:span 6}
-  .dqstats.dqcols:has([data-cf="nod"]) .stat:is([data-cf="late"],[data-cf="nod"],[data-cf="fresh"]){grid-row:span 2;padding:7px 14px}
-}
 /* ixcham kartochkalar */
 .dqstats.dqcols .stat{padding:11px 14px}
 .dqstats.dqcols .stat .l{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -706,6 +699,9 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .dqstats.dqcols .stat:not([data-cf="all"]) .vv .v2{font-size:18px;margin-top:3px}
 .dqstats.dqcols .stat .v2 small,.dqstats.dqcols .stat .v small{font-size:11.5px}
 .dqstats.dqcols .stat .s2{font-size:11px;margin-top:4px}
+.dqstats .stat .nodl{display:block;margin-top:3px;color:var(--orange);cursor:pointer}
+.dqstats .stat .nodl:hover,.dqstats .stat .nodl.on{text-decoration:underline;text-underline-offset:3px}
+.dqstats .stat .nodl.on{font-weight:700}
 .dqstats.dqcols .stat .cv2{font-size:11.5px;margin-top:2px}
 /* switch: ikki tomonida nomi, tanlangani ajralib turadi */
 .dqsw{gap:8px;padding:4px 10px;border-radius:999px;background:var(--g1);border:1px solid var(--line);min-height:38px}
@@ -2901,7 +2897,7 @@ function renderDq(){
     l.forEach(c => { const v = kir ? c.kirim : pd ? c.paid : dqKAmt(k, c); if (v > 0.005 || cl){ s[c.currency] += v; n.add(dqMk(c)); if (cl) edi[c.currency] += c.base; } });
     const filt = ["dqJav", "dqHol", "dqSrc", "dqCur"].some(id => $(id).value) || $("q").value.trim();
     if (kir && !filt){ s.uzs = DQ.kirim.uzs; s.usd = DQ.kirim.usd; }
-    if ((k === "own" || k === "staff" || k === "nod" && dqCard !== k) && !l.length) return "";
+    if ((k === "own" || k === "staff") && !l.length) return "";
     const on = k === "all" ? !dqCard : dqCard === k;
     // so'm va $ — bir qatorda yonma-yon (joy yetmasa pastga tushadi)
     const vals = `<div class="vv">${curs.map((x, i) => `<div class="${i ? "v2" : "v sm"}${s[x] > 0.005 ? "" : " z"}">${fmt(s[x], x)}<small>${un(x)}</small></div>`).join("")}</div>`;
@@ -2910,12 +2906,19 @@ function renderDq(){
       k === "late" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · va'dada bermagan ${new Set(l.filter(dqVdLate).map(dqMk)).size}` :
       kir ? `${filt ? n.size + " ta mijoz" : DQ.kirim.n + " ta to'lov"} · ${Object.keys(DQ.kirim.src).join(" + ")}` :
       cl ? `${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "hodim" : k === "own" ? "do'kon" : "mijoz"}`;
+    // yuk sanasi yo'q qarz — alohida kartochka emas, «Unadigan» ichida bosiladigan qator
+    let nodL = "";
+    if (k === "good"){
+      const nl = all.filter(c => dqKAmt("nod", c) > 0.005), ns = {uzs: 0, usd: 0};
+      nl.forEach(c => ns[c.currency] += dqKAmt("nod", c));
+      if (nl.length || dqCard === "nod") nodL = `<span class="nodl${dqCard === "nod" ? " on" : ""}" data-cf="nod" title="${esc(DQ_CARD_TIP.nod)}">sanasi yo'q ${new Set(nl.map(dqMk)).size} ta: ${curs.map(x => `${fmt(ns[x], x)} ${un(x)}`).join(" · ")}</span>`;
+    }
     return `<div class="card stat${on ? " cf-on" : ""}" data-cf="${k}" title="${esc(DQ_CARD_TIP[k] || "")}${DQ_CARD_TIP[k] ? "\n" : ""}Bosing — jadvalni shu bo'yicha filtrlash" style="color:var(--${col})">
-      <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}</div></div>`;
+      <div class="l">${label()}</div>${vals}${dqConv() && curs.includes("uzs") ? `<div class="cv2">so'mi ≈ ${usd(s.uzs / dqKurs)} $</div>${curs.includes("usd") ? `<div class="cv2"><b>Jami ≈ ${usd(s.uzs / dqKurs + s.usd)} $</b></div>` : ""}` : ""}<div class="s2">${sub}${nodL}</div></div>`;
   };
   // ustunma-ustun to'ldiriladi: Umumiy (2 qator balandlikda) | do'konlar/hodimlar | unmaydigan/unadigan |
   // 15 kundan o'tgan/o'tmagan | bugun beriladigan/berilgan | yopilganlar
-  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "nod", "fresh", "vd", "paid", "closed", "tom"];
+  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed", "tom"];
   const cards = `<div class="stats dqstats dqcols">${DQ_ORDER.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`;
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
@@ -3025,7 +3028,7 @@ function renderDq(){
     renderDq(); });
   dqSelBar(rows);
   box.querySelectorAll("[data-vs]").forEach(b => b.onclick = () => { dqVdSub = b.dataset.vs; renderDq(); });
-  box.querySelectorAll("[data-cf]").forEach(el => el.onclick = () => { const k = el.dataset.cf; dqCard = k === "all" || dqCard === k ? "" : k; dqVdSub = ""; renderDq(); });
+  box.querySelectorAll("[data-cf]").forEach(el => el.onclick = e => { e.stopPropagation(); const k = el.dataset.cf; dqCard = k === "all" || dqCard === k ? "" : k; dqVdSub = ""; renderDq(); });
 }
 for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).onchange = () => renderDq();
 // --- «Yuklar bo'yicha»: har bir ochiq yuk alohida qatorda. Qoldilar yig'indisi mijoz qarziga teng (c.loads — serverdan).
