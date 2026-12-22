@@ -288,6 +288,8 @@ class DB:
                 # o'chirib qo'yilgan terminal: tarixi qoladi, lekin server unga ulanmaydi
                 c.execute("ALTER TABLE terminals ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
             mcols = [r[1] for r in c.execute("PRAGMA table_info(dq_meta)")]
+            if "srok" not in [r[1] for r in c.execute("PRAGMA table_info(sd_debt_snap)")]:
+                c.execute("ALTER TABLE sd_debt_snap ADD COLUMN srok TEXT")     # to'lov muddati (o'tgan kun ko'rinishi uchun)
             if "agent" not in mcols:
                 # qo'lda o'zgartirilgan agent (bo'sh — SalesDoc/Excel'dagi agent)
                 c.execute("ALTER TABLE dq_meta ADD COLUMN agent TEXT")
@@ -4437,10 +4439,10 @@ def sd_open_view(max_age):
 
 
 def _snap_insert(c, day, rows):
-    c.executemany("INSERT OR REPLACE INTO sd_debt_snap(date, oid, client_id, client, tel, agent, exp, currency, odate, summa, debt) "
-                  "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    c.executemany("INSERT OR REPLACE INTO sd_debt_snap(date, oid, client_id, client, tel, agent, exp, currency, odate, summa, debt, srok) "
+                  "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                   [(day, k, r["client_id"], r["client"], r["tel"], r["agent"], r["exp"], r["currency"], r["odate"],
-                    r["summa"], r["debt"]) for k, r in rows.items()])
+                    r["summa"], r["debt"], r.get("srok") or "") for k, r in rows.items()])
 
 
 def sd_debt_snapshot(day):
@@ -4471,9 +4473,17 @@ def _jkey(n):
     return " ".join((n or "").lower().split())
 
 
+DQ_PERSON = {"umid tolipov": "Tolipov Umidjon"}      # bitta odamning boshqacha yozilgan ismi (egasi tasdiqlagan)
+
+
+def dq_person(name):
+    name = " ".join((name or "").split())
+    return DQ_PERSON.get(_jkey(name), name)
+
+
 def dq_jav_name(name):
     """Javobgar nomi: katta-kichik harf yoki bo'shliq farqi bilan yozilgan bo'lsa ham — bazadagi yozilishi bilan bitta."""
-    name = " ".join((name or "").split())[:100]
+    name = dq_person(name)[:100]
     for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''"):
         if _jkey(r["javobgar"]) == _jkey(name):
             return r["javobgar"]
@@ -4810,9 +4820,9 @@ def dq_eff_jav(m, fa=""):
     qo'lda o'zgartirilgan bo'lsa (Excel'dagi oxirgi qiymatdan boshqa) — qo'lda kiritilgani qoladi."""
     m = m or {}
     jav = " ".join((m.get("javobgar") or "").split())
-    if fa and (not jav or _jkey(jav) == _jkey(m.get("xl_jav") or "")):
-        return fa
-    return jav
+    if fa and (not jav or _jkey(dq_person(jav)) == _jkey(dq_person(m.get("xl_jav")))):
+        return dq_person(fa)
+    return dq_person(jav)
 
 
 def firm_snapshot(f, day=None):
@@ -5066,6 +5076,10 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
         if nxt[0]["taken"][11:16] > "06:00":
             notes.append(f"{_ddmm(d2)} kun oxiri nusxasi kech olingan: {_ddmm(nxt[0]['taken'][:10])} {nxt[0]['taken'][11:16]} holati")
         e_rows, end_at = _sd_snap(nxt[0]["date"]), nxt[0]["taken"]
+        lv = (SD_OPEN_CACHE.get("v") or (0, {}))[1]
+        for oid, r in e_rows.items():       # eski nusxalarda muddat saqlanmagan — hozirgi ro'yxatdan
+            if not r.get("srok") and oid in lv:
+                r["srok"] = lv[oid].get("srok") or ""
     e_open, e_srok = _sd_open_by_key(e_rows), _sd_srok_by_key(e_rows)
     meta = dq_meta()
     pays = {}
@@ -5078,7 +5092,7 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
             m = meta.get(b["ckey"]) or {}
             clients[k] = {"ckey": b["ckey"], "client": b["client"], "currency": b["currency"], "source": b["source"],
                           "tel": b["tel"] or "", "agent": dq_agent_of(m, b["agent"]), "agent0": b["agent"] or "",
-                          "javobgar": " ".join((m.get("javobgar") or "").split()) or DQ_NONE, "holat": m.get("holat") or "",
+                          "javobgar": dq_person(m.get("javobgar")) or DQ_NONE, "holat": m.get("holat") or "",
                           "promise": m.get("promise") or "", "comment": m.get("comment") or "",
                           "staff": dq_is_staff(b["client"], m.get("javobgar"), dq_agent_of(m, b["agent"])),
                           "base": 0.0, "start": 0.0, "left": 0.0, "orders": 0, "odates": [], "odates_all": [], "srok": "",
@@ -5711,7 +5725,7 @@ def dq_list(admin=False, days=1, on="", fresh=False):
         vd_sync(rep["clients"])     # va'dalar faqat hozirgi holat bo'yicha tozalanadi
     names = {}
     for n in [x["name"] for x in rep["javobgar"] if x["name"] != DQ_NONE] + \
-            [r["javobgar"] for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''")]:
+            [dq_person(r["javobgar"]) for r in db.q("SELECT DISTINCT javobgar FROM dq_meta WHERE javobgar<>''")]:
         names.setdefault(_jkey(n), n)
     names = sorted(names.values(), key=str.lower)
     kirim = dq_kirim(rep["from"], on or today, stale=not fresh)     # davri uchirilgan qarz bilan bir xil
@@ -5792,7 +5806,7 @@ def _dq_date(v):
 
 def dq_agent_of(m, agent0):
     """Mijozning agenti: dashboard'da qo'lda o'zgartirilgan bo'lsa — o'sha, aks holda SalesDoc/Excel'dagisi."""
-    return " ".join(((m or {}).get("agent") or agent0 or "").split())
+    return dq_person((m or {}).get("agent") or agent0)
 
 
 def _dq_meta_upsert(c, ck, name, by, **f):
@@ -5880,7 +5894,7 @@ def dq_meta_save(b, by):
          "comment": str(b.get("comment") or "").strip()[:2000]}
     if "agent" in b:     # bo'sh — SalesDoc/Excel'dagi agentga qaytadi
         ag = " ".join(str(b.get("agent") or "").split())[:100]
-        f["agent"] = "" if _jkey(ag) == _jkey(b.get("agent0") or "") else ag
+        f["agent"] = "" if _jkey(dq_person(ag)) == _jkey(dq_person(b.get("agent0"))) else ag
     with db.lock:
         _dq_meta_upsert(db.conn, ck, str(b.get("client") or ""), by, **f)
         db.conn.commit()
