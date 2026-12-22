@@ -689,6 +689,13 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   .dqstats.dqcols .stat[data-cf="all"]{grid-row:span 2;display:flex;flex-direction:column;justify-content:center}
   .dqstats.dqcols .stat[data-cf="all"] .v.sm{font-size:30px} .dqstats.dqcols .stat[data-cf="all"] .v2{font-size:24px}
 }
+/* «sanasi yo'q» bo'lsa — o'sha ustunda uchta kartochka, qolganlari ikkitadan */
+@media (min-width:1100px){
+  .dqstats.dqcols:has([data-cf="nod"]){grid-template-rows:repeat(6,auto)}
+  .dqstats.dqcols:has([data-cf="nod"]) .stat{grid-row:span 3}
+  .dqstats.dqcols:has([data-cf="nod"]) .stat[data-cf="all"]{grid-row:span 6}
+  .dqstats.dqcols:has([data-cf="nod"]) .stat:is([data-cf="late"],[data-cf="nod"],[data-cf="fresh"]){grid-row:span 2;padding:7px 14px}
+}
 /* ixcham kartochkalar */
 .dqstats.dqcols .stat{padding:11px 14px}
 .dqstats.dqcols .stat .l{font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1701,6 +1708,14 @@ function showSettings(tab){
   openTab(tab || curTab);
 }
 
+// oyna ko'rinmayotganda so'rov yuborilmaydi; xato bo'lsa oraliq asta uzayadi (1 daqiqagacha)
+const PB = {};
+function pollOk(k, every){
+  const p = PB[k] = PB[k] || {at: 0, fail: 0}, now = Date.now();
+  if (document.hidden || now - p.at < Math.min(every * 2 ** p.fail, 60000) - 200) return false;
+  p.at = now; return true;
+}
+const pollEnd = (k, ok) => { if (PB[k]) PB[k].fail = ok ? 0 : Math.min(PB[k].fail + 1, 6); };
 async function pollState(){
   try{
     const s = S = await j("/api/state");
@@ -1715,7 +1730,8 @@ async function pollState(){
     if (today && s.today !== today && viewDate === today){ viewDate = s.today; $("date").value = viewDate; }
     today = s.today; dateChip();
     if (lastEv) $("lastAgo").textContent = ago(lastEv.time, s.now);
-  }catch(e){}
+    pollEnd("state", true);
+  }catch(e){ pollEnd("state", false); }
 }
 function termStatus(t){
   if (!t.active) return ["muted", "O'chirib qo'yilgan · tarixi saqlanadi"];
@@ -1758,7 +1774,8 @@ async function pollFeed(){
       maxId = d.max_id; showLast(d.events[d.events.length - 1], true);
       if (view === "dash" && ((mode === "day" && viewDate === today) || (mode === "month" && viewMonth === today.slice(0,7)))) load();
     }
-  }catch(e){}
+    pollEnd("feed", true);
+  }catch(e){ pollEnd("feed", false); }
 }
 
 /* ---------- kunlik jadval */
@@ -1892,7 +1909,7 @@ $("qForm").onsubmit = e => { e.preventDefault(); $("q").blur(); };   // Enter / 
 function qPh(){
   if (view === "sales") return shopSel ? "Sotuvchi yoki rasxod..." : ({sales: "Sotuvchi yoki mahsulot...", shops: "Do'kon...", stock: "Mahsulot yoki SKU...", debts: "Mijoz, telefon yoki do'kon...", exp: "Kategoriya, turi yoki izoh..."})[sv] || "Qidirish...";
   if (view === "exp") return "Fond, statya, izoh yoki muallif...";
-  if (view === "dq") return "Mijoz, javobgar, telefon yoki yuk ID...";
+  if (view === "dq") return "Mijoz, javobgar, telefon yoki izoh...";
   return "Xodim, tabel raqami yoki bo'lim...";
 }
 function qReset(){ const q = $("q"); q.value = ""; $("qClr").hidden = true; qTyped = false; q.placeholder = qPh(); }
@@ -2541,6 +2558,8 @@ $("dqByS").onchange = () => { dqBy = $("dqByS").checked ? "agent" : "jav"; $("dq
 const DQ_PER = {1: "Bugun", 7: "7 kunda", 15: "15 kunda", 30: "1 oyda"};
 // davr nomi: o'tgan kun tanlangan bo'lsa — «14.12 kuni», «14.12 gacha 7 kunda»
 const dqPer = () => !dqOn ? DQ_PER[dqDays] || "Bugun" : dqDays === 1 ? `${ddmm(dqOn).slice(0, 5)} kuni` : `${ddmm(dqOn).slice(0, 5)} gacha ${DQ_PER[dqDays]}`;
+// davr boshidan nusxa bo'lmasa — haqiqiy sanalar: «13.12 – 22.12»
+const dqPerD = () => dqDays > 1 && DQ && DQ.from > DQ.from_want ? `${ddmm(DQ.from).slice(0, 5)} – ${ddmm(dqRef()).slice(0, 5)}` : dqPer();
 const dqOwnSet = () => new Set((DQ && DQ.own) || []);
 const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
 const usd = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2}).replace(/[  ]/g, " ");
@@ -2552,16 +2571,22 @@ function showDq(){
   $("pageTitle").textContent = "Qarzdorlik"; setNav("dq");
   loadDq();
 }
-async function loadDq(){
+let dqReT = 0;
+async function loadDq(fresh){
+  clearTimeout(dqReT);
   const seq = ++dqSeq;
-  $("dqUpd").textContent = "Yuklanmoqda… (SalesDoc'dan o'qilmoqda)";
+  $("dqUpd").textContent = "Yuklanmoqda…";
   try{
-    const d = await j("/api/dq?days=" + dqDays + (dqOn ? "&date=" + dqOn : ""));
+    const d = await j("/api/dq?days=" + dqDays + (dqOn ? "&date=" + dqOn : "") + (fresh === true ? "&fresh=1" : ""));
     if (seq !== dqSeq) return;
     DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); if (!vdAdmin) $("dqVd").value = "";
     $("dqNot").hidden = d.connected !== false;
     const fErr = Object.values(d.firms || {}).filter(x => x.connected && x.error).map(x => `${x.name}: ${x.error} — ${x.name} qarzlari oxirgi olingan holat bo'yicha`);
     if (d.kirim && d.kirim.errors && d.kirim.errors.length) fErr.push(`Kirim summa (to'lovlar): ${d.kirim.errors.join("; ")}${d.kirim.ok ? "" : " — qarz kamayishidan hisoblandi"}`);
+    fErr.push(...(d.notes || []));
+    if (d.late && d.late.n) fErr.push(`Shu sanali, lekin keyin kiritilgan yuklar (hisobga kirmagan): ${d.late.n} ta · ${["uzs", "usd"].filter(x => d.late[x] > 0.005).map(x => mny(d.late[x], x)).join(" · ")}`);
+    const dup = d.clients.filter(c => c.dup); if (dup.length) fErr.push(`Takror bo'lishi mumkin: ${[...new Set(dup.map(c => c.client))].join(", ")}`);
+    if (d.refreshing && !dqOn) dqReT = setTimeout(dqAgain, 9000);
     $("dqErr").hidden = !d.error && !fErr.length; $("dqErr").textContent = [d.error || "", ...fErr].filter(Boolean).join(" · ");
     if (d.empty && d.connected !== false) $("dqErr").innerHTML = "Boshlang'ich holat yo'q. <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
     if (d.base_day) $("dqOnIn").min = d.base_day;
@@ -2574,6 +2599,12 @@ async function loadDq(){
     $("dqfHol").innerHTML = '<option value="">—</option>' + (d.holats || []).map(h => `<option>${esc(h)}</option>`).join("");
     renderDq();
   }catch(e){ if (seq === dqSeq){ $("dqUpd").textContent = ""; $("dqErr").hidden = false; $("dqErr").textContent = e.message; } }
+}
+// yangisi fonda olinayotgan bo'lsa — tayyor bo'lgach jadval o'zi yangilanadi (oyna ochiq yoki yozilayotgan paytda emas)
+function dqAgain(){
+  if (view !== "dq" || dqOn || document.hidden) return;
+  if (document.querySelector("[id^='m'].open") || document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)){ dqReT = setTimeout(dqAgain, 9000); return; }
+  loadDq();
 }
 // sana tugmasi (faqat Qarzdorlikda): o'tgan kunni tanlash; bugun tanlansa — jonli holat
 // brauzerning o'z kalendari o'rniga: o'zbekcha, sana tugmasi ostida ochiladi;
@@ -2594,8 +2625,8 @@ function dqCalRender(){
   let cells = "";
   for (let i = 0; i < lead; i++) cells += '<span class="cd x"></span>';
   for (let d = 1; d <= nd; d++){
-    const v = `${dqCalM}-${String(d).padStart(2, "0")}`, off = v > t || (mn && v < mn);
-    cells += `<button type="button" class="cd${v === sel ? " on" : ""}${v === t ? " td" : ""}" data-d="${v}"${off ? " disabled" : ""}>${d}</button>`;
+    const v = `${dqCalM}-${String(d).padStart(2, "0")}`, off = v > t || (mn && v < mn) || (v < t && !!DQ && !!DQ.snap_days && !DQ.snap_days.includes(v));
+    cells += `<button type="button" class="cd${v === sel ? " on" : ""}${v === t ? " td" : ""}" data-d="${v}"${off ? ` disabled${v < t && !(mn && v < mn) ? ' title="Bu kun uchun nusxa yo\'q"' : ""}` : ""}>${d}</button>`;
   }
   $("dqCal").innerHTML = `<div class="ch"><button type="button" data-m="${prev}" title="Oldingi oy"${mn && prev < mn.slice(0, 7) ? " disabled" : ""}>‹</button>
     <b>${CAL_M[m - 1]} ${y}</b><button type="button" data-m="${next}" title="Keyingi oy"${next > t.slice(0, 7) ? " disabled" : ""}>›</button></div>
@@ -2636,10 +2667,12 @@ const dayDiff = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "
 let VD = {}, vdAdmin = false, vdCur = null;
 const vdKey = c => c.source + "|" + c.ckey;
 const vdOf = c => VD[vdKey(c)] || null;
-const vdKind = v => { const t = localToday(); return !v ? "" : v.sana === t ? "today" : v.sana < t ? "late" : "future"; };
+const dqRef = () => dqOn || today || localToday();   // Qarzdorlikda hamma muddat shu sanadan sanaladi (o'tgan kun tanlansa — o'sha kun)
+const dqRefT = (a, b) => dqOn ? b + ddmm(dqOn).slice(0, 5) : a;   // «bugun» yoki «20.12»
+const vdKind = v => { const t = dqRef(); return !v ? "" : v.sana === t ? "today" : v.sana < t ? "late" : "future"; };
 function vdBadge(v){
   if (!v) return "";
-  const k = vdKind(v), txt = k === "today" ? "📅 Bugun pul beradi" : k === "late" ? `📅 Va'da ${ddmm(v.sana)} edi` : `📅 ${ddmm(v.sana)}`;
+  const k = vdKind(v), txt = k === "today" ? dqRefT("📅 Bugun pul beradi", "📅 Va'da ") : k === "late" ? `📅 Va'da ${ddmm(v.sana)} edi` : `📅 ${ddmm(v.sana)}`;
   const tip = (v.izoh ? v.izoh + "\n" : "") + (v.excel ? "Jadvaldagi «Beriladigan sana»dan" : `Qo'ydi: ${v.kim || "—"}${v.qachon ? " · " + fmtDT2(v.qachon) : ""}`);
   return `<span class="vdb ${k === "future" ? "" : k}" title="${esc(tip)}">${txt}</span>`;
 }
@@ -2657,7 +2690,7 @@ function renderVdBox(){
   box.hidden = !vdAdmin || !c; if (box.hidden){ box.innerHTML = ""; return; }
   const v = vdOf(c);
   box.innerHTML = `<div class="vdcard"><div class="vdt"><span>To'lov va'dasi</span>${v ? '<button class="link" type="button" id="vdEdit">O\'zgartirish</button>' : ""}</div>
-    ${v ? `<div class="vdd">📅 ${ddmm(v.sana)} ${vdKind(v) === "future" ? `<span class="muted" style="font-size:13px;font-weight:500">${dayDiff(localToday(), v.sana)} kundan keyin</span>` : vdBadge(v)}</div>${v.izoh ? `<div class="vdi">${esc(v.izoh)}</div>` : ""}
+    ${v ? `<div class="vdd">📅 ${ddmm(v.sana)} ${vdKind(v) === "future" ? `<span class="muted" style="font-size:13px;font-weight:500">${dayDiff(dqRef(), v.sana)} kundan keyin</span>` : vdBadge(v)}</div>${v.izoh ? `<div class="vdi">${esc(v.izoh)}</div>` : ""}
       <div class="vdw">${v.excel ? "Jadvaldagi «Beriladigan sana»dan (Excel yoki shu oynadagi maydon). Alohida va'da qo'yilsa, o'sha ko'rsatiladi." : `Qo'ydi: ${esc(v.kim || "—")}${v.qachon ? " · " + esc(fmtDT2(v.qachon)) : ""}`}</div>`
       : `<button class="btn ghost full" type="button" id="vdEdit">📅 Pul beradigan sanani belgilash</button>`}</div>`;
   $("vdEdit").onclick = () => openVd(c);
@@ -2717,13 +2750,31 @@ $("vdDel").onclick = () => { if (confirm("To'lov va'dasi o'chirilsinmi?")) vdSen
 
 // kartochkalar — bosilsa jadval shu bo'yicha filtrlanadi; so'm va $ bitta kartochkada
 const DQ_LATE = 15;   // yuk chiqqan sanadan shuncha kundan ko'p o'tsa — muddati o'tgan
-const dqOld = c => !!c.odate && dayDiff(c.odate, localToday()) > DQ_LATE;
+const dqOld = c => !!c.odate && dayDiff(c.odate, dqRef()) > DQ_LATE;
 const dqVdLate = c => dqOpen(c) && vdKind(vdOf(c)) === "late";        // va'da / «Beriladigan sana» o'tib ketgan, qarzi hali bor
 // «Unadigan · 15 kundan o'tgan»: yuk chiqqaniga 15 kundan ko'p bo'lgan yoki va'dasi o'tib ketgan
 const dqLate = c => c.holat === "Unadigan" && (dqOld(c) || dqVdLate(c));
+// «Unadigan» qarz uch qismga bo'linadi, har so'm faqat bittasida: va'dasi o'tgan mijozning hamma qarzi — «o'tgan»;
+// qolganlarda har bir yuk o'z sanasi bo'yicha: 15 kundan oshgani — «o'tgan», sanasizi — «sanasi yo'q», qolgani — «o'tmagan»
+function dqSplit(c){
+  if (c.holat !== "Unadigan" || !dqPlain(c) || !dqOpen(c)) return {late: 0, nod: 0, fresh: 0, old: 0};
+  const L = c.loads && c.loads.length ? c.loads : [["", c.odate, c.left, c.left, ""]], S = f => L.filter(f).reduce((a, l) => a + l[3], 0);
+  const old = Math.min(S(ldLate), c.left), nod = Math.min(S(l => !l[1]), c.left - old);
+  if (dqVdLate(c)) return {late: c.left, nod: 0, fresh: 0, old};
+  const fr = c.left - old - nod;
+  return {late: old, nod, fresh: fr > 0.02 ? fr : 0, old};
+}
+const DQ_PART = ["late", "nod", "fresh"];
+const dqKAmt = (k, c) => !DQ_PART.includes(k) ? c.left : k === "late" && dqCard === "late" && dqVdSub === "old" ? dqSplit(c).old : dqSplit(c)[k];
+// shu kartochka tanlanganda jadval, Excel va PDF ham faqat tegishli qismni ko'rsatadi (full — mijozning jami qarzi)
+function dqPart(c){
+  const k = dqCard, v = dqKAmt(k, c), all = k === "late" && dqVdLate(c) && dqVdSub !== "old";
+  if (Math.abs(v - c.left) < 0.02) return c;
+  return {...c, _o: c, full: c.left, left: v, loads: (c.loads || []).filter(l => all || (k === "late" ? ldLate(l) : k === "nod" ? !l[1] : l[1] && !ldLate(l)))};
+}
 // «Kutilayotgan summa»: va'da / «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — eng eski to'lanmagan yuk chiqqaniga
 // bugun aynan 15-kun. Muddati o'tib ketganlar bu yerda emas — «Unadigan · 15 kundan o'tgan»da
-const dqExpKind = c => vdKind(vdOf(c)) === "today" ? "today" : c.odate && dqOpen(c) && !vdOf(c) && dayDiff(c.odate, localToday()) === DQ_LATE ? "d15" : "";
+const dqExpKind = c => vdKind(vdOf(c)) === "today" ? "today" : c.odate && dqOpen(c) && !vdOf(c) && dayDiff(c.odate, dqRef()) === DQ_LATE ? "d15" : "";
 // holat kartochkalari (unadigan / unmaydigan) — o'zimizning do'konlar va hodimlar qarzisiz (ular alohida)
 const dqPlain = c => !dqOwnSet().has(c.ckey) && !c.staff;
 // kirim (SalesDoc / Garnier «Оплаты клиентов») — filtr bo'lmasa jami, filtr bo'lsa — ko'rinayotgan mijozlarniki
@@ -2734,35 +2785,30 @@ const DQ_CARDS = [
   ["staff", () => "Hodimlar qarzi", "orange", c => !!c.staff && !dqOwnSet().has(c.ckey)],
   ["bad", () => "Unmaydigan", "red", c => dqPlain(c) && c.holat === "Unmaydigon"],
   ["good", () => "Unadigan", "teal", c => dqPlain(c) && c.holat === "Unadigan"],
-  ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", c => dqPlain(c) && dqLate(c) && (dqCard !== "late" || !dqVdSub || (dqVdSub === "old" ? dqOld(c) : dqVdLate(c)))],
-  ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => dqPlain(c) && c.holat === "Unadigan" && !dqLate(c)],
+  ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", c => dqKAmt("late", c) > 0.005 && (dqCard !== "late" || dqVdSub !== "vl" || dqVdLate(c))],
+  ["nod", () => "Unadigan · sanasi yo'q", "orange", c => dqKAmt("nod", c) > 0.005],
+  ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => dqKAmt("fresh", c) > 0.005],
   ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqExpKind(c); return !!k && (dqCard !== "vd" || !dqVdSub || k === dqVdSub); }],
   // bugun — «Kirim summa», boshqa davr yoki sana tanlansa — «Kirim summa · 7 kunda» kabi
-  ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPer()}`, "green", c => dqKirimOn() ? c.kirim > 0.005 : c.paid > 0.005],
+  ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPerD()}`, "green", c => dqKirimOn() ? c.kirim > 0.005 : c.paid > 0.005],
   ["closed", () => "Qarzini uchirayotganlar", "green", c => c.total > 0.005],
-  ["tom", () => "Ertaga kutilayotgan", "yel", c => { const v = vdOf(c); return !!v && v.sana === addDays(localToday(), 1) && dqOpen(c); }],
+  ["tom", () => dqOn ? `${ddmm(addDays(dqOn, 1)).slice(0, 5)} da kutilayotgan` : "Ertaga kutilayotgan", "yel", c => { const v = vdOf(c); return !!v && v.sana === addDays(dqRef(), 1) && dqOpen(c); }],
 ];
-const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: yuk chiqqaniga ${DQ_LATE} kundan ko'p bo'lgan yoki va'dasi / «Beriladigan sana»si o'tib ketgan`,
-  fresh: `Holati «Unadigan», yuk chiqqaniga ${DQ_LATE} kundan oshmagan va va'dasi o'tmagan`, vd: `Va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — yuk chiqqaniga bugun ${DQ_LATE}-kun bo'lganlar`,
+const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_LATE} kundan oshgan yuklar qoldig'i; va'dasi / «Beriladigan sana»si o'tib ketgan mijozning hamma qarzi`,
+  nod: "Holati «Unadigan», yuk chiqqan sanasi kiritilmagan qarz — muddati o'tgan-o'tmagani noma'lum",
+  fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `Va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — yuk chiqqaniga bugun ${DQ_LATE}-kun bo'lganlar`,
   bad: "Holati «Unmaydigon» (o'zimizning do'konlar va hodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va hodimlar qarzisiz)",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Va'da yoki «Beriladigan sana» ertaga bo'lgan mijozlar — ertaga keladigan pul",
   closed: "Excel kunidan (12-dekabr) beri qarzini uchirib kelayotgan mijozlar: qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
-// yuk ID si ekranda va Excel'da faqat raqami bilan: «d0_20296» → «20296»
-const oidN = id => String(id || "").split("_").pop();
-// yuk ID bo'yicha qidirish: «20296» (yoki «d0_20296») — to'liq mos kelishi kerak (telefon va nomlar bilan adashmasin)
-function dqOid(c){
-  const q = $("q").value.trim().toLowerCase();
-  return /^([a-z]\w*_)?\d+$/.test(q) ? (c.oids || []).find(([id]) => { id = id.toLowerCase(); return id === q || oidN(id) === q; }) : null;
-}
 function dqRows(withCard = true){
   if (!DQ) return [];
   // qarzi 0 bo'lganlar faqat «Qarzi yopilganlar» kartochkasida (va «berilgan pullar»da — bugun to'liq uchirganlar)
-  if (withCard) return dqRows(false).filter(c => dqCardOk(c) && (dqOpen(c) || dqCard === "closed" || dqCard === "paid" || dqOid(c)));
+  if (withCard) return dqRows(false).filter(c => dqCardOk(c) && (dqOpen(c) || dqCard === "closed" || dqCard === "paid")).map(c => DQ_PART.includes(dqCard) ? dqPart(c) : c);
   const jv = $("dqJav").value, hl = $("dqHol").value, sr = $("dqSrc").value, cu = $("dqCur").value, vf = vdAdmin ? $("dqVd").value : "";
   return DQ.clients.filter(c => (!jv || dqWho(c) === jv) && (!hl || (c.holat || "— (ko'rsatilmagan)") === hl)
-    && (!sr || (SRC_N[c.source] || c.source) === sr) && (!cu || c.currency === cu) && vdMatch(c, vf) && (qm(c.client, c.javobgar, c.agent, c.tel, c.comment) || !!dqOid(c)));
+    && (!sr || (SRC_N[c.source] || c.source) === sr) && (!cu || c.currency === cu) && vdMatch(c, vf) && qm(c.client, c.javobgar, c.agent, c.tel, c.comment));
 }
 // yashiriladigan ustunlar (Mijoz va Qoldi doim ko'rinadi); shu qurilmada saqlanadi
 const DQ_COLS_OPT = [["src", "Manba"], ["who", "Javobgar / Agent"], ["holat", "Holati"], ["odate", "Yuk chiqqan"], ["srok", "To'lov muddati"],
@@ -2817,15 +2863,15 @@ function renderDq(){
   const card = ([k, label, col, f]) => {
     const l = k === "all" ? all : all.filter(f), pd = k === "paid", s = {uzs: 0, usd: 0}, n = new Set();
     const cl = k === "closed", edi = {uzs: 0, usd: 0}, kir = pd && dqKirimOn();
-    l.forEach(c => { const v = kir ? c.kirim : pd ? c.paid : c.left; if (v > 0.005 || cl){ s[c.currency] += v; n.add(c.source + "|" + c.ckey); if (cl) edi[c.currency] += c.base; } });
+    l.forEach(c => { const v = kir ? c.kirim : pd ? c.paid : dqKAmt(k, c); if (v > 0.005 || cl){ s[c.currency] += v; n.add(k === "own" ? c.ckey : c.source + "|" + c.ckey); if (cl) edi[c.currency] += c.base; } });
     const filt = ["dqJav", "dqHol", "dqSrc", "dqCur"].some(id => $(id).value) || $("q").value.trim();
     if (kir && !filt){ s.uzs = DQ.kirim.uzs; s.usd = DQ.kirim.usd; }
-    if ((k === "own" || k === "staff") && !l.length) return "";
+    if ((k === "own" || k === "staff" || k === "nod" && dqCard !== k) && !l.length) return "";
     const on = k === "all" ? !dqCard : dqCard === k;
     // so'm va $ — bir qatorda yonma-yon (joy yetmasa pastga tushadi)
     const vals = `<div class="vv">${curs.map((x, i) => `<div class="${i ? "v2" : "v sm"}${s[x] > 0.005 ? "" : " z"}">${fmt(s[x], x)}<small>${un(x)}</small></div>`).join("")}</div>`;
     const vdN = x => new Set(all.filter(c => dqExpKind(c) === x && (x === "today" || c.left > 0.005)).map(c => c.source + "|" + c.ckey)).size;
-    const sub = k === "vd" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · sanasi bugun ${vdN("today")} · bugun ${DQ_LATE}-kun ${vdN("d15")}` :
+    const sub = k === "vd" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · sanasi ${dqRefT("bugun", "")} ${vdN("today")} · ${dqRefT("bugun", "") + (dqOn ? " da" : "")} ${DQ_LATE}-kun ${vdN("d15")}` :
       k === "late" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · va'dada bermagan ${new Set(l.filter(dqVdLate).map(c => c.source + "|" + c.ckey)).size}` :
       kir ? `${filt ? n.size + " ta mijoz" : DQ.kirim.n + " ta to'lov"} · ${Object.keys(DQ.kirim.src).join(" + ")}` :
       cl ? `${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${l.filter(c => !dqOpen(c)).length}` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "hodim" : k === "own" ? "do'kon" : "mijoz"}`;
@@ -2834,11 +2880,11 @@ function renderDq(){
   };
   // ustunma-ustun to'ldiriladi: Umumiy (2 qator balandlikda) | do'konlar/hodimlar | unmaydigan/unadigan |
   // 15 kundan o'tgan/o'tmagan | bugun beriladigan/berilgan | yopilganlar
-  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed", "tom"];
+  const DQ_ORDER = ["all", "own", "staff", "bad", "good", "late", "nod", "fresh", "vd", "paid", "closed", "tom"];
   const cards = `<div class="stats dqstats dqcols">${DQ_ORDER.map(k => card(DQ_CARDS.find(x => x[0] === k))).join("")}</div>`;
   const zero = c => `<span class="muted">${mny(0, c)}</span>`;   // $ — 0,00 $
   const cv = (c, v) => c.currency === "uzs" ? dqUz$(v) : "";
-  const VSUB = {vd: ["Kutilayotgan summa", [["", "Hammasi"], ["today", "📅 Sanasi bugun"], ["d15", `⏰ Yuk chiqqaniga bugun ${DQ_LATE}-kun`]]],
+  const VSUB = {vd: ["Kutilayotgan summa", [["", "Hammasi"], ["today", "📅 Sanasi " + dqRefT("bugun", "")], ["d15", `⏰ Yuk chiqqaniga ${dqRefT("bugun", "")}${dqOn ? " da" : ""} ${DQ_LATE}-kun`]]],
     late: [`${DQ_LATE} kundan o'tgan`, [["", "Hammasi"], ["old", `⏰ Yuk chiqqaniga ${DQ_LATE} kundan oshgan`], ["vl", "⚠️ Aytgan kunida bermaganlar"]]]}[dqCard];
   const vdSeg = !VSUB ? "" : `<div class="dqsub"><span class="muted">${VSUB[0]}:</span><div class="seg" id="dqVdSub">${VSUB[1]
     .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>`;
@@ -2847,10 +2893,10 @@ function renderDq(){
   const showAg = grouped ? dqBy === "jav" : $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
   if (dqSortK && DQ_SORT[dqSortK]) rows.sort(dqCmp(dqSortK, showAg));
   const per = dqPer(), gWho = dqBy === "agent" ? "Agentlar" : "Javobgarlar";
-  const row = c => { const late = c.promise && c.promise < today && c.left > 0.005, oid = dqOid(c);
+  const row = c => { const late = c.promise && c.promise < dqRef() && c.left > 0.005;
         const pk = dqSel && dqSel.has(c.ckey);
-        return `<tr data-dq="${DQ.clients.indexOf(c)}"${pk ? ' class="dqpick"' : ""} style="cursor:pointer" title="${dqSel ? "Bosing — belgilash / belgini olish" : `Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}`}">
-        <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${oid ? `<div style="font-size:12px;color:var(--teal)">Yuk ${esc(oidN(oid[0]))}${oid[1] ? " · " + ddmm(oid[1]) : ""}${(l => l ? " · qoldi " + mny(l[3], c.currency) : "")((c.loads || []).find(l => l[0] === oid[0]))}</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
+        return `<tr data-dq="${DQ.clients.indexOf(c._o || c)}"${pk ? ' class="dqpick"' : ""} style="cursor:pointer" title="${dqSel ? "Bosing — belgilash / belgini olish" : `Bosing — izoh, sana, javobgar${c.source !== "salesdoc" ? ", uchirilgan summa" : ""}`}">
+        <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${c.dup ? `<div style="font-size:12px;color:var(--orange)" title="Bitta buyurtma ikki qarz qatorida turibdi: ${esc(c.dup)}. Tekshirib, birini tuzating">⚠ takror bo'lishi mumkin</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
         <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : c.sync ? (c.source === "qolda" && c.sync_src ? `<span class="pill" title="Excel'da qo'lda edi — ${esc(SRC_N[c.sync_src] || c.sync_src)}'da shu mijozning buyurtmasi topildi, qoldig'i o'sha yerdan">Qo'lda → ${esc(SRC_N[c.sync_src] || c.sync_src)} ⟳</span>` : `<span class="pill" title="${esc(SRC_N[c.source] || c.source)} tizimidan avtomatik">${esc(SRC_N[c.source] || c.source)} ⟳</span>`) : `<span class="pill p-term" title="Qo'lda: uchirilgan summa mijoz oynasida yoziladi">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
         <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
@@ -2858,7 +2904,7 @@ function renderDq(){
         <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}${c.new_base > 0.005 ? `<small class="muted" title="Excel kunidan keyin chiqqan yuklar (SalesDoc / Garnier / Linko'dan)">shundan yangi yuk ${mny(c.new_base, c.currency)}</small>` : ""}${c.old_base > 0.005 ? `<small class="muted" title="Excel'ga kirmagan eski yuklar (yil boshidan, SalesDoc / Garnier / Linko'dan)">${c.old_base >= c.base - 0.005 ? "Excel'da yo'q · eski yuk" : "shundan Excel'da yo'q eski yuk " + mny(c.old_base, c.currency)}</small>` : ""}</td>
         <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>${cv(c, c.total)}` : zero(c.currency)}</td>
         <td class="num">${c.total > 0.005 ? dqPc(c.total, c.base) : '<span class="muted">0%</span>'}</td>
-        <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) + cv(c, c.left) : mny(0, c.currency) + " ✓"}</td>
+        <td class="num strong" style="color:${c.left > 0.005 ? "var(--red)" : "var(--teal)"}">${c.left > 0.005 ? mny(c.left, c.currency) + cv(c, c.left) + (c.full ? `<small class="muted" style="display:block;font-weight:500" title="Mijozning jami qolgan qarzi">jami ${mny(c.full, c.currency)}</small>` : "") : mny(0, c.currency) + " ✓"}</td>
         <td class="num">${c.paid > 0.005 ? `<b style="color:var(--green)">${mny(c.paid, c.currency)}</b>${cv(c, c.paid)}` : '<span class="muted">—</span>'}</td>
         <td class="num ${late ? "bad" : ""}">${c.promise ? ddmm(c.promise) + (late ? " ⚠" : "") : '<span class="muted">—</span>'}</td>
         <td style="max-width:260px;white-space:normal;font-size:12.5px">${esc(c.comment)}</td></tr>`; };
@@ -2931,11 +2977,10 @@ for (const id of ["dqJav", "dqHol", "dqSrc", "dqCur", "dqVd"]) $(id).onchange = 
 // --- «Yuklar bo'yicha»: har bir ochiq yuk alohida qatorda. Qoldilar yig'indisi mijoz qarziga teng (c.loads — serverdan).
 // Kartochka va filtrlar mijoz bo'yicha ishlaydi; muddat (15 kun) esa shu yerda yukning o'z sanasidan tanlanadi.
 let dqLoads = false, dqLdAge = "", dqLdK = "d", dqLdD = 1;
-const ldAge = l => l[1] ? dayDiff(l[1], localToday()) : null, ldLate = l => (ldAge(l) ?? -1) > DQ_LATE;
+const ldAge = l => l[1] ? dayDiff(l[1], dqRef()) : null, ldLate = l => (ldAge(l) ?? -1) > DQ_LATE;
 // [kalit, sarlavha, tur, qiymat(c, l), katak(c, l), yashirish kaliti, Excel kengligi]
 const DQ_LD = [
   ["client", "Mijoz", "s", c => c.client, null, "", 34],
-  ["id", "Yuk ID", "s", (c, l) => oidN(l[0]), (c, l) => l[0] ? esc(oidN(l[0])) : `<span class="muted" title="Bu qism alohida yukka bog'lanmagan (qo'lda yuritiladigan yoki ID si olinmagan)">—</span>`, "", 13],
   ["src", "Manba", "s", c => SRC_N[c.source] || c.source, c => `<span class="pill">${esc(SRC_N[c.source] || c.source)}</span>`, "src", 11],
   ["d", "Yuk chiqqan", "d", (c, l) => l[1], (c, l) => l[1] ? ddmm(l[1]) : "—", "odate", 12],
   ["age", "Necha kun", "a", (c, l) => ldAge(l), (c, l) => l[1] ? `<span class="${ldLate(l) ? "bad" : ""}">${ldAge(l)} kun</span>` : "—", "odate", 10],
@@ -2949,29 +2994,25 @@ const DQ_LD = [
   ["promise", "Beriladigan sana", "d", c => c.promise || "", c => c.promise ? ddmm(c.promise) : "—", "promise", 14],
   ["comment", "Izoh", "s", c => c.comment || "", null, "comment", 60],
 ];
-const dqLvSeg = () => `<div class="seg" id="dqLvSeg"><button type="button" data-lv="" class="${dqLoads ? "" : "on"}" title="Har bir mijoz — bitta qator, hamma yuklari jamlangan">Mijozlar</button><button type="button" data-lv="1" class="${dqLoads ? "on" : ""}" title="Har bir ochiq yuk alohida qatorda: ID, sana, necha kun bo'lgani va o'z qoldig'i">📦 Yuklar</button></div>`;
+const dqLvSeg = () => `<div class="seg" id="dqLvSeg"><button type="button" data-lv="" class="${dqLoads ? "" : "on"}" title="Har bir mijoz — bitta qator, hamma yuklari jamlangan">Mijozlar</button><button type="button" data-lv="1" class="${dqLoads ? "on" : ""}" title="Har bir ochiq yuk alohida qatorda: sana, necha kun bo'lgani va o'z qoldig'i">📦 Yuklar</button></div>`;
 function dqLdView(rows){
-  const q = $("q").value.trim(), all = [];
-  for (const c of rows){
-    const o = q && !qm(c.client, c.javobgar, c.agent, c.tel, c.comment) ? dqOid(c) : null;   // ID bilan topilgan — faqat o'sha yuk
-    for (const l of c.loads || []) if (!o || l[0] === o[0]) all.push([c, l]);
-  }
+  const all = rows.flatMap(c => (c.loads || []).map(l => [c, l]));
   const C = DQ_LD.filter(x => !x[5] || !dqHide.has(x[5])), col = DQ_LD.find(x => x[0] === dqLdK), money = col[2] === "u";
-  const list = all.filter(([, l]) => !dqLdAge || ldLate(l) === (dqLdAge === "late"));
+  const list = all.filter(([, l]) => !dqLdAge || (dqLdAge === "nod" ? !l[1] : dqLdAge === "late" ? ldLate(l) : !!l[1] && !ldLate(l)));
   list.sort((a, b) => {
     if (money && a[0].currency !== b[0].currency) return a[0].currency === "uzs" ? -1 : 1;
     const x = col[3](...a), y = col[3](...b), ex = x === "" || x == null, ey = y === "" || y == null;
     return ex || ey ? ex - ey : dqLdD * (typeof x === "number" ? x - y : dqColl.compare(x, y)) || dqColl.compare(a[0].client, b[0].client);
   });
   const tot = l => { const t = {uzs: 0, usd: 0}; l.forEach(([c, x]) => t[c.currency] += x[3]); return ["uzs", "usd"].filter(k => t[k] > 0.005).map(k => mny(t[k], k)).join(" · ") || "0"; };
-  const late = all.filter(([, l]) => ldLate(l)), fresh = all.filter(([, l]) => !ldLate(l)), num = x => x[2] === "u" || x[2] === "a";
+  const late = all.filter(([, l]) => ldLate(l)), fresh = all.filter(([, l]) => l[1] && !ldLate(l)), nod = all.filter(([, l]) => !l[1]), num = x => x[2] === "u" || x[2] === "a";
   const shown = list.slice(0, 400);
-  const html = `<div class="card tablecard"><div class="dqgbar">${dqLvSeg()}<div class="seg" id="dqLdSeg">${[["", "Hamma yuklar", all], ["late", `${DQ_LATE} kundan o'tgan`, late], ["fresh", `${DQ_LATE} kun o'tmagan`, fresh]]
+  const html = `<div class="card tablecard"><div class="dqgbar">${dqLvSeg()}<div class="seg" id="dqLdSeg">${[["", "Hamma yuklar", all], ["late", `${DQ_LATE} kundan o'tgan`, late], ["fresh", `${DQ_LATE} kun o'tmagan`, fresh], ...(nod.length || dqLdAge === "nod" ? [["nod", "Sanasi yo'q", nod]] : [])]
       .map(([k, t, l]) => `<button type="button" data-la="${k}" class="${dqLdAge === k ? "on" : ""}">${t} (${l.length})</button>`).join("")}</div>
       <span class="muted">Qoldi: <b style="color:var(--red)">${tot(list)}</b></span><span class="sp"></span>
       <button type="button" class="btn ghost sm" id="dqLdXl"${list.length ? "" : " disabled"} title="Shu ro'yxatdagi yuklarni Excel (.xlsx) qilib yuklab olish">⬇ Excel</button></div>
     <div class="tablewrap dqlt"><table><thead><tr>${C.map(x => `<th class="dqsort${num(x) ? " num" : ""}${dqLdK === x[0] ? " on" : ""}" data-lk="${x[0]}" title="Bosing — saralash">${x[1]}<span class="sa">${dqLdK === x[0] ? (dqLdD === 1 ? "▲" : "▼") : "⇅"}</span></th>`).join("")}</tr></thead><tbody>
-    ${shown.map(([c, l]) => `<tr data-dq="${DQ.clients.indexOf(c)}"${dqSel && dqSel.has(c.ckey) ? ' class="dqpick"' : ""} style="cursor:pointer">${C.map(x => x[0] === "client"
+    ${shown.map(([c, l]) => `<tr data-dq="${DQ.clients.indexOf(c._o || c)}"${dqSel && dqSel.has(c.ckey) ? ' class="dqpick"' : ""} style="cursor:pointer">${C.map(x => x[0] === "client"
       ? `<td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${dqSel.has(c.ckey) ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b></td>`
       : `<td class="${num(x) ? "num" : ""}">${x[4] ? x[4](c, l) : esc(x[3](c, l)) || '<span class="muted">—</span>'}</td>`).join("")}</tr>`).join("") || `<tr class="empty"><td colspan="${C.length}">Ochiq yuk topilmadi</td></tr>`}
     </tbody></table></div>${list.length > shown.length ? `<div class="muted" style="padding:10px 16px;font-size:12.5px">Yana ${list.length - shown.length} ta — qidiruv yoki filtr bilan toping. Excel'ga hammasi tushadi.</div>` : ""}</div>`;
@@ -2984,16 +3025,16 @@ function dqLdBind(box, ld){
     const C = [...ld.C]; C.splice(C.findIndex(x => x[0] === "s" || x[0] === "p" || x[0] === "l"), 0, ["cur", "Valyuta", "s", c => c.currency === "usd" ? "$" : "so'm", null, "", 8]);
     const foot = ["uzs", "usd"].filter(k => ld.list.some(([c]) => c.currency === k)).map(k => { const l = ld.list.filter(([c]) => c.currency === k);
       return C.map((x, i) => i === 0 ? `Jami (${k === "usd" ? "$" : "so'm"}) — ${l.length} ta yuk` : x[0] === "cur" ? (k === "usd" ? "$" : "so'm") : x[2] === "u" ? l.reduce((a, r) => a + x[3](...r), 0) : ""); });
-    dqXlsxSave(dqLdAge === "late" ? `Yuklar ${DQ_LATE} kundan o'tgan` : dqLdAge === "fresh" ? `Yuklar ${DQ_LATE} kun o'tmagan` : "Yuklar",
+    dqXlsxSave(dqLdAge === "late" ? `Yuklar ${DQ_LATE} kundan o'tgan` : dqLdAge === "fresh" ? `Yuklar ${DQ_LATE} kun o'tmagan` : dqLdAge === "nod" ? "Yuklar sanasi yo'q" : "Yuklar",
       C.map(x => [x[1], x[2] === "a" ? "n" : x[2], x[6]]), ld.list.map(r => C.map(x => x[3](...r) ?? "")), foot, $("dqLdXl"));
   };
 }
 // mijoz oynasi: hozirgi hamma ochiq yuklari (SalesDoc, Garnier, Linko)
 function dqLdBox(c){
   const L = c.loads || [], box = $("dqLdBox"); box.hidden = !L.length;
-  box.innerHTML = !L.length ? "" : `<div class="sec" style="margin-top:16px">Ochiq yuklar — ${L.length} ta</div><div class="ordwrap"><table class="ordt"><thead><tr><th>Yuk ID</th><th>Yuk chiqqan</th><th>Necha kun</th><th class="num">Yuk summasi</th><th class="num">Qoldi</th></tr></thead><tbody>
-    ${L.map(l => `<tr><td>${l[0] ? esc(oidN(l[0])) : '<span class="muted">—</span>'}</td><td>${l[1] ? ddmm(l[1]) : "—"}</td><td class="${ldLate(l) ? "bad" : ""}">${l[1] ? ldAge(l) + " kun" : "—"}</td><td class="num">${mny(l[2], c.currency)}</td><td class="num" style="color:var(--red)">${mny(l[3], c.currency)}</td></tr>`).join("")}
-    ${L.length > 1 ? `<tr><td colspan="4"><b>Jami</b></td><td class="num"><b>${mny(L.reduce((a, l) => a + l[3], 0), c.currency)}</b></td></tr>` : ""}</tbody></table></div>`;
+  box.innerHTML = !L.length ? "" : `<div class="sec" style="margin-top:16px">Ochiq yuklar — ${L.length} ta</div><div class="ordwrap"><table class="ordt"><thead><tr><th>Yuk chiqqan</th><th>Necha kun</th><th class="num">Yuk summasi</th><th class="num">Qoldi</th></tr></thead><tbody>
+    ${L.map(l => `<tr><td>${l[1] ? ddmm(l[1]) : "—"}</td><td class="${ldLate(l) ? "bad" : ""}">${l[1] ? ldAge(l) + " kun" : "—"}</td><td class="num">${mny(l[2], c.currency)}</td><td class="num" style="color:var(--red)">${mny(l[3], c.currency)}</td></tr>`).join("")}
+    ${L.length > 1 ? `<tr><td colspan="3"><b>Jami</b></td><td class="num"><b>${mny(L.reduce((a, l) => a + l[3], 0), c.currency)}</b></td></tr>` : ""}</tbody></table></div>`;
 }
 // --- ko'p mijozni belgilash: hammasiga bir yo'la beriladigan sana va/yoki izoh
 function dqSelBar(rows){
@@ -3191,9 +3232,9 @@ function dqOdate(c){
 }
 function dqSrok(c){
   if (!c.srok) return '<span class="muted">—</span>';
-  const n = dayDiff(c.srok, localToday());
+  const n = dayDiff(c.srok, dqRef());
   return n > 0 && c.left > 0.005 ? `<span class="bad">${ddmm(c.srok)}</span><small class="bad">${n} kun o'tdi</small>`
-    : ddmm(c.srok) + (n === 0 ? "<small>bugun</small>" : n < 0 ? `<small>${-n} kun qoldi</small>` : "");
+    : ddmm(c.srok) + (n === 0 ? `<small>${dqRefT("bugun", "")}</small>` : n < 0 ? `<small>${-n} kun qoldi</small>` : "");
 }
 // mijoz oynasi: SalesDoc buyurtmalari va sana bo'yicha uchirilgan pullar (fakt)
 async function dqOrders(c){
@@ -3203,12 +3244,12 @@ async function dqOrders(c){
   if (box.hidden) return;
   box.innerHTML = '<div class="sec" style="margin-top:4px">Yuklar va to\'lov muddati</div><div class="muted" style="font-size:13px">Yuklanmoqda…</div>';
   try{
-    const d = await j(`/api/dq/orders?ckey=${encodeURIComponent(c.ckey)}&source=${c.source}&currency=${c.currency}`);
+    const d = await j(`/api/dq/orders?ckey=${encodeURIComponent(c.ckey)}&source=${c.source}&currency=${c.currency}${dqOn ? "&date=" + dqOn : ""}`);
     if (dqCur !== c) return;
-    const t = localToday();
+    const t = dqRef();
     box.innerHTML = `<div class="sec" style="margin-top:4px">Yuklar va to'lov muddati${d.firm ? " · " + esc(d.firm) : ""}</div>
       <div class="ordwrap"><table class="ordt"><thead><tr><th>Yuk chiqqan</th><th>To'lov muddati</th><th class="num">Qarz (Excel)</th><th class="num">Uchirildi</th><th class="num">Qoldi</th></tr></thead><tbody>
-      ${d.orders.map(o => `<tr><td>${ddmm(o.odate)}${(o.ids || []).map(i => `<small class="muted" style="display:block">${esc(oidN(i))}</small>`).join("")}</td>
+      ${d.orders.map(o => `<tr><td>${ddmm(o.odate)}</td>
         <td class="${o.overdue ? "bad" : ""}">${o.srok ? ddmm(o.srok) + (o.overdue ? ` · ${dayDiff(o.srok, t)} kun o'tdi` : "") : '<span class="muted">—</span>'}</td>
         <td class="num">${mny(o.base, c.currency)}</td>
         <td class="num" style="color:var(--teal)">${o.paid > 0.005 ? mny(o.paid, c.currency) : '<span class="muted">0</span>'}</td>
@@ -3219,7 +3260,7 @@ async function dqOrders(c){
         : `<div class="muted" style="font-size:13px">${ddmm(d.base_day)} dan beri uchirilgan pul yo'q.</div>`}`;
   }catch(e){ if (dqCur === c) box.innerHTML = `<div class="ferr" style="display:block">${esc(e.message)}</div>`; }
 }
-$("dqRefresh").onclick = () => loadDq();
+$("dqRefresh").onclick = () => loadDq(true);
 $("dqGo").onclick = () => showSettings("salesdoc");
 async function openDq(c){
   dqCur = c;
@@ -4630,7 +4671,9 @@ async function startApp(){
   $("date").value = viewDate; $("month").value = viewMonth;
   showDash(mode);
   await initFeed();
-  timers.push(setInterval(pollFeed, 1500), setInterval(pollState, 5000), setInterval(() => { if (view === "dash") load(); }, 30000), setInterval(() => { if (view === "term" && !document.hidden) loadTerm(); }, 30000));
+  const live = () => { if (view === "dash" && pollOk("feed", 1500)) pollFeed(); }, stat = () => { if (pollOk("state", ["dash", "settings", "term"].includes(view) ? 5000 : 30000)) pollState(); };
+  document.onvisibilitychange = () => { if (!document.hidden && me){ live(); stat(); if (view === "dash") load(); } };
+  timers.push(setInterval(live, 1500), setInterval(stat, 5000), setInterval(() => { if (view === "dash" && !document.hidden) load(); }, 30000), setInterval(() => { if (view === "term" && !document.hidden) loadTerm(); }, 30000));
 }
 (async function boot(){
   try{
