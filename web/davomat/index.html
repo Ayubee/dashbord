@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Davomat</title>
+<script src="/umumiy/mavzu.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="/umumiy/uslub.css" rel="stylesheet">
+</head>
+<body>
+<div class="toast" id="toast" hidden></div>
+
+<!-- ================= KIRISH ================= -->
+<div class="auth" id="auth" hidden>
+  <form class="glass" id="authForm" autocomplete="on">
+    <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></div>
+    <h1 id="authTitle">Davomat</h1>
+    <p id="authSub">Davom etish uchun tizimga kiring</p>
+    <label class="field"><span>Login</span><input id="aUser" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Loginingizni kiriting"></label>
+    <label class="field"><span>Parol</span><input id="aPass" name="password" type="password" autocomplete="current-password" placeholder="Parolingiz"></label>
+    <label class="field" id="aPass2Wrap" hidden><span>Parolni takrorlang</span><input id="aPass2" type="password" autocomplete="new-password" placeholder="Parolni qayta kiriting"></label>
+    <button class="btn full" id="aBtn" type="submit">Kirish</button>
+    <div class="ferr" id="aErr"></div>
+  </form>
+</div>
+
+<!-- ================= ILOVA ================= -->
+<div class="shell" id="app" hidden>
+  <nav class="side"></nav>
+
+  <div class="frame glass">
+    <div class="top">
+      <h1 id="pageTitle">Davomat (Face ID)</h1>
+      <!-- qidiruv alohida formada: parol maydonlari bilan bir "forma"da bo'lsa, brauzer uni login maydoni deb o'ylab saqlangan loginlarni yozadi -->
+      <form id="qForm" role="search" autocomplete="off" action="#" onsubmit="return false"><label class="chip search" id="searchChip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" name="flt" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-label="Qidirish" placeholder="Qidirish..."><button type="button" class="qclr" id="qClr" title="Qidiruvni tozalash" hidden>×</button></label></form>
+      <span class="chip" id="todayTxt"></span>
+      <div class="avatar" id="meAv"></div>
+    </div>
+
+    <!-- ===== DASHBOARD ===== -->
+    <div id="viewDash">
+      <div class="banner" id="dayBanner" hidden></div>
+      <div class="banner warn" id="unlBanner" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+        <span>Terminallarda <b id="unlN">0</b> ta ID hech bir xodimga bog'lanmagan — <a id="unlLink">Moslash</a> bo'limida bog'lang.</span></div>
+
+      <div class="toolbar">
+        <div class="seg"><button id="mDay" class="on">Kun</button><button id="mMonth">Oy (tabel)</button></div>
+        <button class="ibtn" id="prev" title="Oldingi">←</button>
+        <input class="dinput" type="date" id="date">
+        <input class="dinput" type="month" id="month" hidden>
+        <button class="ibtn" id="next" title="Keyingi">→</button>
+        <button class="link" id="goToday">Bugun</button>
+        <select class="sel" id="tfilter" title="Terminal bo'yicha"><option value="">Hamma terminallar</option></select>
+        <span class="sp"></span>
+        <span class="muted" id="updTxt"></span>
+        <button class="link" id="refresh">↻ Yangilash</button>
+        <button class="link" id="btnExcel">↓ Excel</button>
+      </div>
+
+      <div class="cards" id="cards">
+        <div class="card last" id="lastCard">
+          <div class="av lg sq" id="lastPh"></div>
+          <div class="info"><div class="muted" style="font-size:12px">Oxirgi o'tish</div><div class="nm" id="lastName">Hali hech kim o'tmadi</div><div class="s" id="lastSub"></div></div>
+          <div><div class="t" id="lastTime"></div><div class="ago" id="lastAgo"></div></div>
+        </div>
+      </div>
+
+      <div class="stats" id="dayStats">
+        <div class="card stat pick" data-df="came" role="button" tabindex="0" title="Faqat kelganlarni ko'rsatish" style="color:var(--teal)"><div class="l">Keldi</div><div class="v" id="sCame">0 / 0</div><div class="bar"><b id="bCame"></b></div></div>
+        <div class="card stat pick" data-df="late" role="button" tabindex="0" title="Faqat kechikkanlarni ko'rsatish" style="color:var(--orange)"><div class="l" id="lateLbl">Kechikdi</div><div class="v" id="sLate">0</div><div class="bar"><b id="bLate"></b></div></div>
+        <div class="card stat pick" data-df="absent" role="button" tabindex="0" title="Faqat kelmaganlarni ko'rsatish" style="color:var(--red)"><div class="l" id="absLbl">Kelmadi</div><div class="v" id="sAbsent">0</div><div class="bar"><b id="bAbsent"></b></div></div>
+        <div class="card stat pick" data-df="inside" role="button" tabindex="0" title="Faqat hozir ishdagilarni ko'rsatish" style="color:var(--green)"><div class="l">Hozir ishda</div><div class="v" id="sInside">0</div><div class="bar"><b id="bInside"></b></div></div>
+      </div>
+
+      <div class="card tablecard"><div class="tablewrap" id="tableWrap"></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="mPerson"><div class="mbox">
+  <div class="mhead"><div class="av lg sq" id="pAv"></div><div><h3 id="pName"></h3><div class="muted" id="pSub"></div></div><button class="x" data-close>×</button></div>
+  <div class="shots" id="pGrid"></div>
+  <form class="padd" id="pAbs" autocomplete="off" hidden>
+    <b>Kelmaganlik sababi</b><span class="muted" id="pAbsNote"></span>
+    <div class="padd-row">
+      <select class="inp" id="paAbs" aria-label="Sabab" style="flex:2 1 200px"></select>
+      <input class="inp" type="date" id="paFrom" aria-label="Dan" required>
+      <input class="inp" type="date" id="paTo" aria-label="Gacha" required>
+      <button class="btn" type="submit" id="paAbsBtn">Saqlash</button>
+    </div>
+    <div class="ferr" id="paAbsErr"></div><div class="okmsg" id="paAbsOk"></div>
+  </form>
+  <form class="padd" id="pAdd" autocomplete="off">
+    <b>O'tish qo'shish</b><span class="muted">Terminaldan o'tishni unutgan bo'lsa — kelgan yoki ketgan vaqtini kiriting</span>
+    <div class="padd-row">
+      <select class="inp" id="paKind" aria-label="Holat"><option value="out">Ketdi</option><option value="in">Keldi</option></select>
+      <input class="inp" type="date" id="paDate" aria-label="Sana" required>
+      <input class="inp" type="time" id="paTime" aria-label="Vaqt" required>
+      <button class="btn" type="submit" id="paBtn">Qo'shish</button>
+    </div>
+    <div class="ferr" id="paErr"></div>
+  </form>
+</div></div>
+
+<!-- Excel -->
+<div class="modal" id="mReport"><div class="mbox sm">
+  <div class="mhead"><h3>Excel hisobot</h3><button class="x" data-close>×</button></div>
+  <p class="muted" style="margin:0 0 16px">Excel (.xlsx) fayl: har kuni har bir xodim <b>keldi / kelmadi</b> (sababi bilan), kelgan va ketgan vaqti, terminal, ishlagan soat, kechikish; xodim bo'yicha jami va kunlar jadvali. Ko'pi bilan 3 oy.</p>
+  <div class="row2">
+    <label class="field"><span>Boshlanish</span><input type="date" id="from"></label>
+    <label class="field"><span>Tugash</span><input type="date" id="to"></label>
+  </div>
+  <label class="field"><span>Terminal</span><select id="rTerm"><option value="">Hamma terminallar</option></select></label>
+  <div class="ferr" id="rErr"></div>
+  <button class="btn full" id="exportBtn">Yuklab olish</button>
+</div></div>
+
+<script src="/umumiy/umumiy.js"></script>
+<script src="/davomat/holat.js"></script>
+<script src="/davomat/davomat.js"></script>
+</body>
+</html>

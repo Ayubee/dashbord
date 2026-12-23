@@ -1,0 +1,188 @@
+"""Mijozga o'zgartirish kiritish: javobgar, sana, izoh, qo'lda to'lov."""
+from datetime import date
+
+from qarzdorlik.hisobot import SD_CUR_NAME
+from qarzdorlik.manba import (
+    _dq_date, _jkey, dq_agent_of, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_jav_name, dq_meta, dq_person, DQ_SRC,
+    firm_agents, FIRMS,
+)
+from umumiy.asos import db, fmt_time, now_local
+from umumiy.excel import xlsx_bytes
+
+
+def _dq_meta_upsert(c, ck, name, by, **f):
+    """dq_meta'da faqat berilgan maydonlarni yangilaydi (qolganlari o'zgarmaydi)."""
+    c.execute("INSERT OR IGNORE INTO dq_meta(ckey, name, javobgar, holat, promise, comment, agent) VALUES(?,?,'','','','','')",
+              (ck, name[:200]))
+    sets = ", ".join(f"{k}=?" for k in f)
+    c.execute(f"UPDATE dq_meta SET {sets}, updated=?, by=? WHERE ckey=?", (*f.values(), fmt_time(now_local()), by, ck))
+
+
+def dq_reassign(b, by):
+    """Bir javobgar/agentning HAMMA mijozlarini boshqasiga o'tkazish (masalan, xodim ketganda)."""
+    kind = b.get("by")
+    if kind not in ("jav", "agent"):
+        return 400, {"error": "Javobgar yoki agent tanlanmagan"}
+    src, dst = " ".join(str(b.get("from") or "").split()), " ".join(str(b.get("to") or "").split())[:100]
+    if not src:
+        return 400, {"error": "Kimdan o'tkazilishi ko'rsatilmagan"}
+    if not dst:
+        return 400, {"error": "Kimga o'tkazilishini yozing"}
+    none = src.startswith("—")                 # «— belgilanmagan / ko'rsatilmagan» guruhi
+    meta, names, ags, fas = dq_meta(), {}, {}, {}
+    fag = {f: firm_agents(f) for f in FIRMS}
+    for r in db.q("SELECT ckey, client, agent, source FROM dq_base"):
+        names.setdefault(r["ckey"], r["client"])
+        fa = (fag.get(r["source"]) or {}).get(dq_fkey(r["client"])) or ""
+        if fa:
+            fas[r["ckey"]] = fa
+        ags.setdefault(r["ckey"], set()).add(fa or r["agent"] or "")   # so'm va $ qarzida agent har xil bo'lishi mumkin
+    if kind == "jav":
+        dst = dq_jav_name(dst)
+        cur = lambda ck: {dq_eff_jav(meta.get(ck), fas.get(ck, ""))}
+    else:
+        cur = lambda ck: {dq_agent_of(meta.get(ck), a) for a in ags[ck]}
+    cks = [ck for ck in names if any((not v) if none else _jkey(v) == _jkey(src) for v in cur(ck))]
+    if not cks:
+        return 404, {"error": "Bu guruhda mijoz topilmadi"}
+    if not none and _jkey(src) == _jkey(dst):
+        return 400, {"error": "Yangi nom eskisi bilan bir xil"}
+    with db.lock:
+        c = db.conn
+        for ck in cks:
+            _dq_meta_upsert(c, ck, names[ck], by, **({"javobgar": dst} if kind == "jav" else {"agent": dst}))
+        c.commit()
+    print(f"[qarzdorlik] {by}: {'javobgar' if kind == 'jav' else 'agent'} «{src}» → «{dst}» ({len(cks)} ta mijoz)", flush=True)
+    return 200, {"ok": True, "n": len(cks), "to": dst}
+
+
+def dq_group_xlsx(b):
+    """Bitta javobgar/agent mijozlari — Excel. Jadval sahifada (joriy filtr, saralash, yashirilgan ustunlar bilan)
+    tuziladi; server faqat .xlsx qilib beradi."""
+    cols, rows, foot = b.get("cols"), b.get("rows"), b.get("foot") or []
+    if not isinstance(cols, list) or not isinstance(rows, list) or not isinstance(foot, list) \
+            or not 0 < len(cols) <= 30 or len(rows) > 20000 or len(foot) > 10:
+        return None
+    cc = []
+    for c in cols:
+        if not (isinstance(c, list) and len(c) == 3 and c[1] in ("s", "n", "m", "u", "d")):
+            return None
+        cc.append((str(c[0])[:60], c[1], max(4, min(int(c[2] or 12), 80))))
+
+    def clean(r):
+        if not isinstance(r, list):
+            return None
+        return [v if isinstance(v, (int, float)) and not isinstance(v, bool) else ("" if v is None else str(v)[:2000])
+                for v in r[:len(cc)]]
+    rr, ff = [clean(r) for r in rows], [clean(r) for r in foot]
+    if any(r is None for r in rr + ff):
+        return None
+    name = " ".join(str(b.get("name") or "Qarzdorlik").split())[:31]
+    return xlsx_bytes([(name, cc, rr, ff)])
+
+
+def dq_meta_save(b, by):
+    ck = dq_ckey(b.get("ckey") or b.get("client"))
+    if not ck:
+        return 400, {"error": "Mijoz ko'rsatilmagan"}
+    holat = str(b.get("holat") or "")
+    if holat and holat not in DQ_HOLAT:
+        return 400, {"error": "Holat noto'g'ri"}
+    promise = str(b.get("promise") or "").strip()
+    if promise and not _dq_date(promise):
+        return 400, {"error": "Beriladigan sana noto'g'ri"}
+    f = {"javobgar": dq_jav_name(b.get("javobgar")), "holat": holat, "promise": promise,
+         "comment": str(b.get("comment") or "").strip()[:2000]}
+    if "agent" in b:     # bo'sh — SalesDoc/Excel'dagi agentga qaytadi
+        ag = " ".join(str(b.get("agent") or "").split())[:100]
+        f["agent"] = "" if _jkey(dq_person(ag)) == _jkey(dq_person(b.get("agent0"))) else ag
+    with db.lock:
+        _dq_meta_upsert(db.conn, ck, str(b.get("client") or ""), by, **f)
+        db.conn.commit()
+    return 200, {"ok": True}
+
+
+def dq_meta_bulk(b, by):
+    """Belgilangan bir nechta mijozga bir yo'la «Beriladigan sana» va/yoki izoh.
+    Berilmagan maydon o'zgarmaydi; izoh «add» bo'lsa — eskisi o'chmaydi, oxiriga qo'shiladi."""
+    items = b.get("clients")
+    if not isinstance(items, list) or not items:
+        return 400, {"error": "Mijoz belgilanmagan"}
+    if len(items) > 5000:
+        return 400, {"error": "Juda ko'p mijoz"}
+    cl = {}
+    for it in items:
+        it = it if isinstance(it, dict) else {}
+        ck = dq_ckey(it.get("ckey") or it.get("client"))
+        if ck:
+            cl.setdefault(ck, str(it.get("client") or ""))
+    if not cl:
+        return 400, {"error": "Mijoz belgilanmagan"}
+    f = {}
+    if "promise" in b:
+        promise = str(b.get("promise") or "").strip()
+        if promise:
+            try:
+                date.fromisoformat(_dq_date(promise))
+            except ValueError:
+                return 400, {"error": "Beriladigan sana noto'g'ri"}
+        f["promise"] = promise
+    com, mode = str(b.get("comment") or "").strip()[:2000], b.get("comment_mode") or "add"
+    if mode not in ("add", "set", "clear"):
+        return 400, {"error": "Izoh rejimi noto'g'ri"}
+    if mode == "clear":
+        com = ""
+    elif not com:
+        mode = ""
+    if not f and not mode:
+        return 400, {"error": "Beriladigan sana yoki izohni kiriting"}
+    with db.lock:
+        c = db.conn
+        old = {r["ckey"]: r["comment"] or "" for r in c.execute("SELECT ckey, comment FROM dq_meta").fetchall()}
+        for ck, name in cl.items():
+            g = dict(f)
+            if mode == "add":
+                o = old.get(ck, "")
+                g["comment"] = o if com in o else ((o + "\n" + com) if o else com)[-2000:]
+            elif mode:
+                g["comment"] = com
+            _dq_meta_upsert(c, ck, name, by, **g)
+        c.commit()
+    print(f"[qarzdorlik] {by}: {len(cl)} ta mijozga birdaniga" + (f" sana «{f['promise'] or 'o‘chirildi'}»" if f else "")
+          + (f" izoh ({mode})" if mode else ""), flush=True)
+    return 200, {"ok": True, "n": len(cl)}
+
+
+def _dq_money(v):
+    try:
+        v = round(float(str(v).replace(" ", "").replace(",", ".")), 2)
+    except ValueError:
+        return None
+    return v if 0 < v < 1e13 else None
+
+
+def dq_pay_add(b, by):
+    ck, src, cur = dq_ckey(b.get("ckey")), str(b.get("source") or ""), str(b.get("currency") or "")
+    if not ck or src not in DQ_SRC or src == "salesdoc" or cur not in SD_CUR_NAME:
+        return 400, {"error": "SalesDoc qarzlari SalesDoc'ning o'zidan hisoblanadi — qo'lda faqat qo'lda yuritiladigan qarzga kiritiladi"}
+    amt, day = _dq_money(b.get("amount")), _dq_date(b.get("date")) or now_local().date().isoformat()
+    if not amt:
+        return 400, {"error": "Summani kiriting"}
+    if not db.q("SELECT 1 FROM dq_base WHERE ckey=? AND source=? AND currency=?", (ck, src, cur)):
+        return 404, {"error": "Bu mijozning qo'lda yuritiladigan qarzi yo'q"}
+    db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES(?,?,?,?,?,?,?,?)",
+         (ck, src, cur, day, amt, str(b.get("note") or "").strip()[:500], by, fmt_time(now_local())))
+    return 200, {"ok": True}
+
+
+def dq_history(ck):
+    ck = dq_ckey(ck)
+    return {"pays": db.q("SELECT id, source, currency, date, amount, note, by, at FROM dq_pay WHERE ckey=? ORDER BY date DESC, id DESC", (ck,)),
+            "base": db.q("SELECT source, currency, odate, amount FROM dq_base WHERE ckey=? ORDER BY odate", (ck,))}
+
+
+def dq_pay_del(b):
+    pid = int(b.get("id") or 0)
+    if not db.n("DELETE FROM dq_pay WHERE id=?", (pid,)):
+        return 404, {"error": "Topilmadi"}
+    return 200, {"ok": True}

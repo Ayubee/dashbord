@@ -13,6 +13,9 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY server.py ./
+COPY umumiy ./umumiy
+COPY davomat ./davomat
+COPY qarzdorlik ./qarzdorlik
 COPY web ./web
 
 CMD ["python", "server.py", "--no-browser"]
