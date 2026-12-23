@@ -1,0 +1,63 @@
+"""Qarzning sof hisob-kitobi: bazaga va tarmoqqa murojaat qilmaydi (testlar: tests/test_qarz_hisob.py)."""
+import re
+
+TIYIN = 0.005          # shundan kichik farq — yaxlitlash, qarz emas
+
+
+def kechsiz_summa(jami, idlar, kech_idlar, kech_summa, nusxada):
+    """O'tgan kun hisobida bitta kalitdagi (mijoz + valyuta + yuk sanasi) yuklar summasi — keyin kiritilganlarisiz.
+    jami — hozirgi ro'yxatdagi summa; idlar — [[buyurtma ID, summa]] (eski ro'yxatda bo'lmasligi mumkin);
+    kech_idlar / kech_summa — o'sha kundan keyin kiritilganlari; nusxada — o'sha kungacha nusxalarda ko'rilgan yuklar summasi.
+    O'sha kuni haqiqatan bor bo'lgan yuk hech qachon ayirilmaydi."""
+    if idlar and abs(sum(s for _, s in idlar) - jami) < 0.02:
+        return round(sum(s for i, s in idlar if str(i) not in kech_idlar), 2)
+    return round(max(jami - kech_summa, min(nusxada, jami), 0.0), 2)
+
+
+def kech_kalitlar(oldin, keyin):
+    """O'sha kungacha hech bir nusxada ko'rinmagan, lekin keyin qarzi paydo bo'lgan yuklar: tizimga keyin kiritilgan.
+    Ular o'sha kuni «to'landi» bo'lib ko'rinmasligi kerak."""
+    return set(keyin) - set(oldin)
+
+
+def boshlangich_nusxa(d1, d2, kunlar):
+    """Davr boshi uchun nusxa: d1 kunining o'zi, bo'lmasa — davr ichidagi eng birinchisi, u ham bo'lmasa — None."""
+    k = [x for x in kunlar if d1 <= x <= d2]
+    return min(k) if k else None
+
+
+def qolda_hisob(boshlangich, tolovlar, d1, d2):
+    """Qo'lda yuritiladigan qarz. tolovlar — [(sana, summa)]. Natija: (davr boshida, davr oxirida, ortiqcha to'lov)."""
+    oldin = sum(a for d, a in tolovlar if d < d1)
+    jami = sum(a for d, a in tolovlar if d <= d2)
+    return max(boshlangich - oldin, 0.0), max(boshlangich - jami, 0.0), round(max(jami - boshlangich, 0.0), 2)
+
+
+def uchirildi(boshlangich, davr_boshi, qoldi):
+    """(davrda uchirilgani, boshidan beri uchirilgani) — manfiy bo'lmaydi."""
+    return round(max(davr_boshi - qoldi, 0.0), 2), round(max(boshlangich - qoldi, 0.0), 2)
+
+
+def tolov_xatosi(summa, qoldiq, sana, bugun, boshlangan):
+    """Kiritilayotgan to'lovni tekshirish. (xato matni yoki None, ortiqcha summa)."""
+    if not summa:
+        return "Summani to'g'ri kiriting", 0
+    if sana > bugun:
+        return "Kelajakdagi sana bilan to'lov kiritib bo'lmaydi", 0
+    if boshlangan and sana < boshlangan:
+        return (f"To'lov sanasi {boshlangan[8:10]}.{boshlangan[5:7]}.{boshlangan[:4]} dan oldin bo'lmasin: undan oldingi "
+                "to'lovlar boshlang'ich qarzda hisobga olingan"), 0
+    return None, round(max(summa - qoldiq, 0.0), 2)
+
+
+def summa_oqi(v, valyuta):
+    """Qo'lda yozilgan summa: «200 000», «200,000», «1.250.000», «12,5», «1 250,75». Tushunarsiz yoki 0 — None."""
+    s = re.sub(r"\s", "", str(v or ""))
+    if re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d{1,2})?", s):          # vergul — minglik
+        s = s.replace(",", "")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+(,\d{1,2})?", s) and (valyuta == "uzs" or s.count(".") > 1 or "," in s):
+        s = s.replace(".", "").replace(",", ".")                 # nuqta — minglik
+    elif re.fullmatch(r"\d+,\d{1,2}", s):
+        s = s.replace(",", ".")
+    n = round(float(s), 2) if re.fullmatch(r"\d{1,15}(\.\d+)?", s) else 0
+    return n if 0 < n < 1e13 else None
