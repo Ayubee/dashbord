@@ -122,10 +122,6 @@ class DB:
                 PRIMARY KEY(terminal_id, emp));
             CREATE TABLE IF NOT EXISTS accounts(username TEXT PRIMARY KEY, salt TEXT, hash TEXT, created TEXT);
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, username TEXT, expires REAL);
-            CREATE TABLE IF NOT EXISTS billz_days(date TEXT PRIMARY KEY, data TEXT, fetched REAL, final INTEGER);
-            CREATE TABLE IF NOT EXISTS billz_stock(shop_id TEXT, pid TEXT, date TEXT, qty REAL,
-                PRIMARY KEY(shop_id, pid, date));
-            CREATE INDEX IF NOT EXISTS bstock_date ON billz_stock(date);
             CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, terminal_id INTEGER,
                 payload TEXT, status TEXT, result TEXT, created REAL, taken REAL);
             CREATE TABLE IF NOT EXISTS term_groups(terminal_id INTEGER, group_id INTEGER, name TEXT,

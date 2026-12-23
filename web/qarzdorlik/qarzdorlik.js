@@ -1081,6 +1081,7 @@ function dqHeadPin(){
 /* ---------- ishga tushirish */
 async function boshla(){
   dateChip(); loadDq();
+  timers.push(setInterval(dqAgain, 300000));      // sahifa ochiq tursa, raqamlar 5 daqiqada o'zi yangilanadi
   // yarim tunda «bugun» yangilansin, sessiya tugasa kirish oynasi chiqsin
   timers.push(setInterval(async () => {
     if (document.hidden) return;

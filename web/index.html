@@ -39,31 +39,6 @@
       <div class="avatar" id="meAv"></div>
     </div>
 
-    <!-- ===== SAVDO (BILLZ) ===== -->
-    <div id="viewSales" hidden>
-      <div class="banner warn" id="bzNot" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
-        <span>BILLZ hali ulanmagan. <a id="bzGo">Sozlamalar → BILLZ</a> bo'limida integratsiya kalitini kiriting.</span></div>
-      <div class="toolbar">
-        <div class="seg" id="svTabs"><button data-sv="sales" class="on">Savdo</button><button data-sv="shops">Do'konlar</button><button data-sv="prod">Tovarlar</button><button data-sv="stock">Ombor</button><button data-sv="debts">Qarzlar</button><button data-sv="exp">Rasxodlar</button></div>
-        <span id="perBox" style="display:contents">
-          <div class="seg" id="perSeg"><button data-per="today" class="on">Bugun</button><button data-per="yday">Kecha</button><button data-per="week">7 kun</button><button data-per="month">Shu oy</button></div>
-          <input class="dinput" type="date" id="sFrom"><span class="muted">—</span><input class="dinput" type="date" id="sTo">
-        </span>
-        <span id="bxFilt" style="display:none">
-          <select class="sel" id="bxFund" title="Kategoriya bo'yicha"><option value="">Hamma kategoriyalar</option></select>
-          <select class="sel" id="bxArt" title="Turi bo'yicha"><option value="">Hamma turlari</option></select>
-        </span>
-        <span class="sp"></span>
-        <span class="muted" id="sUpd"></span>
-        <button class="link" id="sRefresh">↻ Yangilash</button>
-        <button class="btn ghost sm" id="sXls" type="button" title="Tanlangan sanalar bo'yicha savdo, qoldiq va qaytarishlarni Excel faylga yuklab olish">↓ Excel</button>
-        <button class="btn ghost sm" id="dXls" type="button" hidden title="Qarzdor mijozlar ro'yxatini Excel faylga yuklab olish: ism, telefon, qarz summasi, qachon olgani">↓ Excel</button>
-        <button class="btn ghost sm" id="dStaff" type="button" hidden title="BILLZ → Moliya: «Oylik Xodimlar» toifasidan xodimlarga berilgan pul — kim, qaysi sana, qancha, qaysi do'kon">↓ Xodimlar olgan pul</button>
-      </div>
-      <div class="banner warn" id="sErr" hidden></div>
-      <div id="salesBody"></div>
-    </div>
-
     <!-- ===== RASXODLAR (SalesDoc) ===== -->
     <div id="viewExp" hidden>
       <div class="banner warn" id="exNot" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
@@ -130,7 +105,6 @@
           <button data-st="staff">👥 Xodimlar</button>
           <button data-st="match">🔗 Moslash <span class="n" id="stUnl" hidden></span></button>
           <button data-st="telegram" data-adm>✈️ Telegram bot <span class="n" id="stTg" hidden>!</span></button>
-          <button data-st="billz" data-adm>🛒 BILLZ</button>
           <button data-st="salesdoc" data-adm>💸 SalesDoc</button>
           <button data-st="oyliklar" data-adm>🔌 Oyliklar API <span class="n" id="stOy" hidden>!</span></button>
           <button data-st="accounts">🔑 Foydalanuvchilar</button>
@@ -175,9 +149,9 @@
           <!-- zaxira -->
           <div data-pane="backup" hidden>
             <h2>Zaxira va ko'chirish</h2>
-            <p class="desc">Hamma ma'lumot — davomat bazasi, xodimlar, terminallar, Telegram va BILLZ sozlamalari, rasmlar — bitta faylga. Shu fayl bilan dashboardni boshqa kompyuter yoki serverga ko'chirasiz.</p>
+            <p class="desc">Hamma ma'lumot — davomat bazasi, xodimlar, terminallar, Telegram va SalesDoc sozlamalari, rasmlar — bitta faylga. Shu fayl bilan dashboardni boshqa kompyuter yoki serverga ko'chirasiz.</p>
             <div class="sec">Zaxirani yuklab olish</div>
-            <p class="muted" style="margin:0 0 10px;font-size:13px">⚠️ Faylda terminal paroli, bot tokeni, BILLZ kaliti va xodimlar rasmlari bor — uni hech kimga bermang va internetga qo'ymang.</p>
+            <p class="muted" style="margin:0 0 10px;font-size:13px">⚠️ Faylda terminal paroli, bot tokeni, SalesDoc paroli va xodimlar rasmlari bor — uni hech kimga bermang va internetga qo'ymang.</p>
             <a class="btn" id="bkDown" href="/api/backup.zip" download>⬇️ Zaxirani yuklab olish</a>
             <div class="sec">Zaxiradan tiklash</div>
             <p class="muted" style="margin:0 0 10px;font-size:13px">Shu dashboarddagi <b>hamma ma'lumot zaxiradagisi bilan almashtiriladi</b>. Keyin zaxiradagi login/parol bilan qayta kirasiz.</p>
@@ -267,42 +241,6 @@
               </div>
             </div>
           </div>
-          <!-- billz -->
-          <div data-pane="billz" hidden>
-            <h2>BILLZ ulanishi</h2><p class="desc">Savdo, sotuvchilar bo'yicha savdo, ombor qoldiqlari va mijozlar qarzi BILLZ'dan olinib dashboardda ko'rsatiladi.</p>
-            <div id="bzOn" hidden>
-              <ul class="ulist"><li><span style="font-size:18px">🛒</span><b><span class="ok" style="font-weight:600">✓ BILLZ ulangan</span> <span class="tp" id="bzInfo"></span></b>
-                <button class="btn danger sm" id="bzOff" type="button">Uzish</button></li></ul>
-            </div>
-            <form id="bzForm" style="max-width:560px" autocomplete="off">
-              <ol class="steps">
-                <li><b>rafiq.billz.io</b> ga kiring → <b>Настройки</b> (Sozlamalar) bo'limida <b>API / Интеграции</b> yoki <b>Секретный ключ</b> ni toping.</li>
-                <li>Maxfiy kalitni (secret key) nusxalab, pastga qo'ying va <b>Ulash</b> ni bosing.</li>
-                <li>Kalit topilmasa — BILLZ qo'llab-quvvatlash xizmatidan "API secret key" so'rang.</li>
-              </ol>
-              <div class="tokrow">
-                <label class="field" style="flex:1;margin:0"><span id="bzLbl">BILLZ maxfiy kaliti</span><input id="bzKey" type="password" autocomplete="off" spellcheck="false" placeholder="Secret key"></label>
-                <button class="btn" id="bzBtn" type="submit">Ulash</button>
-              </div>
-              <div class="ferr" id="bzErr"></div><div class="okmsg" id="bzOk"></div>
-            </form>
-            <div id="bzpBox" hidden style="margin-top:26px;max-width:560px">
-              <h2 style="font-size:17px">Rasxodlar uchun BILLZ panel logini</h2>
-              <p class="desc">BILLZ integratsiya kaliti rasxodlarni (Moliya → Tranzaksiyalar → Xarajat) bermaydi. Shuning uchun ularni dashboard BILLZ paneliga siz kiradigan telefon va parol bilan kirib o'qiydi. Dashboard faqat <b>o'qiydi</b>, BILLZ'da hech narsa yaratmaydi va o'zgartirmaydi. Parol faqat shu dashboard serverida saqlanadi.</p>
-              <div id="bzpOn" hidden><ul class="ulist"><li><span style="font-size:18px">💸</span><b><span class="ok" style="font-weight:600">✓ Rasxodlar ulangan</span> <span class="tp" id="bzpInfo"></span></b>
-                <button class="btn danger sm" id="bzpOff" type="button">Uzish</button></li></ul></div>
-              <form id="bzpForm" autocomplete="off">
-                <label class="field"><span>Panel manzili</span><input id="bzpHost" value="rafiq.billz.io" autocapitalize="off" spellcheck="false"></label>
-                <div class="row2">
-                  <label class="field"><span>Telefon raqam</span><input id="bzpPhone" inputmode="tel" autocomplete="username" placeholder="+998 90 123 45 67"></label>
-                  <label class="field"><span id="bzpPassLbl">Parol</span><input id="bzpPass" type="password" autocomplete="new-password" placeholder="BILLZ panel paroli"></label>
-                </div>
-                <button class="btn" id="bzpBtn" type="submit">Ulash</button>
-                <div class="ferr" id="bzpErr"></div><div class="okmsg" id="bzpOk"></div>
-              </form>
-            </div>
-          </div>
-          <!-- /billz panel -->
           <!-- salesdoc -->
           <div data-pane="salesdoc" hidden>
             <h2>SalesDoc ulanishi</h2><p class="desc">SalesDoc'dagi <b>Расходы</b> (rasxodlar) — fond, statya, summa va izoh — dashboardning <b>Rasxodlar</b> bo'limida ko'rsatiladi. Dashboard SalesDoc'dan faqat <b>o'qiydi</b>: u yerda hech narsani o'zgartirmaydi va o'chirmaydi.</p>
@@ -460,17 +398,6 @@
   <div class="ferr" id="sfErr"></div>
 </form></div>
 
-<div class="modal" id="mStDebt"><form class="mbox sm" id="stForm" autocomplete="off">
-  <div class="mhead"><h3>Xodimlar olgan pul — Excel</h3><button class="x" type="button" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 12px;font-size:13px">BILLZ → Moliya: «Oylik Xodimlar» toifasidan xodimlarga berilgan pul — xodim ism-familiyasi, qaysi sana, qancha, qaysi do'kondan.</p>
-  <div class="seg xper" id="stPer" style="margin-bottom:12px"><button type="button" data-x="month">Shu oy</button><button type="button" data-x="pmonth">O'tgan oy</button><button type="button" data-x="all">Hammasi</button></div>
-  <div class="row2">
-    <label class="field"><span>Boshlanish</span><input type="date" id="stFrom" required></label>
-    <label class="field"><span>Tugash</span><input type="date" id="stTo" required></label>
-  </div>
-  <button class="btn full" type="submit" id="stBtn">↓ Yuklab olish</button>
-  <div class="ferr" id="stErr"></div>
-</form></div>
 
 <div class="modal" id="mHd"><form class="mbox sm" id="hdForm" autocomplete="off">
   <div class="mhead"><div><h3 id="hdTitle"></h3><div class="muted" id="hdSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
@@ -487,35 +414,7 @@
   <div id="hdAv"></div>
 </form></div>
 
-<div class="modal" id="mXls"><form class="mbox sm" id="xlsForm" autocomplete="off">
-  <div class="mhead"><h3>Savdo — Excel</h3><button class="x" type="button" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 14px;font-size:13px">Tanlangan kunlar bo'yicha BILLZ ma'lumoti bitta .xlsx faylga yuklanadi.</p>
-  <div class="seg xper" id="xlPer" style="margin-bottom:12px"><button type="button" data-x="yday">Kecha</button><button type="button" data-x="week">7 kun</button><button type="button" data-x="month">Shu oy</button><button type="button" data-x="pmonth">O'tgan oy</button></div>
-  <div class="row2">
-    <label class="field"><span>Boshlanish</span><input type="date" id="xlFrom" required></label>
-    <label class="field"><span>Tugash</span><input type="date" id="xlTo" required></label>
-  </div>
-  <label class="field"><span>Do'kon</span><select id="xlShop"><option value="">Hamma do'konlar</option></select></label>
-  <ul class="xlist">
-    <li><b>Kunlik savdo</b> — sana, do'kon, kategoriya, tovar, nechta sotildi/qaytdi, summa, tannarx, sotuv narxi, foyda, kun oxiridagi qoldiq</li>
-    <li><b>Tovarlar</b> — davr bo'yicha jami, do'kondagi hozirgi qoldiq, <b>0 qolgan kunlar</b> soni va sanalari</li>
-    <li><b>Do'konlar qoldig'i</b> — har bir tovar bitta qatorda, har do'kondagi hozirgi qoldiq alohida ustunda, jami va tannarxdagi qiymati</li>
-    <li><b>Qaytarishlar</b> — qaysi kuni, qaysi do'konga, qaysi tovar, kim qabul qilgan</li>
-    <li><b>Do'konlar</b> va <b>Kategoriyalar</b> — umumiy natija</li>
-  </ul>
-  <button class="btn full" type="submit" id="xlBtn">↓ Yuklab olish</button>
-  <div class="ferr" id="xlErr"></div>
-</form></div>
 
-<div class="modal" id="mPlan"><form class="mbox sm" id="planForm" autocomplete="off">
-  <div class="mhead"><h3 id="plTitle">Oylik reja</h3><button class="x" type="button" data-close>×</button></div>
-  <p class="muted" style="margin:0 0 14px;font-size:13px">Summani so'mda yozing (masalan <b>150 000 000</b> yoki <b>150 mln</b>, <b>1,2 mlrd</b>). Bo'sh qoldirilsa — reja yo'q. Kiritilgan reja keyingi oylarga ham o'tadi, toki o'zgartirmaguningizcha.</p>
-  <label class="field"><span>Umumiy reja (ixtiyoriy — bo'sh bo'lsa do'konlar rejasi qo'shib hisoblanadi)</span><input id="plAll" inputmode="decimal" placeholder="Do'konlar yig'indisi"></label>
-  <div class="sec" style="margin-top:8px">Do'konlar bo'yicha</div>
-  <div id="plShops"></div>
-  <button class="btn full" type="submit" id="plBtn">Saqlash</button>
-  <div class="ferr" id="plErr"></div>
-</form></div>
 
 <script src="/umumiy/umumiy.js"></script>
 <script src="/davomat/holat.js"></script>

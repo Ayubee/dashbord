@@ -5,7 +5,7 @@ import re
 from datetime import date
 
 
-# ---------------------------------------------------------- savdo: Excel eksport (kunlik tovarlar, qoldiq, qaytarish)
+# ---------------------------------------------------------- Excel fayl yozish va o'qish
 def xlsx_bytes(sheets):
     """Kutubxonasiz .xlsx. sheets = [(nom, [(sarlavha, tur, kenglik)], qatorlar)].
     tur: s — matn, n — son, m — pul (#,##0), u — pul kasr bilan (#,##0.00), d — sana ("YYYY-MM-DD"). Qiymat (qiymat, "red") bo'lsa — qizil fon.

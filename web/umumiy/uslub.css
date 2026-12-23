@@ -70,17 +70,11 @@ svg{flex:none}
 #svTabs::-webkit-scrollbar{display:none}
 #svTabs button{flex-shrink:0}
 .stat.pick{cursor:pointer;transition:box-shadow .15s}
-details.unm{margin-top:12px}
-details.unm summary{cursor:pointer;font-size:13px;color:var(--muted);padding:8px 4px}
 .dd-r{color:var(--red)} .dd-o{color:var(--orange)}
 .stat.pick.on{box-shadow:inset 0 0 0 2px currentColor}
 .stat .sub b{color:var(--text);font-weight:600}
-.abc{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;font-size:12px;font-weight:700}
-.abc.A{color:var(--green);background:rgba(120,220,140,.14)} .abc.B{color:var(--orange);background:rgba(255,179,94,.14)} .abc.C{color:var(--muted);background:var(--g2)}
 .anote{font-size:13px;color:var(--muted);margin:-4px 4px 12px;line-height:1.5}
 .anote b{color:var(--text);font-weight:600}
-.pshopbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.moreline{padding:10px 14px;font-size:12.5px;color:var(--muted);text-align:center}
 .xlist{margin:4px 0 12px;padding-left:18px;font-size:13px;color:var(--muted);line-height:1.5}
 .xlist b{color:var(--text);font-weight:600}
 .xper{display:flex;width:100%}
@@ -285,7 +279,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .tgprev .tm{position:absolute;right:12px;bottom:8px;font-size:11px;color:var(--faint)}
 .ulist li .tp{font-size:11.5px;color:var(--muted)}
 @media (max-width:1100px){ .tggrid{grid-template-columns:1fr} }
-/* savdo (BILLZ) */
+/* rasxodlar va umumiy ro'yxatlar */
 .sg2{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
 .sg2>.col{display:flex;flex-direction:column;gap:14px}
 .sg2.top{align-items:start}
@@ -296,19 +290,6 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 @keyframes qAuto{from{opacity:1}to{opacity:1}}
 #q:-webkit-autofill{animation:qAuto 1ms}
 #q:autofill{animation:qAuto 1ms}
-.shopgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
-.shopcard{cursor:pointer;transition:transform .15s,box-shadow .15s}
-.shopcard:hover{transform:translateY(-2px)}
-.shopcard:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
-.shead{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:16px}
-.shead .muted{font-size:12px}
-.sbig{font-size:26px;font-weight:700;margin-top:8px;font-variant-numeric:tabular-nums}
-.sbig small{font-size:13px;font-weight:500;color:var(--muted)}
-.snet{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;padding-top:12px;margin-top:12px;border-top:1px solid var(--line)}
-.snet b{font-variant-numeric:tabular-nums;margin-left:4px}
-.smore{margin-top:12px;font-size:13px;font-weight:600;color:var(--teal)}
-.shopbar{display:flex;align-items:center;gap:14px;margin:0 0 14px;flex-wrap:wrap}
-.shopbar h2{margin:0;font-size:22px}
 :root{--mix1:#3987e5;--mix2:#d95926;--mix3:#199e70;--mix4:#c98500;--mix5:#d55181;--mix0:#5d6068}
 :root[data-theme="light"]{--mix1:#2a78d6;--mix2:#eb6834;--mix3:#1baf7a;--mix4:#eda100;--mix5:#e87ba4;--mix0:#b9bdc6}
 .mixbar{display:flex;gap:2px;height:44px;margin:4px 0 16px}
@@ -371,8 +352,6 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .hl li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px 10px;font-size:13.5px}
 .hl li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hl li b{font-weight:600;font-variant-numeric:tabular-nums}
-.shopcard>.tr{height:6px;border-radius:3px;background:var(--g2);overflow:hidden}
-.shopcard>.tr i{display:block;height:100%;border-radius:3px;background:var(--teal)}
 .hl .tr{grid-column:1/-1;height:6px;border-radius:3px;background:var(--g2);overflow:hidden}
 .hl .tr i{display:block;height:100%;border-radius:3px;background:var(--teal)}
 .share{display:flex;align-items:center;gap:8px;min-width:120px}
@@ -380,32 +359,6 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 .share .tr i{display:block;height:100%;background:var(--teal);border-radius:3px}
 .share small{display:inline;width:38px;text-align:right}
 .stat .v.sm{font-size:24px}
-/* savdo: oldingi davr bilan taqqoslash va oylik reja */
-.dlt{font-size:12px;font-weight:600;margin-top:4px;min-height:17px;line-height:1.35;font-variant-numeric:tabular-nums}
-.dlt span{font-weight:400;color:var(--muted)}
-.dlt.up{color:var(--green)}.dlt.down{color:var(--red)}.dlt.flat{color:var(--muted)}
-.dlt.wk{font-weight:500;color:var(--muted);margin-top:1px;min-height:0}
-.plan{margin-bottom:14px}
-.plan .ph{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.plan .ph h3{margin:0;font-size:15px;font-weight:600}
-.plan .ph .sp{flex:1}
-.pbar{position:relative;height:12px;border-radius:6px;background:var(--g2);overflow:visible;margin:6px 0 4px}
-.pbar>i{display:block;height:100%;border-radius:6px;background:var(--teal);max-width:100%}
-.pbar>u{position:absolute;top:-4px;bottom:-4px;width:2px;border-radius:1px;background:var(--text);opacity:.55}
-.pbar.sm{height:6px;margin:4px 0 0}.pbar.sm>u{top:-3px;bottom:-3px}
-.pnums{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 16px;margin-top:12px}
-.pnums div{font-size:12px;color:var(--muted)}
-.pnums b{display:block;font-size:17px;color:var(--text);font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
-.pnote{font-size:13px;margin-top:10px}
-.pshops{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:12px}
-.pshops li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;font-size:13px}
-.pshops li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pshops li b{font-weight:600;font-variant-numeric:tabular-nums}
-.pshops li .pbar,.pshops li small{grid-column:1/-1}
-.pshops li small{color:var(--muted);font-size:11.5px}
-.shopcard .splan{font-size:12px;color:var(--muted);margin:-4px 0 12px}
-.shopcard .splan .pbar{margin-top:5px}
-@media (max-width:700px){.pnums{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .stat .v small{display:inline;font-size:13px;color:var(--muted);font-weight:500;margin-left:4px}
 .secttl{font-size:16px;font-weight:500;margin:18px 4px 10px}
 @media (max-width:1100px){ .sg2{grid-template-columns:1fr} }
@@ -530,8 +483,6 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   .tabel .who .av{display:none}
   .tabel .who>div{min-width:0}
   .tabel .who b,.tabel .who small{overflow:hidden;text-overflow:ellipsis}
-  #salesBody td:nth-child(2):not(.num){white-space:normal;min-width:130px}
-  #salesBody .who b{white-space:normal;min-width:110px}
   /* kunlik ro'yxat, xodimlar va moslash — telefonda kartochkalar */
   #tableWrap table:not(.tabel),.stk-staff,.stk-match{display:block}
   #tableWrap table:not(.tabel) thead,.stk-staff thead,.stk-match thead{display:none}
@@ -585,8 +536,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   .stk-match td:nth-child(5) .btn{flex:1}
   /* rasxodlar: fond + summa | statya + sana | izoh */
   #bxFund,#bxArt{flex:1 1 160px;min-width:0}
-  .shopgrid{grid-template-columns:minmax(0,1fr)}
-  .shopgrid .mixleg,.sg2 .mixleg.pay{grid-template-columns:minmax(0,1fr)!important;gap:8px}
+  .sg2 .mixleg.pay{grid-template-columns:minmax(0,1fr)!important;gap:8px}
   .stk-exp thead,.stk-art thead{display:none}
   .stk-exp tbody,.stk-art tbody{display:flex;flex-direction:column;gap:8px;padding:2px 0}
   .stk-exp tr,.stk-art tr{display:grid;gap:6px 10px;align-items:center;padding:12px 14px;border-radius:18px;background:var(--row);grid-template-columns:minmax(0,1fr) auto}
@@ -628,7 +578,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
   .tgprev{max-width:none}
   .row2,.row3{grid-template-columns:1fr;gap:0 10px}
   .row3 .field{grid-column:auto!important}
-  /* savdo */
+  /* jadvallar */
   .sg2{gap:10px;margin-bottom:10px}
   .pad{padding:16px}
   .chart{height:170px;gap:3px}

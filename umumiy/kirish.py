@@ -61,7 +61,7 @@ FAQAT_ADMIN = {
     "/api/calendar/day", "/api/calendar/settings", "/api/settings",
     "/api/oyliklar", "/api/oyliklar/save", "/api/oyliklar/test", "/api/oyliklar/sync",
     "/api/telegram", "/api/telegram/save", "/api/telegram/find_chats", "/api/telegram/test",
-    "/api/salesdoc/save", "/api/billz/save", "/api/billz/panel", "/api/firms/save",
+    "/api/salesdoc/save", "/api/firms/save",
     "/api/dq/import", "/api/dq/pay", "/api/dq/pay/del", "/api/dq/reassign", "/api/sdpaid/send",
 }
 

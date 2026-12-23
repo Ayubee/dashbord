@@ -1,285 +1,29 @@
-/* Savdo, Rasxodlar, Hodimlar oyligi, Terminal holati, Bildirishnomalar, Sozlamalar.
+/* Rasxodlar, Hodimlar oyligi, Terminal holati, Bildirishnomalar, Sozlamalar.
    Davomat (/davomat) va Qarzdorlik (/qarzdorlik) alohida sahifalarda. */
 let view = "", tid = "";
-const BOLIM = {sales: ["/savdo", () => showSales()], exp: ["/rasxodlar", () => showExp()], hd: ["/oylik", () => showHd()],
+const BOLIM = {exp: ["/rasxodlar", () => showExp()], hd: ["/oylik", () => showHd()],
   term: ["/terminal", () => showTerm()], notif: ["/bildirishnomalar", () => showNotif()], settings: ["/sozlamalar", () => showSettings(location.hash.slice(1))]};
 // bo'lim ochildi: menyu, manzil va sarlavha
 function bolim(n){
   setNav(n); $("viewHd").hidden = n !== "hd"; document.title = $("pageTitle").textContent;
   if (location.pathname !== BOLIM[n][0]) history.pushState(null, "", BOLIM[n][0]);
 }
-const manzilOch = () => { const b = Object.values(BOLIM).find(x => x[0] === location.pathname); (b || BOLIM.sales)[1](); };
+const manzilOch = () => { const b = Object.values(BOLIM).find(x => x[0] === location.pathname); (b || BOLIM.exp)[1](); };
 addEventListener("popstate", manzilOch);
 $$(".side .nav[data-nav]").forEach(b => { const x = BOLIM[b.dataset.nav]; if (x) b.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (b.dataset.nav === "settings") showSettings(); else x[1](); }; });
 function showSettings(tab){
-  view = "settings"; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
+  view = "settings"; $("viewSettings").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Sozlamalar"; bolim("settings");
   const bor = t => { const b = document.querySelector(`[data-st="${t}"]`); return b && (isAdmin || !("adm" in b.dataset)); };
   openTab(bor(tab) ? tab : bor(curTab) ? curTab : "staff");
 }
 
-/* ================= SAVDO (BILLZ) ================= */
-let sv = "sales", per = "today", SD = null;
-function showSales(){
-  const fresh = view !== "sales";
-  view = "sales"; if (fresh) qReset(); $("viewSettings").hidden = true; $("viewSales").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
-  $("pageTitle").textContent = "Savdo (BILLZ)"; bolim("sales");
-  if (!$("sFrom").value) setPer(per, true);
-  loadSales();
-}
-function setPer(p, quiet){
-  per = p; $$("#perSeg button").forEach(b => b.classList.toggle("on", b.dataset.per === p));
-  let a = today, b = today;
-  if (p === "yday") a = b = addDays(today, -1);
-  if (p === "week") a = addDays(today, -6);
-  if (p === "month") a = today.slice(0, 7) + "-01";
-  $("sFrom").value = a; $("sTo").value = b;
-  if (!quiet) loadSales();
-}
-$$("#perSeg button").forEach(b => b.onclick = () => setPer(b.dataset.per));
-$$("#svTabs button").forEach(b => b.onclick = () => { sv = b.dataset.sv; shopSel = null; qReset(); $$("#svTabs button").forEach(x => x.classList.toggle("on", x === b)); loadSales(); });
-for (const id of ["sFrom", "sTo"]) $(id).onchange = () => { per = ""; $$("#perSeg button").forEach(b => b.classList.remove("on"));
-  if ($("sTo").value < $("sFrom").value) $("sTo").value = $("sFrom").value; loadSales(); };
-$("sRefresh").onclick = () => loadSales(true);
-$("bxFund").onchange = () => { $("bxArt").value = ""; renderSales(); };
-$("bxArt").onchange = () => renderSales();
-$("bzGo").onclick = () => showSettings("billz");
-let salesSeq = 0;
-async function loadSales(fresh){
-  if (sv === "shops") return loadShops(fresh);
-  $("perBox").style.display = sv === "sales" || sv === "exp" || sv === "prod" ? "contents" : "none";
-  $("sXls").hidden = sv !== "sales" && sv !== "stock";
-  $("dXls").hidden = sv !== "debts";
-  $("dStaff").hidden = sv !== "exp";
-  $("bxFilt").style.display = sv === "exp" ? "contents" : "none";
-  const seq = ++salesSeq;
-  $("sUpd").textContent = sv === "stock" ? "Yuklanmoqda… (ombor birinchi marta ~20 soniya)" : sv === "prod" ? "Yuklanmoqda… (birinchi marta 1–2 daqiqa)" : (sv === "sales" && $("sFrom").value !== $("sTo").value ? "Yuklanmoqda… (birinchi marta biroz vaqt oladi)" : "Yuklanmoqda…");
-  const url = sv === "sales" ? `/api/sales?from=${$("sFrom").value}&to=${$("sTo").value}`
-    : sv === "prod" ? `/api/sales/products?from=${$("sFrom").value}&to=${$("sTo").value}${prodShop ? "&shop=" + encodeURIComponent(prodShop) : ""}`
-    : sv === "exp" ? `/api/sales/expenses?from=${$("sFrom").value}&to=${$("sTo").value}${fresh ? "&fresh=1" : ""}` : `/api/sales/${sv}`;
-  try{
-    const d = await j(url);
-    if (seq !== salesSeq) return;
-    SD = {kind: sv, ...d};
-    $("bzNot").hidden = d.connected !== false;
-    $("sErr").hidden = !d.error; $("sErr").textContent = d.error || "";
-    $("sUpd").textContent = d.fetched ? `BILLZ: ${hm(d.fetched)}` : "";
-    renderSales();
-    if (sv === "sales" && d.connected !== false && !d.error)
-      salesExtras(() => seq === salesSeq && SD && SD.kind === "sales", $("sFrom").value, $("sTo").value, null);
-    if (sv === "stock" && d.connected !== false && !d.error) stockExtras(() => seq === salesSeq && SD && SD.kind === "stock");
-  }catch(e){ if (seq === salesSeq){ $("sUpd").textContent = ""; } }
-}
-function renderSales(){ renderSales0(); qNote($("salesBody")); }
-function renderSales0(){
-  const d = SD, box = $("salesBody");
-  if (!d || d.connected === false || d.error){ box.innerHTML = ""; return; }
-  if (d.kind === "sales") return renderSalesMain(d, box);
-  if (d.kind === "stock") return renderStock(d, box);
-  if (d.kind === "prod") return renderProd(d, box);
-  if (d.kind === "debts") return renderDebts(d, box);
-  if (d.kind === "shops") return shopSel ? renderShop(d, box) : renderShops(d, box);
-  if (d.kind === "exp"){
-    if (d.need_panel){ box.innerHTML = `<div class="banner warn"><span>BILLZ rasxodlari integratsiya kaliti orqali berilmaydi. <a id="bxGo">Sozlamalar → BILLZ</a> bo'limida <b>BILLZ panel logini</b> (telefon va parol) ni kiriting.</span></div>`;
-      $("bxGo").onclick = () => showSettings("billz"); return; }
-    return renderExp(d, box, BXO);
-  }
-}
-/* --- oldingi davr bilan taqqoslash va oylik reja (asosiy ma'lumotdan keyin alohida yuklanadi — sahifa kutib qolmasin) */
-const pctTxt = p => (Math.abs(p) < 10 ? Math.abs(p).toFixed(1) : String(Math.round(Math.abs(p)))) + "%";
-function dlt(cur, prev, lbl, inv){
-  if (prev == null || cur == null || !isFinite(prev)) return `<div class="dlt"></div>`;
-  if (!prev) return `<div class="dlt flat"><span>${esc(lbl)}: oldin 0</span></div>`;
-  const p = (cur - prev) / Math.abs(prev) * 100, cls = Math.abs(p) < 0.5 ? "flat" : (inv ? p < 0 : p > 0) ? "up" : "down";
-  return `<div class="dlt ${cls}" title="${esc(lbl)}: ${sum(prev)}">${cls === "flat" ? "≈ o'zgarmadi" : (p > 0 ? "▲ " : "▼ ") + pctTxt(p)} <span>${esc(lbl)}</span></div>`;
-}
-function wkLine(cur, w){
-  if (!w) return "";
-  const wd = DAYS[new Date(w.date + "T12:00:00").getDay()], p = w.total ? (cur - w.total) / Math.abs(w.total) * 100 : null;
-  return `<div class="dlt wk" title="${ddmm(w.date)} — ${sum(w.total)} so'm">O'tgan ${wd}: ${short(w.total)}${p == null ? "" : ` (${p >= 0 ? "▲" : "▼"} ${pctTxt(p)})`}</div>`;
-}
-const monName = mo => { const m = MONTHS[+mo.slice(5, 7) - 1]; return m[0].toUpperCase() + m.slice(1); };
-const planTarget = (P, shop) => { const pl = P.plan || {};
-  return shop ? pl[shop] || 0 : pl[""] || Object.entries(pl).reduce((a, [k, v]) => a + (k ? v : 0), 0); };
-const planColor = fcp => fcp == null ? "var(--teal)" : fcp >= 1 ? "var(--green)" : fcp >= .9 ? "var(--orange)" : "var(--red)";
-function planCard(P, shop){
-  if (!P || !P.month) return "";
-  const target = planTarget(P, shop), act = P.actual || 0, fc = P.forecast, cur = P.state === "current";
-  const inh = P.plan_from && P.plan_from !== P.month ? ` <small class="muted" style="font-weight:400">(${MONTHS[+P.plan_from.slice(5) - 1]} rejasi)</small>` : "";
-  const head = `<div class="ph"><h3>${monName(P.month)} ${P.month.slice(0, 4)} — oylik reja${shop ? " · " + esc(shop) : ""}${target ? inh : ""}</h3><span class="sp"></span>
-    <button class="link" id="plEdit" type="button">✎ ${target ? "Rejani o'zgartirish" : "Reja kiritish"}</button></div>`;
-  if (P.state === "future") return `<div class="card pad plan">${head}<div class="muted" style="font-size:13px">Bu oy hali boshlanmagan.${target ? ` Reja: <b>${short(target)} so'm</b>` : ""}</div></div>`;
-  if (!target) return `<div class="card pad plan">${head}<div class="muted" style="font-size:13px">Reja kiritilmagan.${cur && fc != null
-    ? ` Hozirgi sur'atda oy oxirigacha taxminan <b style="color:var(--text)">${short(fc)} so'm</b> savdo bo'ladi (hozircha ${short(act)}).`
-    : ` Oy savdosi: <b style="color:var(--text)">${short(act)} so'm</b>.`}</div></div>`;
-  const fcp = cur && fc != null ? fc / target : null, left = Math.max(0, target - act), rem = P.days - P.elapsed;
-  const need = cur && rem > 0.05 ? left / rem : null, col = planColor(cur ? fcp : act / target);
-  const note = !cur ? (act >= target ? `<span class="ok">✓ Oy yakunlandi — reja bajarildi: ${Math.round(act / target * 100)}%</span>`
-      : `<span style="color:var(--red)">Oy yakunlandi — rejaning ${Math.round(act / target * 100)}% i bajarildi (${short(target - act)} so'm yetmadi)</span>`)
-    : act >= target ? `<span class="ok">✓ Reja bajarildi! Hozircha ${Math.round(act / target * 100)}%</span>`
-    : fcp == null ? "" : fcp >= 1 ? `<span class="ok">✓ Hozirgi sur'atda reja bajariladi — prognoz: rejaning ${Math.round(fcp * 100)}%</span>`
-    : `<span style="color:${col}">Hozirgi sur'atda rejaning ${Math.round(fcp * 100)}% i bajariladi. Rejaga yetish uchun qolgan kunlarda kuniga ~${short(need)} so'm sotish kerak.</span>`;
-  const exp = P.elapsed / P.days;
-  const bar = (a, t, c, sm) => `<div class="pbar${sm ? " sm" : ""}"><i style="width:${Math.min(100, a / t * 100)}%;background:${c}"></i>${cur ? `<u style="left:${exp * 100}%" title="Bugungacha bajarilishi kerak edi: ~${Math.round(exp * 100)}%"></u>` : ""}</div>`;
-  const shopRows = shop ? [] : Object.entries(P.plan || {}).filter(([k, v]) => k && v).map(([n, t]) => {
-    const a = (P.shops || {})[n] || 0, f = cur && P.shop_forecast ? P.shop_forecast[n] : null;
-    return `<li><span title="${esc(n)}">${esc(n)}</span><b>${Math.round(a / t * 100)}%</b>${bar(a, t, planColor(f != null ? f / t : a / t), true)}
-      <small>${short(a)} / ${short(t)} so'm${f != null ? ` · prognoz ${short(f)} (${Math.round(f / t * 100)}%)` : ""}</small></li>`; });
-  return `<div class="card pad plan">${head}
-    ${bar(act, target, col)}
-    <div class="pnums">
-      <div>Bajarildi<b>${short(act)} <small class="muted" style="font-size:12px">${Math.round(act / target * 100)}%</small></b></div>
-      <div>Reja<b>${short(target)}</b></div>
-      ${cur ? `<div>Prognoz (oy oxiri)<b style="color:${col}">${fc != null ? short(fc) : "—"}</b></div><div>Kuniga kerak<b>${need != null && left > 0 ? short(need) : "—"}</b></div>`
-        : `<div>Farq<b style="color:${act >= target ? "var(--green)" : "var(--red)"}">${act >= target ? "+" : "−"}${short(Math.abs(act - target))}</b></div><div></div>`}
-    </div>
-    ${note ? `<div class="pnote">${note}</div>` : ""}
-    ${shopRows.length ? `<ul class="pshops">${shopRows.join("")}</ul>` : ""}</div>`;
-}
-function shopPlan(P, name){   // do'kon kartochkasidagi kichik reja chizig'i
-  const t = P && P.plan && P.plan[name];
-  if (!t || P.state === "future") return "";
-  const a = (P.shops || {})[name] || 0, f = P.state === "current" && P.shop_forecast ? P.shop_forecast[name] : null;
-  return `<div class="splan">${monName(P.month)} rejasi: <b style="color:var(--text)">${Math.round(a / t * 100)}%</b> · ${short(a)} / ${short(t)}${f != null ? ` · prognoz ${Math.round(f / t * 100)}%` : ""}
-    <div class="pbar sm"><i style="width:${Math.min(100, a / t * 100)}%;background:${planColor(f != null ? f / t : a / t)}"></i>${P.state === "current" ? `<u style="left:${P.elapsed / P.days * 100}%"></u>` : ""}</div></div>`;
-}
-function bindPlan(box, P){ const b = box.querySelector("#plEdit"); if (b) b.onclick = () => openPlan(P); }
-let planMonth = null;
-function openPlan(P){
-  planMonth = P.month;
-  const pl = P.plan || {};
-  $("plTitle").textContent = `${monName(P.month)} ${P.month.slice(0, 4)} — oylik reja`;
-  $("plAll").value = pl[""] ? sum(pl[""]) : "";
-  $("plShops").innerHTML = (P.shop_names || []).map(n => `<label class="field"><span>${esc(n)}</span><input data-shop="${esc(n)}" inputmode="decimal" value="${pl[n] ? sum(pl[n]) : ""}" placeholder="Reja yo'q"></label>`).join("")
-    || '<p class="muted" style="font-size:13px">BILLZ do\'konlari topilmadi — faqat umumiy reja kiritish mumkin.</p>';
-  showErr("plErr", ""); openModal("mPlan");
-}
-function parseAmt(s){
-  s = String(s || "").trim().toLowerCase().replace(/so['ʻ’`]?m|сум/g, "");
-  if (!s) return 0;
-  const mul = /mlrd|млрд/.test(s) ? 1e9 : /mln|млн|million/.test(s) ? 1e6 : /ming|тыс/.test(s) ? 1e3 : 1;
-  let n = s.replace(/[^\d.,]/g, "");
-  if ((n.match(/[.,]/g) || []).length > 1 || (mul === 1 && /[.,]\d{3}$/.test(n))) n = n.replace(/[.,]/g, "");   // 1.500.000 / 150,000
-  else n = n.replace(",", ".");
-  const v = parseFloat(n);
-  return isFinite(v) && v >= 0 ? Math.round(v * mul) : NaN;
-}
-$("planForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("plErr", "");
-  const plan = {}, all = parseAmt($("plAll").value);
-  if (isNaN(all)) return showErr("plErr", "Umumiy reja summasi noto'g'ri");
-  if (all) plan[""] = all;
-  for (const i of $("plShops").querySelectorAll("input[data-shop]")){
-    const v = parseAmt(i.value);
-    if (isNaN(v)) return showErr("plErr", `«${i.dataset.shop}» rejasi noto'g'ri`);
-    if (v) plan[i.dataset.shop] = v;
-  }
-  $("plBtn").disabled = true;
-  try{ await post("/api/sales/plan", {month: planMonth, plan}); closeModal($("mPlan")); sv === "shops" ? loadShops() : loadSales(); }
-  catch(e){ showErr("plErr", e.message); }
-  finally{ $("plBtn").disabled = false; }
-};
-/* ---------- savdo: Excel eksport */
-function xlsPer(k){
-  let a = today, b = today;
-  if (k === "yday") a = b = addDays(today, -1);
-  if (k === "week") a = addDays(today, -6);
-  if (k === "month") a = today.slice(0, 7) + "-01";
-  if (k === "pmonth"){ b = addDays(today.slice(0, 7) + "-01", -1); a = b.slice(0, 7) + "-01"; }
-  return [a, b];
-}
-function xlsMark(){
-  const f = $("xlFrom").value, t = $("xlTo").value;
-  $$("#xlPer button").forEach(b => { const [a, e] = xlsPer(b.dataset.x); b.classList.toggle("on", a === f && e === t); });
-}
-$$("#xlPer button").forEach(b => b.onclick = () => { const [a, e] = xlsPer(b.dataset.x); $("xlFrom").value = a; $("xlTo").value = e; xlsMark(); });
-for (const id of ["xlFrom", "xlTo"]) $(id).onchange = () => { if ($("xlTo").value && $("xlTo").value < $("xlFrom").value) $("xlTo").value = $("xlFrom").value; xlsMark(); };
-$("sXls").onclick = async () => {
-  $("xlFrom").max = $("xlTo").max = today;
-  $("xlFrom").value = $("sFrom").value || today; $("xlTo").value = $("sTo").value || today; xlsMark();
-  const cur = shopSel || $("xlShop").value;
-  const names = new Set([...(SD && SD.shops_detail || []).map(x => x.name), ...(SD && SD.plan && SD.plan.shop_names || [])]);
-  if (!names.size){ try{ const p = await j(`/api/sales/plan?month=${today.slice(0, 7)}`); (p.shop_names || []).forEach(n => names.add(n)); }catch(e){} }
-  $("xlShop").innerHTML = '<option value="">Hamma do\'konlar</option>' + [...names].filter(Boolean).sort().map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
-  $("xlShop").value = names.has(cur) ? cur : "";
-  showErr("xlErr", ""); openModal("mXls");
-};
-$("xlsForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("xlErr", "");
-  const f = $("xlFrom").value, t = $("xlTo").value;
-  if (!f || !t || t < f) return showErr("xlErr", "Sanalarni to'g'ri tanlang");
-  if (t > today) return showErr("xlErr", "Kelajakdagi kunni tanlab bo'lmaydi");
-  if ((new Date(t) - new Date(f)) / 864e5 >= 93) return showErr("xlErr", "Davr juda uzun — ko'pi bilan 93 kun (3 oy)");
-  const shop = $("xlShop").value, btn = $("xlBtn"), old = btn.textContent;
-  btn.disabled = true; btn.textContent = "Tayyorlanmoqda… (birinchi marta 1–2 daqiqa)";
-  try{
-    const r = await api(`/api/sales/export.xlsx?from=${f}&to=${t}${shop ? "&shop=" + encodeURIComponent(shop) : ""}`);
-    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
-      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
-    }
-    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
-    a.href = url; a.download = `savdo_${f}_${t}${shop ? "_" + shop.replace(/[\\/:*?"<>|]+/g, "_") : ""}.xlsx`;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-    closeModal($("mXls")); toast("Excel fayl yuklandi");
-  }catch(e){ if (e.message !== "auth") showErr("xlErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
-  finally{ btn.disabled = false; btn.textContent = old; }
-};
-/* ---------- qarzlar: Excel eksport */
-$("dXls").onclick = async () => {
-  const btn = $("dXls"), old = btn.textContent;
-  btn.disabled = true; btn.textContent = "Tayyorlanmoqda…";
-  try{
-    const r = await api("/api/sales/debts.xlsx");
-    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
-      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
-    }
-    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
-    a.href = url; a.download = `qarzdorliklar_${today}.xlsx`;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-    toast("Excel fayl yuklandi");
-  }catch(e){ if (e.message !== "auth") toast(e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
-  finally{ btn.disabled = false; btn.textContent = old; }
-};
-/* ---------- xodimlar olgan pul (BILLZ → Moliya → «Oylik Xodimlar»): Excel */
-function stdPer(k){
-  if (k === "all") return ["2020-01-01", today];
-  return xlsPer(k);
-}
-function stMark(){
-  const f = $("stFrom").value, t = $("stTo").value;
-  $$("#stPer button").forEach(b => { const [a, e] = stdPer(b.dataset.x); b.classList.toggle("on", a === f && e === t); });
-}
-$$("#stPer button").forEach(b => b.onclick = () => { const [a, e] = stdPer(b.dataset.x); $("stFrom").value = a; $("stTo").value = e; stMark(); });
-for (const id of ["stFrom", "stTo"]) $(id).onchange = () => { if ($("stTo").value && $("stTo").value < $("stFrom").value) $("stTo").value = $("stFrom").value; stMark(); };
-$("dStaff").onclick = () => {
-  $("stFrom").max = $("stTo").max = today;
-  $("stFrom").value = $("sFrom").value || stdPer("month")[0]; $("stTo").value = $("sTo").value || today; stMark();
-  showErr("stErr", ""); openModal("mStDebt");
-};
-$("stForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("stErr", "");
-  const f = $("stFrom").value, t = $("stTo").value;
-  if (!f || !t || t < f) return showErr("stErr", "Sanalarni to'g'ri tanlang");
-  const btn = $("stBtn"), old = btn.textContent;
-  btn.disabled = true; btn.textContent = "Tayyorlanmoqda…";
-  try{
-    const r = await api(`/api/sales/staff-debts.xlsx?from=${f}&to=${t}`);
-    if (!r.ok || !(r.headers.get("Content-Type") || "").includes("spreadsheet")){
-      const d = await r.json().catch(() => ({})); throw new Error(d.error || ("Xato " + r.status));
-    }
-    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
-    a.href = url; a.download = `xodimlar_olgan_pul_${f}_${t}.xlsx`;
-    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-    closeModal($("mStDebt")); toast("Excel fayl yuklandi");
-  }catch(e){ if (e.message !== "auth") showErr("stErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
-  finally{ btn.disabled = false; btn.textContent = old; }
-};
 /* ---------- Hodimlar oyligi: haqi, qarzi, oyligi, olgan puli — oy bo'yicha */
 let HD = null, hdCard = "", hdCur = null;
 async function showHd(){
   if (!isAdmin) return location.replace("/davomat");
   view = "hd"; qReset();
-  for (const id of ["viewSettings", "viewSales", "viewExp", "viewTerm", "viewNotif"]) $(id).hidden = true;
+  for (const id of ["viewSettings", "viewExp", "viewTerm", "viewNotif"]) $(id).hidden = true;
   $("viewHd").hidden = false; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Hodimlar oyligi"; bolim("hd");
   if (!$("hdMonth").value) $("hdMonth").value = (today || localToday()).slice(0, 7);
@@ -367,322 +111,6 @@ $("hdFile").onchange = async () => {
     loadHd();
   }catch(e){ if (e.message !== "auth"){ $("hdErr").hidden = false; $("hdErr").textContent = e.message; } }
 };
-async function salesExtras(ok, f, t, shop){
-  const sq = shop ? "&shop=" + encodeURIComponent(shop) : "";
-  const [c, p] = await Promise.all([j(`/api/sales/compare?from=${f}&to=${t}${sq}`).catch(() => null),
-    j(`/api/sales/plan?month=${t.slice(0, 7)}${sq}`).catch(() => null)]);
-  if (!ok()) return;
-  SD.cmp = c && c.prev ? c : null; SD.plan = p && p.month ? p : null;
-  renderSales();
-}
-function renderSalesMain(d, box){
-  const avg = d.checks ? d.total / d.checks : 0;
-  const C = d.cmp, pv = C && C.prev, cl = C ? C.label : "";
-  const max = Math.max(1, ...d.series.map(p => p.v));
-  const step = Math.ceil(d.series.length / 12);
-  const bars = d.series.map((p, i) => { const lbl = d.one_day ? p.t.slice(11, 13) : p.t.slice(8, 10) + "." + p.t.slice(5, 7);
-    return `<div class="b" title="${esc(d.one_day ? p.t.slice(11,16) : p.t.slice(0,10))} — ${sum(p.v)} so'm"><i style="height:${p.v / max * 100}%"></i><small>${i % step ? "" : lbl}</small></div>`; }).join("");
-  const range = d.one_day ? uzDate(d.from) : `${d.from.slice(8,10)}.${d.from.slice(5,7)} — ${d.to.slice(8,10)}.${d.to.slice(5,7)}.${d.to.slice(0,4)}`;
-  const att = s => {
-    if (!s.staff_id) return `<td colspan="${d.one_day ? 3 : 2}" class="muted">—</td>`;
-    const a = s.att;
-    if (!a) return `<td colspan="${d.one_day ? 3 : 2}"><span class="pill p-abs">✕ Kelmagan</span></td>`;
-    return d.one_day
-      ? `<td class="num strong">${hm(a.first_in)}${a.late > 0 ? `<small style="color:var(--orange)">${lateTxt(a.late)} kech</small>` : `<small>${esc(a.first_term || "")}</small>`}</td><td class="num">${a.inside ? '<span class="pill p-in">● Ishda</span>' : (hm(a.last_out) || "—")}</td><td class="num">${hmm(a.worked)}</td>`
-      : `<td class="num">${a.days} kun${a.late_days ? `<small style="color:var(--orange)">${a.late_days} kun kech</small>` : ""}</td><td class="num">${hmm(a.worked)}</td>`;
-  };
-  const staffOpts = s => `<option value="">— bog'lanmagan —</option>` + d.staff.map(x => `<option value="${x.id}" ${x.id === s.staff_id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
-  const sellers = d.sellers.filter(s => qm(s.name, s.staff_name));
-  box.innerHTML = `
-    <div class="stats">
-      <div class="card stat" style="color:var(--teal)"><div class="l">Savdo · ${esc(range)}</div><div class="v sm">${short(d.total)}<small>so'm</small></div>${dlt(d.total, pv && pv.total, cl)}${d.one_day && C ? wkLine(d.total, C.week) : ""}<div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--green)"><div class="l">Cheklar soni</div><div class="v sm">${sum(d.checks)}</div>${dlt(d.checks, pv && pv.checks, cl)}<div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--lime)"><div class="l">O'rtacha chek</div><div class="v sm">${short(avg)}<small>so'm</small></div>${dlt(d.checks ? avg : null, pv && pv.checks ? pv.total / pv.checks : null, cl)}<div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--orange)"><div class="l">Qaytarish / almashtirish</div><div class="v sm">${sum(d.refunds)} <small>/ ${sum(d.exchanges)}</small></div>${dlt(d.refunds, pv && Math.round(pv.refunds), cl, true)}<div class="bar"><b style="width:${d.checks ? Math.min(100, d.refunds / d.checks * 100 * 10) : 0}%"></b></div></div>
-    </div>
-    ${planCard(d.plan, d.shop)}
-    <div class="sg2">
-      <div class="card pad"><div class="ct">${d.one_day ? "Soatlar bo'yicha savdo" : "Kunlar bo'yicha savdo"}<b>${sum(d.total)} so'm</b></div><div class="chart">${bars}</div></div>
-      <div class="col">
-        ${d.shop ? "" : `<div class="card pad"><div class="ct">Do'konlar</div>${hlist(d.shops, d.total)}</div>`}
-        <div class="card pad"><div class="ct">To'lov turlari</div>${hlist(d.payments, d.total)}</div>
-      </div>
-    </div>
-    <div class="secttl">Sotuvchilar — savdo va davomat</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Sotuvchi (BILLZ)</th><th>Savdo</th><th>Ulushi</th><th>Xodim (davomat)</th>
-      ${d.one_day ? "<th>Keldi</th><th>Ketdi</th><th>Ishladi</th>" : "<th>Ish kunlari</th><th>Ishlagan soat</th>"}</tr></thead><tbody>
-      ${sellers.map(s => `<tr><td><div class="who"><div class="av">${av("b" + s.name, s.name, "data:,")}</div><b>${esc(s.name)}</b></div></td>
-        <td class="num strong">${sum(s.total)}<small>so'm</small></td>
-        <td><div class="share"><div class="tr"><i style="width:${s.share * 100}%"></i></div><small class="muted">${Math.round(s.share * 100)}%</small></div></td>
-        <td><select class="sel" data-seller="${esc(s.name)}" style="min-width:190px">${staffOpts(s)}</select>${s.auto ? '<small>ism bo\'yicha topildi</small>' : ""}</td>
-        ${att(s)}</tr>`).join("") || `<tr class="empty"><td colspan="${d.one_day ? 7 : 6}">Bu davrda savdo yo'q</td></tr>`}
-    </tbody></table></div></div>
-    <div class="secttl">Eng ko'p sotilgan mahsulotlar</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>#</th><th>Mahsulot</th><th>Soni</th><th>Sof savdo</th></tr></thead><tbody>
-      ${d.products.filter(p => qm(p.name)).map((p, i) => `<tr><td class="num muted">${i + 1}</td><td>${esc(p.name)}</td><td class="num">${p.qty != null ? qty(p.qty) : "—"}</td><td class="num strong">${sum(p.total)} so'm</td></tr>`).join("") || '<tr class="empty"><td colspan="4">Ma\'lumot yo\'q</td></tr>'}
-    </tbody></table></div></div>`;
-  box.querySelectorAll("select[data-seller]").forEach(s => s.onchange = async () => {
-    await post("/api/billz/link", {name: s.dataset.seller, staff_id: s.value || null}); loadSales();
-  });
-  if (d.plan) bindPlan(box, d.plan);
-}
-/* --- do'konlar: har birining savdosi to'lov turlari bo'yicha, ichiga kirsa — savdo va rasxod */
-let shopSel = null;
-const PAYS = ["Naqd", "Uzcard", "Click", "Humo", "Qarz"];
-const payColor = n => { const i = PAYS.indexOf(n); return i >= 0 ? `var(--mix${i + 1})` : "var(--mix0)"; };
-const payList = ps => { const m = new Map((ps || []).map(p => [p.name, p.total]));
-  return PAYS.map(n => ({name: n, total: m.get(n) || 0})).concat((ps || []).filter(p => !PAYS.includes(p.name))); };
-function payMix(ps, total){
-  const parts = payList(ps).filter(p => p.total > 0), pct = v => total ? v / total * 100 : 0;
-  return `<div class="mixbar" style="height:30px;margin:2px 0 12px">${parts.map(p => `<div class="mixseg" style="flex:${Math.max(p.total, total * .006)} 1 0;background:${payColor(p.name)};cursor:default" title="${esc(p.name)} — ${sum(p.total)} so'm (${pct(p.total).toFixed(1)}%)">${pct(p.total) >= 9 ? `<span>${Math.round(pct(p.total))}%</span>` : ""}</div>`).join("") || '<div class="mixseg" style="flex:1;background:var(--mix0)"></div>'}</div>
-    <ul class="mixleg">${payList(ps).map(p => `<li><i style="background:${payColor(p.name)}"></i><span>${esc(p.name)}</span><b>${short(p.total)}</b><small>${pct(p.total).toFixed(1)}%</small></li>`).join("")}</ul>`;
-}
-let shopSeq = 0;
-async function loadShops(fresh){
-  $("perBox").style.display = "contents"; $("sXls").hidden = false; $("dXls").hidden = true;
-  $("bxFilt").style.display = shopSel ? "contents" : "none";
-  const seq = ++shopSeq, f = $("sFrom").value, t = $("sTo").value;
-  $("sUpd").textContent = "Yuklanmoqda…";
-  try{
-    const [d, e] = await Promise.all([j(`/api/sales?from=${f}&to=${t}${shopSel ? "&shop=" + encodeURIComponent(shopSel) : ""}`),
-      j(`/api/sales/expenses?from=${f}&to=${t}${fresh ? "&fresh=1" : ""}`).catch(() => null)]);
-    if (seq !== shopSeq || sv !== "shops") return;
-    SD = {kind: "shops", ...d, exp: e};
-    $("bzNot").hidden = d.connected !== false;
-    $("sErr").hidden = !d.error; $("sErr").textContent = d.error || "";
-    $("sUpd").textContent = d.fetched ? `BILLZ: ${hm(d.fetched)}` : "";
-    renderSales();
-    if (d.connected !== false && !d.error)
-      salesExtras(() => seq === shopSeq && sv === "shops" && SD && SD.kind === "shops", f, t, shopSel);
-  }catch(err){ if (seq === shopSeq) $("sUpd").textContent = ""; }
-}
-const expOk = e => e && !e.need_panel && e.connected !== false && Array.isArray(e.rows);
-const expOf = (e, shop) => expOk(e) ? e.rows.filter(r => r.shop === shop && curOf(r.currency).k !== "usd").reduce((a, r) => a + r.amount, 0) : null;
-function renderShops(d, box){
-  const list = (d.shops_detail || []).filter(x => qm(x.name));
-  const range = d.one_day ? uzDate(d.from) : `${d.from.slice(8,10)}.${d.from.slice(5,7)} — ${ddmm(d.to)}`;
-  const hasExp = expOk(d.exp), max = Math.max(1, ...list.map(x => x.total));
-  const val = (x, n) => (payList(x.payments).find(p => p.name === n) || {}).total || 0;
-  box.innerHTML = `
-    ${d.exp && d.exp.need_panel ? `<div class="banner warn" style="margin-bottom:12px"><span>Do'konlar rasxodini ham ko'rish uchun <a id="shGo">Sozlamalar → BILLZ</a> da panel logini kiriting.</span></div>` : ""}
-    <div class="shopgrid">${list.map(x => { const ex = expOf(d.exp, x.name);
-      return `<div class="card pad shopcard" data-shop="${esc(x.name)}" tabindex="0" role="button" title="${esc(x.name)} — batafsil">
-        <div class="shead"><b>${esc(x.name)}</b><span class="muted">${esc(range)}</span></div>
-        <div class="sbig">${sum(x.total)}<small> so'm</small></div>
-        ${d.cmp ? dlt(x.total, (d.cmp.prev.shops || {})[x.name] || 0, d.cmp.label) : ""}
-        ${shopPlan(d.plan, x.name)}
-        <div class="muted" style="font-size:12.5px;margin:2px 0 12px">${sum(x.checks)} chek · o'rtacha ${short(x.checks ? x.total / x.checks : 0)} so'm${x.refunds ? ` · ${x.refunds} qaytarish` : ""}</div>
-        <div class="tr" style="margin-bottom:14px"><i style="width:${x.total / max * 100}%"></i></div>
-        ${payMix(x.payments, x.total)}
-        ${ex != null ? `<div class="snet"><span>Rasxod <b style="color:var(--orange)">${short(ex)}</b></span><span>Savdo − rasxod <b>${short(x.total - ex)}</b></span></div>` : ""}
-        <div class="smore">Batafsil →</div></div>`; }).join("") || '<div class="card pad muted">Bu davrda savdo yo\'q</div>'}</div>
-    ${list.length ? `<div class="secttl">Solishtirish — to'lov turlari bo'yicha</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Do'kon</th>${PAYS.map(n => `<th>${n}</th>`).join("")}<th>Jami savdo</th>${hasExp ? "<th>Rasxod</th><th>Savdo − rasxod</th>" : ""}</tr></thead><tbody>
-      ${list.map(x => { const ex = expOf(d.exp, x.name); return `<tr data-shop="${esc(x.name)}" style="cursor:pointer"><td><b>${esc(x.name)}</b></td>${PAYS.map(n => `<td class="num">${sum(val(x, n))}</td>`).join("")}<td class="num strong">${sum(x.total)}</td>${hasExp ? `<td class="num" style="color:var(--orange)">${sum(ex)}</td><td class="num strong">${sum(x.total - ex)}</td>` : ""}</tr>`; }).join("")}
-      <tr><td><b>Jami</b></td>${PAYS.map(n => `<td class="num strong">${sum(list.reduce((a, x) => a + val(x, n), 0))}</td>`).join("")}<td class="num strong">${sum(list.reduce((a, x) => a + x.total, 0))}</td>${hasExp ? `<td class="num strong" style="color:var(--orange)">${sum(list.reduce((a, x) => a + expOf(d.exp, x.name), 0))}</td><td class="num strong">${sum(list.reduce((a, x) => a + x.total - expOf(d.exp, x.name), 0))}</td>` : ""}</tr>
-    </tbody></table></div></div>` : ""}`;
-  box.querySelectorAll("[data-shop]").forEach(el => { const go = () => { shopSel = el.dataset.shop; qReset(); $("bxFund").value = ""; $("bxArt").value = ""; loadShops(); window.scrollTo(0, 0); };
-    el.onclick = go; el.onkeydown = ev => { if (ev.key === "Enter") go(); }; });
-  const g = $("shGo"); if (g) g.onclick = () => showSettings("billz");
-}
-const SXO = {fund: "bxFund", art: "bxArt", re: () => renderSales(), F: "Kategoriya", Fs: "Kategoriyalar", fs: "kategoriyalar", f1: "kategoriya", A: "Turi", as: "turlar"};
-function renderShop(d, box){
-  const x = (d.shops_detail || []).find(s => s.name === shopSel) || {name: shopSel, total: 0, checks: 0, payments: []};
-  const ex = expOf(d.exp, shopSel);
-  box.innerHTML = `
-    <div class="shopbar"><button class="link" id="shBack">← Hamma do'konlar</button><h2>${esc(shopSel)}</h2></div>
-    <div class="sg2 top">
-      <div class="card pad"><div class="ct">To'lov turlari<b>${sum(x.total)} so'm</b></div>${payMix(x.payments, x.total)}</div>
-      <div class="card pad"><div class="ct">Savdo va rasxod</div>
-        ${ex != null ? `<ul class="hl"><li><span>Savdo</span><b>${short(x.total)}</b><div class="tr"><i style="width:100%"></i></div></li>
-          <li><span>Rasxod</span><b style="color:var(--orange)">${short(ex)}</b><div class="tr"><i style="width:${x.total ? Math.min(100, ex / x.total * 100) : 0}%;background:var(--orange)"></i></div></li></ul>
-          <div class="snet" style="margin-top:12px"><span>Savdo − rasxod</span><b>${sum(x.total - ex)} so'm</b></div>`
-        : `<div class="muted" style="font-size:13px">${d.exp && d.exp.need_panel ? `Rasxodlarni ko'rish uchun <a class="link" id="shGo2">Sozlamalar → BILLZ</a> da panel logini kiriting.` : (d.exp && d.exp.error ? esc(d.exp.error) : "Rasxod ma'lumoti yo'q")}</div>`}</div>
-    </div>
-    <div id="shSales"></div>
-    ${expOk(d.exp) ? `<div class="secttl" style="font-size:18px;margin-top:26px">Rasxodlar — ${esc(shopSel)}</div><div id="shExp"></div>` : ""}`;
-  renderSalesMain(d, $("shSales"));
-  if (expOk(d.exp)) renderExp({...d.exp, rows: d.exp.rows.filter(r => r.shop === shopSel)}, $("shExp"), SXO);
-  $("shBack").onclick = () => { shopSel = null; qReset(); loadShops(); };
-  const g = $("shGo2"); if (g) g.onclick = () => showSettings("billz");
-}
-function renderStock(d, box){
-  const units = d.units.map(u => `${qty(u.measurement_value)} ${esc(u.measurement_unit)}`).join(" · ");
-  const low = d.low.filter(p => qm(p.name, p.sku));
-  box.innerHTML = `
-    <div class="stats">
-      <div class="card stat" style="color:var(--teal)"><div class="l">Mahsulot turlari</div><div class="v sm">${sum(d.products)}</div><div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--green)"><div class="l">Jami qoldiq</div><div class="v sm">${qty(d.qty)}</div><div class="sub" style="margin-top:6px">${units}</div></div>
-      <div class="card stat" style="color:var(--lime)"><div class="l">Qoldiq tannarxi</div><div class="v sm">${short(d.supply)}<small>so'm</small></div><div class="bar"><b style="width:${d.retail ? d.supply / d.retail * 100 : 0}%"></b></div></div>
-      <div class="card stat" style="color:var(--teal)"><div class="l">Qoldiq sotuv narxida</div><div class="v sm">${short(d.retail)}<small>so'm</small></div><div class="sub" style="margin-top:6px">ustama: ${short(d.retail - d.supply)} so'm</div></div>
-    </div>
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
-      <div class="card stat" style="color:var(--orange)"><div class="l">Sotilyapti, lekin kam qolgan (≤3)</div><div class="v sm">${sum(d.small_left)}</div><div class="bar"><b style="width:${d.products ? Math.max(1, d.small_left / d.products * 100) : 0}%"></b></div></div>
-      <div class="card stat" style="color:var(--red)"><div class="l">Nol qoldiq (tugagan)</div><div class="v sm">${sum(d.zero_left)}</div><div class="bar"><b style="width:${d.products ? d.zero_left / d.products * 100 : 0}%"></b></div></div>
-      <div class="card stat" style="color:var(--red)"><div class="l">Minus qoldiqli mahsulotlar</div><div class="v sm">${sum(d.negative)}</div><div class="bar"><b style="width:${d.products ? d.negative / d.products * 100 : 0}%"></b></div></div>
-    </div>
-    <div class="secttl">Oxirgi 7 kunda sotilgan, lekin kam qolgan mahsulotlar</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mahsulot</th><th>Artikul</th><th>Qoldiq</th><th>7 kunda sotildi</th><th>Do'konlar bo'yicha qoldiq</th></tr></thead><tbody>
-      ${low.map(p => `<tr><td>${esc(p.name)}</td><td class="num muted">${esc(p.sku)}</td><td class="num strong" style="color:${p.qty <= 0 ? "var(--red)" : "var(--orange)"}">${qty(p.qty)} ${esc(p.unit)}</td>
-        <td class="num">${qty(p.sold7)} ${esc(p.unit)}</td>
-        <td><div class="chips">${p.shops.filter(s => s.name).map(s => `<span class="pill p-term">${esc(s.name)}: ${qty(s.qty)}</span>`).join("") || '<span class="muted">—</span>'}</div></td></tr>`).join("")
-        || `<tr class="empty"><td colspan="5">${d.small_left ? "Qidiruvga mos mahsulot yo'q" : "Kam qolgan mahsulot yo'q ✓"}</td></tr>`}
-    </tbody></table></div></div>
-    <div id="stPlus">${d.plus ? "" : `<div class="secttl">Sotilmay yotgan tovarlar · ko'chirish takliflari</div><div class="card pad muted" style="font-size:13px">${d.plusErr ? esc(d.plusErr) : "Oxirgi 90 kunlik savdo yuklanmoqda… (birinchi marta 1–2 daqiqa)"}</div>`}</div>`;
-  if (d.plus) renderStockPlus(d.plus, $("stPlus"));
-}
-/* --- ombor: sotilmay yotgan tovarlar va do'konlar orasida ko'chirish */
-let stBucket = "30";
-async function stockExtras(ok){
-  let p = null, err = "";
-  try{ p = await j("/api/sales/stockplus"); if (p.error){ err = p.error; p = null; } }catch(e){ err = "Yuklab bo'lmadi"; }
-  if (!ok()) return;
-  SD.plus = p; SD.plusErr = err; renderSales();
-}
-const daysAgo = n => n >= 90 ? "90+ kun" : `${n} kun`;
-function renderStockPlus(P, box){
-  const B = P.buckets, lim = 200;
-  const dead = P.dead.filter(r => r.idle >= +stBucket && qm(r.name, r.sku, r.shop, r.supplier));
-  const card = (k, lbl, col) => `<div class="card stat pick${stBucket === k ? " on" : ""}" data-b="${k}" style="color:var(${col})" tabindex="0" role="button">
-      <div class="l">${lbl}</div><div class="v sm">${short(B[k].value)}<small>so'm</small></div>
-      <div class="sub" style="margin-top:6px"><b>${sum(B[k].count)}</b> ta tovar · ${qty(B[k].qty)} dona · sotuv narxida ${short(B[k].retail)}</div></div>`;
-  const lastTxt = r => r.last ? `${ddmm(r.last)}<small>${daysAgo(r.idle)} oldin</small>` : `<span class="muted">sotilmagan</span><small>${r.new ? `qo'shilganiga ${r.idle} kun` : "90 kundan beri"}</small>`;
-  const moves = P.moves.filter(m => qm(m.name, m.sku, m.from, m.to));
-  const rate = v => v >= 1 ? `kuniga ~${qty(Math.round(v * 10) / 10)}` : `oyiga ~${qty(Math.round(v * 30))}`;
-  box.innerHTML = `${skladHtml(P.sklad, lim)}
-    <div class="secttl">Sotilmay yotgan tovarlar</div>
-    <p class="anote">Do'konda qoldig'i bor, lekin shuncha kundan beri bitta ham sotilmagan tovarlar. Ularga qancha pul bog'lanib qolgani tannarxda ko'rsatilgan. Hisob oxirgi 90 kunlik savdo bo'yicha.</p>
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
-      ${card("30", "30+ kun sotilmagan", "--orange")}${card("60", "60+ kun sotilmagan", "--red")}${card("90", "90+ kun sotilmagan", "--red")}
-    </div>
-    <div class="chips" style="margin:0 2px 12px">${P.shop_dead.map(s => `<span class="pill p-term">${esc(s.name)}: ${sum(s.count)} ta · ${short(s.value)}</span>`).join("")}</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar</th><th>Do'kon</th><th>Qoldiq</th><th>Tannarxda</th><th>Oxirgi sotuv</th><th>Yetkazib beruvchi</th></tr></thead><tbody>
-      ${dead.slice(0, lim).map(r => `<tr><td>${esc(r.name)}<small class="muted">${esc(r.sku)}</small></td><td>${tpill(r.shop)}</td>
-        <td class="num">${qty(r.qty)} ${esc(r.unit)}</td><td class="num strong">${sum(r.value)}<small>so'm</small></td>
-        <td class="num">${lastTxt(r)}</td><td class="muted">${esc(r.supplier)}</td></tr>`).join("")
-        || `<tr class="empty"><td colspan="6">${P.dead.length ? "Qidiruvga mos tovar yo'q" : "Sotilmay yotgan tovar yo'q ✓"}</td></tr>`}
-    </tbody></table></div>${dead.length > lim ? `<div class="moreline">Eng qimmat ${lim} tasi ko'rsatildi, jami ${sum(dead.length)} ta. Qidiruv orqali do'kon yoki yetkazib beruvchi bo'yicha toraytiring.</div>` : ""}</div>
-
-    <div class="secttl">Do'konlar orasida ko'chirish taklifi</div>
-    <p class="anote">Bir do'konda tovar 3 kunga ham yetmaydi (yoki tugagan)${P.sklad && !P.sklad.error ? ", skladda (SalesDoc) esa bor yoki" : ","} boshqa do'konda bir oylik savdosidan ortiq turibdi. Avval skladdan, keyin boshqa do'kondan olinadi. Ko'chirish soni 2 haftalik ehtiyojga qarab hisoblangan. Jami <b>${sum(P.moves_total)}</b> ta taklif.</p>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar</th><th>Qayerdan</th><th>Qayerga</th><th>Ko'chirish</th><th>Tannarxda</th></tr></thead><tbody>
-      ${moves.slice(0, lim).map(m => `<tr><td>${esc(m.name)}<small class="muted">${esc(m.sku)}</small></td>
-        <td>${m.sklad ? `<span class="pill p-in">${esc(m.from)}</span>` : tpill(m.from)}<small>${qty(m.from_qty)} ${esc(m.unit)} ${m.sklad ? "sotishga bor" : "bor · " + rate(m.from_rate)}</small></td>
-        <td>${tpill(m.to)}<small style="color:${m.to_qty <= 0 ? "var(--red)" : "var(--orange)"}">${m.to_qty <= 0 ? "tugagan" : qty(m.to_qty) + " " + esc(m.unit) + " qoldi"} · ${rate(m.to_rate)}</small></td>
-        <td class="num strong">${qty(m.qty)} ${esc(m.unit)}</td><td class="num">${sum(m.value)}<small>so'm</small></td></tr>`).join("")
-        || `<tr class="empty"><td colspan="5">${P.moves.length ? "Qidiruvga mos tovar yo'q" : "Hozircha ko'chirish kerak emas ✓"}</td></tr>`}
-    </tbody></table></div>${moves.length > lim ? `<div class="moreline">Eng shoshilinch ${lim} tasi ko'rsatildi, jami ${sum(moves.length)} ta.</div>` : ""}</div>`;
-  box.querySelectorAll("[data-b]").forEach(el => { const go = () => { stBucket = el.dataset.b; renderSales(); };
-    el.onclick = go; el.onkeydown = ev => { if (ev.key === "Enter") go(); }; });
-}
-/* --- sklad (SalesDoc ombori) qoldig'i BILLZ tovarlari yonida */
-function skladHtml(S, lim){
-  if (!S) return `<div class="secttl">Sklad (SalesDoc) qoldig'i</div><p class="anote">SalesDoc ulansa, ombordagi qoldiq har bir BILLZ tovari yonida shu yerda chiqadi — <a class="link" onclick="showSettings('salesdoc')">Sozlamalar → SalesDoc</a>.</p>`;
-  if (S.error) return `<div class="secttl">Sklad (SalesDoc) qoldig'i</div><div class="banner warn" style="margin-bottom:12px"><span>${esc(S.error)}</span></div>`;
-  const rows = S.rows.filter(r => qm(r.name, r.sku, r.sd_name, ...r.shops.map(x => x[0])));
-  const un = S.unmatched.filter(r => qm(r.name));
-  const dd = v => v == null ? '<span class="muted">sotilmaydi</span>' : `<span class="${v < 3 ? "dd-r" : v < 7 ? "dd-o" : ""}">${v >= 365 ? "1 yil+" : qty(Math.round(v)) + " kun"}</span>`;
-  const how = S.how || {};
-  return `
-    <div class="secttl">Sklad (SalesDoc) qoldig'i</div>
-    <p class="anote">SalesDoc omboridagi qoldiq BILLZ tovarlariga ${S.barcodes ? "avval <b>shtrix-kod</b>, keyin <b>nomi</b>" : "<b>nomi</b>"} bo'yicha bog'langan. «Necha kunga yetadi» — do'konlarning oxirgi 30 kunlik savdosiga qarab.</p>
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
-      <div class="card stat" style="color:var(--teal)"><div class="l">Skladda (bog'langan tovarlar)</div><div class="v sm">${qty(S.qty)}<small>dona</small></div><div class="sub" style="margin-top:6px">tannarxda ~${short(S.value)} so'm · ${sum(S.rows_total)} ta tovar</div></div>
-      <div class="card stat" style="color:var(--green)"><div class="l">BILLZ bilan bog'landi</div><div class="v sm">${sum(S.matched)}<small>/ ${sum(S.items)}</small></div><div class="sub" style="margin-top:6px">shtrix-kod: <b>${sum(how["shtrix-kod"] || 0)}</b> · nomi: <b>${sum(how["nomi"] || 0)}</b></div></div>
-      <div class="card stat" style="color:var(--orange)"><div class="l">BILLZ'da topilmadi</div><div class="v sm">${sum(S.unmatched_total)}<small>tovar</small></div><div class="sub" style="margin-top:6px">${qty(S.unmatched_qty)} dona — nomi yoki shtrix-kodi farq qiladi</div></div>
-    </div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar</th><th>Skladda</th><th>Do'konlarda (BILLZ)</th><th>Kuniga sotuv</th><th>Do'konlardagi yetadi</th><th>Sklad bilan yetadi</th></tr></thead><tbody>
-      ${rows.slice(0, lim).map(r => `<tr><td>${esc(r.name)}<small class="muted">${esc(r.sku)}${r.by === "nomi" && r.sd_name && r.sd_name !== r.name ? " · SalesDoc: " + esc(r.sd_name) : ""}</small></td>
-        <td class="num strong">${qty(r.avail)} ${esc(r.unit)}<small>${r.reserved ? `jami ${qty(r.qty)} · ${qty(r.reserved)} band` : "sotishga bor"}</small></td>
-        <td><div class="chips">${r.shops.map(([n, q]) => `<span class="pill p-term">${esc(n)}: ${qty(q)}</span>`).join("") || '<span class="dd-r" style="font-size:12.5px">hamma do\'konda tugagan</span>'}</div></td>
-        <td class="num">${!r.rate ? "—" : r.rate < 0.1 ? "&lt;0,1" : qty(Math.round(r.rate * 10) / 10)}</td><td class="num">${dd(r.shop_days)}</td><td class="num">${dd(r.all_days)}</td></tr>`).join("")
-        || `<tr class="empty"><td colspan="6">${S.rows.length ? "Qidiruvga mos tovar yo'q" : "Bog'langan tovar yo'q"}</td></tr>`}
-    </tbody></table></div>${rows.length > lim ? `<div class="moreline">Do'konlarda eng tez tugaydigan ${lim} tasi ko'rsatildi, jami ${sum(rows.length)} ta. Qidiruv bilan toraytiring.</div>` : ""}</div>
-    ${S.unmatched_total ? `<details class="unm"><summary>BILLZ'da topilmagan sklad tovarlari — ${sum(S.unmatched_total)} ta (eng ko'p qoldiqlilari)</summary>
-      <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar (SalesDoc)</th><th>Shtrix-kod</th><th>Skladda</th><th>Sotishga bor</th></tr></thead><tbody>
-        ${un.slice(0, lim).map(r => `<tr><td>${esc(r.name)}</td><td class="num muted">${esc(r.barcode || "—")}</td><td class="num">${qty(r.qty)}</td><td class="num">${qty(r.avail)}</td></tr>`).join("") || '<tr class="empty"><td colspan="4">Qidiruvga mos tovar yo\'q</td></tr>'}
-      </tbody></table></div></div></details>` : ""}`;
-}
-/* --- tovarlar: ABC, qaytarishlar, yetkazib beruvchilar, birga sotiladigan tovarlar */
-let prodShop = "", prodCls = "A";
-const pc1 = v => v == null ? "—" : (v * 100 < 10 ? (v * 100).toFixed(1) : Math.round(v * 100)) + "%";
-function renderProd(d, box){
-  const A = d.abc, lim = 200, rng = `${ddmm(d.from)} — ${ddmm(d.to)}`;
-  const rows = d.rows.filter(r => r.cls === prodCls && qm(r.name, r.sku, r.supplier));
-  const card = (k, lbl, col) => `<div class="card stat pick${prodCls === k ? " on" : ""}" data-c="${k}" style="color:var(${col})" tabindex="0" role="button">
-      <div class="l">${lbl}</div><div class="v sm">${sum(A[k].count)}<small>tovar</small></div>
-      <div class="sub" style="margin-top:6px">savdoning <b>${pc1(A[k].share)}</b> · ${short(A[k].sum)} · foyda ${short(A[k].profit)}<br>qoldiq tannarxda ${short(A[k].stock)}</div></div>`;
-  const aShare = d.products ? A.A.count / d.products : 0;
-  const rs = d.ret_shops.filter(r => qm(r.name)), rp = d.ret_products.filter(r => qm(r.name, r.sku));
-  const sups = d.suppliers.filter(r => qm(r.name)), bk = d.basket.filter(r => qm(r.a, r.b));
-  const smax = Math.max(1e-9, ...d.suppliers.map(s => s.share));
-  const bad = v => v != null && v > .03 ? ' style="color:var(--red)"' : "";
-  box.innerHTML = `
-    <div class="pshopbar"><select class="sel" id="prShop"><option value="">Hamma do'konlar</option>${d.shops.map(n => `<option value="${esc(n)}" ${n === prodShop ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-      <span class="muted" style="font-size:13px">${esc(rng)} · ${sum(d.checks)} chek</span></div>
-
-    <div class="secttl">ABC tahlili</div>
-    <p class="anote">${d.products ? `Sotilgan <b>${sum(d.products)}</b> ta tovardan <b>${sum(A.A.count)}</b> tasi (${pc1(aShare)}) savdoning 80% ini beradi — bular A. Keyingi 15% B, oxirgi 5% C. Ro'yxatni ko'rish uchun kartani bosing.` : "Bu davrda savdo yo'q."}</p>
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)">${card("A", "A — asosiy tovarlar", "--green")}${card("B", "B — o'rtacha", "--orange")}${card("C", "C — kam sotiladi", "--teal")}</div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>#</th><th>Tovar</th><th></th><th>Sof savdo</th><th>Ulushi</th><th>Jamg'arma</th><th>Sotildi</th><th>Foyda</th><th>Marja</th><th>Qoldiq</th></tr></thead><tbody>
-      ${rows.slice(0, lim).map(r => `<tr><td class="num muted">${r.rank}</td><td>${esc(r.name)}<small class="muted">${esc(r.sku)}${r.supplier ? " · " + esc(r.supplier) : ""}</small></td>
-        <td><span class="abc ${r.cls}">${r.cls}</span></td><td class="num strong">${sum(r.sum)}</td><td class="num">${pc1(r.share)}</td><td class="num muted">${pc1(r.cum)}</td>
-        <td class="num">${qty(r.qty)} ${esc(r.unit)}</td><td class="num">${r.profit == null ? "—" : sum(r.profit)}</td><td class="num">${pc1(r.margin)}</td>
-        <td class="num"${r.stock <= 0 && r.cls === "A" ? ' style="color:var(--red)"' : ""}>${qty(r.stock)}</td></tr>`).join("")
-        || `<tr class="empty"><td colspan="10">${d.products ? "Qidiruvga mos tovar yo'q" : "Savdo yo'q"}</td></tr>`}
-    </tbody></table></div>${rows.length > lim ? `<div class="moreline">Birinchi ${lim} tasi ko'rsatildi, jami ${sum(rows.length)} ta. Qidiruv bilan toraytiring.</div>` : ""}</div>
-
-    <div class="secttl">Qaytarish ulushi</div>
-    <p class="anote">Sotilgan donaga nisbatan qaytgan dona. 3% dan yuqorisi qizil.</p>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Do'kon</th><th>Sotildi</th><th>Qaytdi</th><th>Ulushi</th><th>Qaytarish summasi</th><th>Savdoga nisbatan</th></tr></thead><tbody>
-      ${rs.map(r => `<tr><td>${tpill(r.name)}</td><td class="num">${qty(r.sold)}</td><td class="num">${qty(r.ret)}</td><td class="num strong"${bad(r.rate)}>${pc1(r.rate)}</td>
-        <td class="num">${sum(r.ret_sum)}<small>so'm</small></td><td class="num"${bad(r.sum_rate)}>${pc1(r.sum_rate)}</td></tr>`).join("") || '<tr class="empty"><td colspan="6">—</td></tr>'}
-    </tbody></table></div></div>
-    <div class="card tablecard" style="margin-top:12px"><div class="tablewrap"><table><thead><tr><th>Ko'p qaytgan tovarlar</th><th>Sotildi</th><th>Qaytdi</th><th>Ulushi</th><th>Summa</th><th>Qaysi do'konda</th></tr></thead><tbody>
-      ${rp.slice(0, 100).map(r => `<tr><td>${esc(r.name)}<small class="muted">${esc(r.sku)}</small></td><td class="num">${qty(r.sold)}</td><td class="num">${qty(r.ret)} ${esc(r.unit)}</td>
-        <td class="num strong"${bad(r.rate)}>${pc1(r.rate)}</td><td class="num">${sum(r.ret_sum)}<small>so'm</small></td>
-        <td><div class="chips">${r.shops.map(([n, q]) => `<span class="pill p-term">${esc(n)}: ${qty(q)}</span>`).join("")}</div></td></tr>`).join("")
-        || `<tr class="empty"><td colspan="6">${d.ret_products.length ? "Qidiruvga mos tovar yo'q" : "Bu davrda qaytarish yo'q ✓"}</td></tr>`}
-    </tbody></table></div></div>
-
-    <div class="secttl">Yetkazib beruvchilar</div>
-    <p class="anote">Tovar BILLZ'da qaysi yetkazib beruvchiga biriktirilgan bo'lsa, shunga yoziladi. Foyda va marja hozirgi tannarx bo'yicha (taxminiy).</p>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Yetkazib beruvchi</th><th>Sotilgan turlar</th><th>Sof savdo</th><th>Ulushi</th><th>Foyda</th><th>Marja</th><th>Qoldiq (tannarxda)</th></tr></thead><tbody>
-      ${sups.map(r => `<tr><td><b>${esc(r.name)}</b></td><td class="num">${sum(r.products)}</td><td class="num strong">${sum(r.sum)}</td>
-        <td><div class="share"><div class="tr"><i style="width:${r.share / smax * 100}%"></i></div><small class="muted">${pc1(r.share)}</small></div></td>
-        <td class="num">${r.profit == null ? "—" : sum(r.profit)}</td><td class="num">${pc1(r.margin)}</td><td class="num">${sum(r.stock)}<small>${sum(r.stock_items)} ta</small></td></tr>`).join("")
-        || '<tr class="empty"><td colspan="7">—</td></tr>'}
-    </tbody></table></div></div>
-
-    <div class="secttl">Birga sotiladigan tovarlar</div>
-    <p class="anote">Bitta chekda tez-tez birga olinadigan juftliklar. «A → B» — A ni olganlarning necha foizi B ni ham olgan. Yonma-yon qo'yish yoki to'plam qilish uchun.</p>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Tovar A</th><th>Tovar B</th><th>Birga (chek)</th><th>A → B</th><th>B → A</th></tr></thead><tbody>
-      ${bk.map(r => `<tr><td>${esc(r.a)}</td><td>${esc(r.b)}</td><td class="num strong">${sum(r.n)}</td><td class="num">${pc1(r.ab)}</td><td class="num">${pc1(r.ba)}</td></tr>`).join("")
-        || `<tr class="empty"><td colspan="5">${d.basket.length ? "Qidiruvga mos juftlik yo'q" : "Hali yetarli ma'lumot yo'q — uzunroq davr tanlang"}</td></tr>`}
-    </tbody></table></div></div>`;
-  box.querySelectorAll("[data-c]").forEach(el => { const go = () => { prodCls = el.dataset.c; renderSales(); };
-    el.onclick = go; el.onkeydown = ev => { if (ev.key === "Enter") go(); }; });
-  $("prShop").onchange = () => { prodShop = $("prShop").value; loadSales(); };
-}
-function renderDebts(d, box){
-  const rows = d.rows.filter(r => qm(r.name, r.phone, r.shop));
-  const max = Math.max(1, ...d.rows.map(r => r.debt));
-  box.innerHTML = `
-    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
-      <div class="card stat" style="color:var(--red)"><div class="l">Umumiy qarz</div><div class="v sm">${short(d.total)}<small>so'm</small></div><div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--orange)"><div class="l">Qarzdor mijozlar</div><div class="v sm">${sum(d.debtors)}</div><div class="bar"><b style="width:${d.customers ? d.debtors / d.customers * 100 : 0}%"></b></div></div>
-      <div class="card stat" style="color:var(--teal)"><div class="l">Jami mijozlar</div><div class="v sm">${sum(d.customers)}</div><div class="bar"><b style="width:100%"></b></div></div>
-    </div>
-    <div class="card tablecard"><div class="tablewrap"><table><thead><tr><th>Mijoz</th><th>Telefon</th><th>Do'kon</th><th>Qarz</th><th></th><th>Jami xarid</th><th>Oxirgi xarid</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td><div class="who"><div class="av">${av("c" + r.phone, r.name, "data:,")}</div><b>${esc(r.name)}</b></div></td>
-        <td class="num">${esc(r.phone)}</td><td>${r.shop ? tpill(r.shop) : "—"}</td>
-        <td class="num strong" style="color:var(--red)">${sum(r.debt)} so'm</td>
-        <td><div class="share"><div class="tr"><i style="width:${r.debt / max * 100}%;background:var(--red)"></i></div></div></td>
-        <td class="num">${sum(r.purchases)} so'm</td><td class="num muted">${esc(r.last ? r.last.slice(8,10) + "." + r.last.slice(5,7) + "." + r.last.slice(0,4) + " " + r.last.slice(11,16) : "—")}</td></tr>`).join("")
-        || `<tr class="empty"><td colspan="7">${d.debtors ? "Qidiruvga mos mijoz yo'q" : "Qarzdor mijoz yo'q ✓"}</td></tr>`}
-    </tbody></table></div></div>`;
-}
-
 /* ================= RASXODLAR (SalesDoc) ================= */
 let ED = null, exPer = "month";
 const curOf = c => { c = c || "";
@@ -693,7 +121,7 @@ const curOf = c => { c = c || "";
   return {k: c, t: c}; };
 function showExp(){
   const fresh = view !== "exp";
-  view = "exp"; if (fresh) qReset(); $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
+  view = "exp"; if (fresh) qReset(); $("viewSettings").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
   $("pageTitle").textContent = "Rasxodlar"; bolim("exp");
   if (!$("exFrom").value) setExPer(exPer || "month", true);
   loadExp();
@@ -715,22 +143,26 @@ $("exFund").onchange = () => { $("exArt").value = ""; renderExp(); };
 $("exArt").onchange = () => renderExp();
 $("exRefresh").onclick = () => loadExp(true);
 $("exGo").onclick = () => showSettings("salesdoc");
-let expSeq = 0;
-async function loadExp(fresh){
+let expSeq = 0, exReT = 0;
+// jim — fonda yangilash: ekrandagi raqamlar turadi, yangisi kelsa almashadi
+async function loadExp(fresh, jim){
+  clearTimeout(exReT);
   const seq = ++expSeq;
-  $("exUpd").textContent = "Yuklanmoqda…";
+  if (jim !== true) $("exUpd").textContent = "Yuklanmoqda…";
   try{
-    const d = await j(`/api/expenses?from=${$("exFrom").value}&to=${$("exTo").value}${fresh ? "&fresh=1" : ""}`);
+    const d = await j(`/api/expenses?from=${$("exFrom").value}&to=${$("exTo").value}${fresh === true ? "&fresh=1" : ""}`);
     if (seq !== expSeq) return;
+    const oldin = ED && ED.from === d.from && ED.to === d.to ? JSON.stringify(ED.rows) : null;
     ED = d;
     $("exNot").hidden = d.connected !== false;
     $("exErr").hidden = !d.error; $("exErr").textContent = d.error || "";
-    $("exUpd").textContent = d.fetched ? `SalesDoc: ${hm(d.fetched)}` : "";
-    renderExp();
-  }catch(e){ if (seq === expSeq){ $("exUpd").textContent = ""; $("exErr").hidden = false; $("exErr").textContent = e.message; } }
+    $("exUpd").textContent = d.fetched ? `SalesDoc: ${hm(d.fetched)} holatiga${d.refreshing ? " · yangilanmoqda…" : ""}` : "";
+    if (d.refreshing) exReT = setTimeout(expYana, 4000);
+    if (jim !== true || oldin !== JSON.stringify(d.rows)) renderExp();
+  }catch(e){ if (seq === expSeq && e.message !== "auth" && jim !== true){ $("exUpd").textContent = ""; $("exErr").hidden = false; $("exErr").textContent = e.message; } }
 }
+function expYana(){ if (view === "exp" && !document.hidden) loadExp(false, true); }
 const EXO = {fund: "exFund", art: "exArt", re: () => renderExp(), F: "Fond", Fs: "Fondlar", fs: "fondlar", f1: "fond", A: "Statya", as: "statyalar"};
-const BXO = {fund: "bxFund", art: "bxArt", re: () => renderSales(), F: "Kategoriya", Fs: "Kategoriyalar", fs: "kategoriyalar", f1: "kategoriya", A: "Turi", as: "turlar"};
 function renderExp(d = ED, box = $("expBody"), o = EXO){
   if (!d || d.connected === false){ box.innerHTML = ""; return; }
   const all = d.rows || [];
@@ -807,7 +239,7 @@ function openTab(t){
   curTab = t;
   $$(".snav button").forEach(b => b.classList.toggle("on", b.dataset.st === t));
   $$("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== t);
-  ({terminals: loadTerms, staff: loadStaff, match: loadStaff, telegram: loadTg, billz: loadBz, salesdoc: loadSd, oyliklar: loadOy, accounts: loadUsers, general: loadGeneral, calendar: loadCal, backup: () => {}})[t]?.();
+  ({terminals: loadTerms, staff: loadStaff, match: loadStaff, telegram: loadTg, salesdoc: loadSd, oyliklar: loadOy, accounts: loadUsers, general: loadGeneral, calendar: loadCal, backup: () => {}})[t]?.();
 }
 
 /* --- kalendar */
@@ -1178,7 +610,7 @@ $("uPw").onsubmit = async ev => {
 /* ---------- bildirishnomalar: navbatdagi Face ID lar va ularning natijasi */
 let NT = null;
 function showNotif(){
-  view = "notif"; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
+  view = "notif"; $("viewSettings").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Bildirishnomalar"; bolim("notif");
   loadNotif();
 }
@@ -1230,7 +662,7 @@ const DOOR_ASK = {open:"Eshik bir martaga ochilsin (bir necha soniyadan keyin o'
   alwaysOpen:"Eshik DOIM OCHIQ holatga o'tsinmi? Uni qaytarmaguningizcha hamma kira oladi.",
   alwaysClose:"Eshik DOIM YOPIQ holatga o'tsinmi? Uni qaytarmaguningizcha hech kim (Face ID bilan ham) kira olmaydi."};
 function showTerm(){
-  view = "term"; $("viewSettings").hidden = true; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewNotif").hidden = true; $("searchChip").hidden = true;
+  view = "term"; $("viewSettings").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Terminal holati"; bolim("term");
   tmMore = 40; loadTerm();
 }
@@ -1415,49 +847,6 @@ $("tgTest").onclick = async () => {
   finally{ b.disabled = false; b.textContent = "✈️ Sinov xabari yuborish"; }
 };
 
-/* --- billz */
-function paintBz(d){
-  $("bzOn").hidden = !d.connected;
-  paintBzp(d.panel, d.connected);
-  $("bzInfo").textContent = [d.company, d.connected_at ? "· ulangan: " + fmtDT(d.connected_at) : ""].filter(Boolean).join(" ");
-  $("bzLbl").textContent = d.connected ? `BILLZ maxfiy kaliti (saqlangan: ${d.secret_hint})` : "BILLZ maxfiy kaliti";
-  $("bzKey").placeholder = d.connected ? "Almashtirish uchun yangi kalitni qo'ying" : "Secret key";
-}
-async function loadBz(){ paintBz(await j("/api/billz")); }
-function paintBzp(p, on){
-  $("bzpBox").hidden = !on; p = p || {};
-  $("bzpOn").hidden = !p.connected;
-  $("bzpInfo").textContent = [p.phone ? p.phone + " @ " + p.host : "", p.connected_at ? "· ulangan: " + fmtDT(p.connected_at) : ""].filter(Boolean).join(" ");
-  if (p.host) $("bzpHost").value = p.host;
-  $("bzpPassLbl").textContent = p.connected ? "Parol (saqlangan — almashtirish uchun yangisini yozing)" : "Parol";
-  $("bzpBtn").textContent = p.connected ? "Saqlash" : "Ulash";
-}
-$("bzpForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("bzpErr", "");
-  const phone = $("bzpPhone").value.trim(); if (!phone) return showErr("bzpErr", "Telefon raqamni kiriting");
-  const b = $("bzpBtn"), txt = b.textContent; b.disabled = true; b.textContent = "Tekshirilmoqda…";
-  try{ const d = await post("/api/billz/panel", {host: $("bzpHost").value.trim(), phone, password: $("bzpPass").value});
-    $("bzpPass").value = ""; $("bzpPhone").value = ""; paintBzp(d, true); showOk("bzpOk", "✓ Ulandi — BILLZ → Rasxodlar tabini oching"); }
-  catch(e){ showErr("bzpErr", e.message); b.textContent = txt; }
-  finally{ b.disabled = false; }
-};
-$("bzpOff").onclick = async () => {
-  if (!confirm("BILLZ rasxodlari ulanishini uzasizmi? (Telefon/parol dashboarddan o'chiriladi, BILLZ'dagi ma'lumotlarga hech narsa qilinmaydi.)")) return;
-  paintBzp(await post("/api/billz/panel", {disconnect: true}), true);
-};
-$("bzForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("bzErr", "");
-  const secret = $("bzKey").value.trim(); if (!secret) return showErr("bzErr", "Kalitni kiriting");
-  const b = $("bzBtn"); b.disabled = true; b.textContent = "Tekshirilmoqda…";
-  try{ const d = await post("/api/billz/save", {secret}); $("bzKey").value = ""; paintBz(d); showOk("bzOk", "✓ BILLZ ulandi"); }
-  catch(e){ showErr("bzErr", e.message); }
-  finally{ b.disabled = false; b.textContent = "Ulash"; }
-};
-$("bzOff").onclick = async () => {
-  if (!confirm("BILLZ ulanishini uzasizmi? (Kalit o'chiriladi, BILLZ'dagi ma'lumotlarga hech narsa qilinmaydi.)")) return;
-  paintBz(await post("/api/billz/save", {disconnect: true}));
-};
-
 /* --- salesdoc */
 function paintSd(d){
   $("sdOn").hidden = !d.connected;
@@ -1615,12 +1004,11 @@ async function boshla(){
   manzilOch();
   const stat = () => { if (pollOk("state", ["settings", "term"].includes(view) ? 5000 : 30000)) pollState(); };
   document.onvisibilitychange = () => { if (!document.hidden && me) stat(); };
-  timers.push(setInterval(stat, 5000), setInterval(() => { if (view === "term" && !document.hidden) loadTerm(); }, 30000));
+  timers.push(setInterval(stat, 5000), setInterval(() => { if (view === "term" && !document.hidden) loadTerm(); }, 30000), setInterval(expYana, 120000));
 }
 sahifaOch({
   nav: "", sarlavha: "Boshqaruv", boshla, holat: holatKeldi,
-  qidir: () => { if (view === "sales") renderSales(); else if (view === "exp") renderExp(); },
-  qidiruvMatni: () => view === "exp" ? "Fond, statya, izoh yoki muallif..."
-    : shopSel ? "Sotuvchi yoki rasxod..." : ({sales: "Sotuvchi yoki mahsulot...", shops: "Do'kon...", stock: "Mahsulot yoki SKU...", debts: "Mijoz, telefon yoki do'kon...", exp: "Kategoriya, turi yoki izoh..."})[sv] || "Qidirish...",
+  qidir: () => { if (view === "exp") renderExp(); },
+  qidiruvMatni: () => view === "exp" ? "Fond, statya, izoh yoki muallif..." : "Qidirish...",
   xabarBosildi: () => { if (view !== "notif") showNotif(); },
 });

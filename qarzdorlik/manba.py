@@ -153,7 +153,9 @@ def dq_bg_refresh(pays=None):
             for f in ([None] if sd_cfg()["username"] else []) + [f for f in FIRMS if FIRMS[f]["kind"] == "salesdoc" and firm_on(f)]:
                 if pays:
                     try:
-                        sd_payments(*pays, f, max_age=0)
+                        ro = _pay_ol(*pays, f)
+                        if ro is not None:
+                            SD_PAY_CACHE[(f or "salesdoc", *pays)] = (time.time(), ro)
                     except SalesDocError:
                         pass
             DQ_BG["error"] = err
@@ -692,6 +694,7 @@ def firm_save(b):
         CFG[FIRMS[f]["cfg"]] = {}
         save_config(CFG)
         FIRM_CACHE.pop(f, None)
+        PAY_KUN.clear()
         FIRM_SESS[f].update(cookies={}, key=None)
         FIRM_STATE[f].update(error=None, ok_at=None, fail_at=0)
         return 200, {"ok": True, **firm_public(f)}
@@ -722,6 +725,7 @@ def firm_save(b):
     save_config(CFG)
     FIRM_SESS[f].update(cookies={}, key=None)
     FIRM_CACHE.pop(f, None)
+    PAY_KUN.clear()
     FIRM_STATE[f].update(fail_at=0)
     try:
         nk, nr = firm_snapshot(f)        # mijozlar ro'yxati va hozirgi qarzlar — ulanish ishlayotganini ham tekshiradi
@@ -805,18 +809,59 @@ def _firm_by_client(g, base_day):
 # --- Kirim summa: SalesDoc (va Garnier) «Оплаты клиентов» — davrdagi haqiqiy to'lovlar (faqat o'qiladi)
 SD_PAY_PATH = ("/clients/finans/AjaxIndex?summa_from=&summa_to=&payment_type=&datestart={d1}&endstart={d2}&by_date=DATE"
                "&draw=1&start=0&length=-1&search%5Bvalue%5D=&search%5Bregex%5D=false")
-SD_PAY_CACHE = {}
+SD_PAY_CACHE = {}       # {(tizim, d1, d2): (vaqti, to'lovlar)} — faqat sanasi o'qilmagan javoblar uchun
+PAY_KUN = {}            # {(tizim, kun): (vaqti, o'sha kun to'lovlari)}
+PAY_YANGI, PAY_ESKI = 300, 6 * 3600       # oxirgi 8 kun 5 daqiqada, undan oldingilari 6 soatda bir yangilanadi
+
+
+def _pay_sana(v):
+    v = str(v or "")
+    return v[:10] if sana_ok(v[:10]) else _sd_date(v)[:10]
+
+
+def pay_davr():
+    """Fonda yangilanadigan to'lovlar davri: odatda oxirgi 8 kun; 6 soatda bir — o'tgan oy boshidan."""
+    bugun = now_local().date()
+    bosh = (bugun.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+    tizim = ["salesdoc"] if sd_cfg()["username"] else [f for f in FIRMS if FIRMS[f]["kind"] == "salesdoc" and firm_on(f)]
+    toliq = all(time.time() - PAY_KUN.get((t, bosh), (0,))[0] < PAY_ESKI for t in tizim)
+    return (bugun - timedelta(days=7)).isoformat() if toliq else bosh, bugun.isoformat()
 
 
 def sd_payments(d1, d2, firm=None, max_age=120, stale=False):
-    """[{mijoz, valyuta, summa, sana}] — d1..d2 dagi «Оплата» yozuvlari."""
-    key = (firm or "salesdoc", d1, d2)
-    hit = SD_PAY_CACHE.get(key)
-    if hit and time.time() - hit[0] < max_age:
+    """[{mijoz, valyuta, summa, sana}] — d1..d2 dagi «Оплата» yozuvlari. Kunma-kun saqlanadi, shuning uchun boshqa davr
+    tanlansa faqat yetishmagan kunlar so'raladi. stale — bori darhol beriladi, eskirgani fonda yangilanadi."""
+    src, t = firm or "salesdoc", time.time()
+    hit = SD_PAY_CACHE.get((src, d1, d2))
+    if hit and (t - hit[0] < max_age or stale and t - hit[0] < DQ_STALE):
+        if t - hit[0] >= max_age:
+            dq_bg_refresh((d1, d2))
         return hit[1]
-    if hit and stale and time.time() - hit[0] < DQ_STALE:
-        dq_bg_refresh((d1, d2))
-        return hit[1]
+    a, n = date.fromisoformat(d1), (date.fromisoformat(d2) - date.fromisoformat(d1)).days
+    kunlar = [(a + timedelta(days=i)).isoformat() for i in range(n + 1)]
+    chegara = (now_local().date() - timedelta(days=7)).isoformat()
+    yosh = {k: t - PAY_KUN.get((src, k), (0,))[0] for k in kunlar}
+    if stale:
+        kerak = [k for k in kunlar if yosh[k] >= (DQ_STALE if k >= chegara else 4 * PAY_ESKI)]
+        eski = [k for k in kunlar if yosh[k] >= (PAY_YANGI if k >= chegara else PAY_ESKI)]
+        if eski and not kerak:
+            dq_bg_refresh((eski[0], eski[-1]))
+    else:
+        kerak = kunlar if any(y >= max_age for y in yosh.values()) else []
+    if kerak:
+        out = _pay_ol(kerak[0], kerak[-1], firm)
+        if out is not None:                 # sanasi o'qilmadi — davr bo'yicha saqlanadi
+            if (kerak[0], kerak[-1]) != (d1, d2):
+                out = _pay_ol(d1, d2, firm) or out
+            SD_PAY_CACHE[(src, d1, d2)] = (time.time(), out)
+            return out
+    return [x for k in kunlar for x in PAY_KUN.get((src, k), (0, []))[1]]
+
+
+def _pay_ol(d1, d2, firm=None):
+    """To'lovlarni SalesDoc'dan olib, kunlarga ajratib saqlaydi (None). Biror yozuv sanasi davrga tushmasa — hech narsa
+    saqlanmaydi va ro'yxatning o'zi qaytadi."""
+    boshi = time.time()
     path = SD_PAY_PATH.format(d1=d1, d2=d2)
     raw = _firm_sd_get(firm, path, "to'lovlar ro'yxatini", timeout=120) if firm \
         else sd_get(path, "to'lovlar ro'yxatini", xhr=True, timeout=120)
@@ -838,8 +883,14 @@ def sd_payments(d1, d2, firm=None, max_age=120, stale=False):
                 out.append({"type": str(r[7] or ""), "cur": _sd_cur(r[8]), "amount": _sd_num(r[20]),
                             "client": " ".join(str(r[21] or r[5] or "").split()), "date": r[0]})
     out = [x for x in out if x["type"].strip().lower() in ("оплата", "") and x["amount"] > 0.005]
-    SD_PAY_CACHE[key] = (time.time(), out)
-    return out
+    kun = {(date.fromisoformat(d1) + timedelta(days=i)).isoformat(): []
+           for i in range((date.fromisoformat(d2) - date.fromisoformat(d1)).days + 1)}
+    if any(_pay_sana(x["date"]) not in kun for x in out):
+        return out
+    for x in out:
+        kun[_pay_sana(x["date"])].append(x)
+    PAY_KUN.update({(firm or "salesdoc", k): (boshi, v) for k, v in kun.items()})
+    return None
 
 
 def _dq_date(v):

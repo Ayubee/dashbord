@@ -3,7 +3,7 @@ import threading
 import time
 
 from qarzdorlik.hisobot import sd_paid_send, vd_sync_now
-from qarzdorlik.manba import dq_bg_refresh, firm_tick, SD_DEBT_SNAP_AT, sd_debt_snapshot, SD_DEBT_STATE, SD_OPEN_CACHE
+from qarzdorlik.manba import dq_bg_refresh, firm_tick, pay_davr, SD_DEBT_SNAP_AT, sd_debt_snapshot, SD_DEBT_STATE, SD_OPEN_CACHE
 from umumiy.asos import CLOUD, db, now_local
 from umumiy.salesdoc import sd_cfg
 from umumiy.telegram import tg_cfg, TgError
@@ -33,7 +33,7 @@ class SdDebtWorker(threading.Thread):
         day = now.date().isoformat()
         hit = SD_OPEN_CACHE.get("v")
         if not hit or time.time() - hit[0] > 240:     # qarzdorlik sahifasi tez ochilishi uchun ma'lumot doim tayyor tursin
-            dq_bg_refresh((day, day))
+            dq_bg_refresh(pay_davr())
         row = db.q("SELECT taken, sent FROM sd_debt_days WHERE date=?", (day,))
         if not row and (now.hour, now.minute) >= SD_DEBT_SNAP_AT and time.time() - SD_DEBT_STATE["try_at"] > 300:
             SD_DEBT_STATE["try_at"] = time.time()
