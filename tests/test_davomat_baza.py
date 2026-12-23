@@ -47,6 +47,12 @@ class Oylik(unittest.TestCase):
         # 15..22-dekabr: 7 ish kuni (21 — dam olish), shundan 3 kuni kelgan; dam olish kuni kelgani foizga kirmaydi
         self.assertEqual((r["work_days"], r["came_work_days"], r["total_days"], r["absent_days"], r["rate"]), (7, 3, 4, 4, 43))
 
+    def test_dinamika(self):
+        k = {x["date"][8:]: x for x in hisobot.dinamika("2026-12-16", "2026-12-31", None)["days"]}
+        self.assertEqual(max(k), "23")                       # kelajak kunlar yo'q
+        self.assertEqual((k["16"]["rate"], k["18"]["rate"], k["21"]["rate"]), (100, 0, None))   # 21 — dam olish
+        self.assertEqual((k["22"]["tugadi"], k["23"]["tugadi"]), (True, False))
+
     def test_keyin_bayram_qilinsa_sababsiz_qolmaydi(self):
         kalendar.set_absence({"key": "s1", "kind": "unexcused", "from": "2026-12-18"}, "a")
         self.assertEqual(hisobot.month_summary("2026-12", None)["rows"][0]["unexcused_days"], 1)

@@ -7,10 +7,10 @@ from datetime import date, timedelta
 from qarzdorlik.hisob import boshlangich_nusxa, kech_kalitlar, kechsiz_summa, qolda_hisob, TIYIN, uchirildi
 from qarzdorlik.manba import (
     _add_days, _ddmm, _dq_date, _dq_load_index, _dq_loads, _firm_by_client, _firm_snap, _jkey, _sd_by_okey,
-    _sd_snap, dq_agent_of, dq_alias_fix, DQ_BG, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_info, dq_is_staff,
-    DQ_MATCH_DAYS, dq_meta, DQ_NONE, DQ_OLD_FROM, DQ_OLD_SKIP_AGENTS, DQ_OWN_SHOPS, DQ_PERIODS, dq_person, DQ_SRC,
-    firm_agents, FIRM_CACHE, firm_known, firm_on, firm_open, firm_open_meta, firm_open_view, firm_public, FIRMS,
-    orders_all, orders_index, SD_OPEN_CACHE, sd_open_debts, sd_open_view, sd_payments,
+    _sd_snap, dq_agent_of, dq_alias_fix, DQ_ALIAS_TARGETS, DQ_BG, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_info,
+    dq_is_staff, DQ_MATCH_DAYS, dq_meta, DQ_NONE, DQ_OLD_FROM, DQ_OLD_SKIP_AGENTS, DQ_OWN_SHOPS, DQ_PERIODS,
+    dq_person, DQ_SRC, firm_agents, FIRM_CACHE, firm_known, firm_on, firm_open, firm_open_meta, firm_open_view,
+    firm_public, FIRMS, orders_all, orders_index, SD_OPEN_CACHE, sd_open_debts, sd_open_view, sd_payments,
 )
 from qarzdorlik.vada import vd_list, vd_sync
 from umumiy.asos import CFG, db, fmt_time, now_local, save_config
@@ -70,7 +70,10 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
     for p in db.q("SELECT ckey, source, currency, date, amount FROM dq_pay WHERE date>=?", (base_day,)):
         pays.setdefault((p["ckey"], p["currency"], p["source"]), []).append((p["date"], p["amount"]))
     clients, xrows = {}, {}
+    xl_day = info.get("xl_day") or base_day
     for b in db.q("SELECT * FROM dq_base"):
+        if b["source"] == "salesdoc" and b["ckey"] in DQ_ALIAS_TARGETS and (b["odate"] or "") > xl_day:
+            continue        # Excel kunidan keyingi yuk pastda «yangi yuk» bo'lib qo'shiladi — ikki marta sanalmasin
         k = (b["ckey"], b["currency"], b["source"])
         if k not in clients:
             m = meta.get(b["ckey"]) or {}
@@ -104,7 +107,6 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
     # Garnier/Linko ulangan bo'lsa — o'sha tizimdagi qarz bo'yicha (davr oxiri: jonli yoki keyingi kun nusxasi;
     # davr boshi: Excel kuni bo'lsa — Excel summasi, kun nusxasi bo'lsa — o'sha, bo'lmasa — davrda uchgani 0)
     fsync = {}
-    xl_day = info.get("xl_day") or base_day
     for f in FIRMS:
         known = firm_known(f) if firm_on(f) else set()
         if not known:
@@ -655,6 +657,44 @@ def dq_kirim(d1, d2, stale=False):
         x["uzs"], x["usd"] = round(x["uzs"], 2), round(x["usd"], 2)
     tot["ok"] = bool(srcs) and len(tot["errors"]) < len(srcs)
     return tot
+
+
+def oy_chegarasi(oy, bugun):
+    """'YYYY-MM' → (birinchi kun, oxirgi kun yoki bugun)."""
+    d1 = date.fromisoformat(oy + "-01")
+    oxiri = (d1.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return d1.isoformat(), min(oxiri.isoformat(), bugun)
+
+
+def dq_oy_tolov(on=""):
+    """Oy boshidan shu kungacha to'langan pul: SalesDoc va Garnier'dagi haqiqiy to'lovlar + dashboard'da qo'lda
+    kiritilganlar. Linko to'lovlari bu tizimdan olinmaydi — `yoq` da aytiladi."""
+    bugun = now_local().date().isoformat()
+    kun = min(_dq_date(on) or bugun, bugun)
+    d1, _ = oy_chegarasi(kun[:7], bugun)
+    k = dq_kirim(d1, kun, stale=True)
+    k.pop("by")
+    q = {"uzs": 0.0, "usd": 0.0, "n": 0}
+    for r in db.q("SELECT source, currency, amount FROM dq_pay WHERE date BETWEEN ? AND ?", (d1, kun)):
+        f = r["source"]
+        if f in FIRMS and firm_on(f):       # ulangan firma to'lovi o'z tizimidan keladi — ikki marta sanalmasin
+            continue
+        q[r["currency"]] += r["amount"]
+        q["n"] += 1
+    return {**k, "qolda": {**q, "uzs": round(q["uzs"], 2), "usd": round(q["usd"], 2)},
+            "uzs": round(k["uzs"] + q["uzs"], 2), "usd": round(k["usd"] + q["usd"], 2), "n": k["n"] + q["n"],
+            "yoq": [FIRMS[f]["name"] for f in FIRMS if FIRMS[f]["kind"] != "salesdoc"]}
+
+
+def dq_tolovlar(client, source, currency, oy):
+    """Bitta mijozning bir oylik haqiqiy to'lovlari — SalesDoc yoki Garnier «Оплаты клиентов» dan."""
+    if source not in ("salesdoc", *[f for f in FIRMS if FIRMS[f]["kind"] == "salesdoc"]):
+        return {"rows": [], "from": "", "to": ""}
+    d1, d2 = oy_chegarasi(oy, now_local().date().isoformat())
+    k = dq_fkey(client)
+    rows = [x for x in sd_payments(d1, d2, None if source == "salesdoc" else source, stale=True)
+            if x["cur"] == currency and dq_fkey(x["client"]) == k]
+    return {"rows": [{"date": x["date"], "amount": x["amount"]} for x in rows], "from": d1, "to": d2}
 
 
 def dq_period_start(days, end=None):

@@ -814,3 +814,72 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
 .p-noout{color:var(--yel);background:color-mix(in srgb,var(--yel) 14%,transparent)}
 .p-wait{color:var(--muted);background:color-mix(in srgb,var(--muted) 14%,transparent)}
 .tablewrap.eski{opacity:.45}
+
+/* ---- Davomat: ko'rsatkichlar, dinamika grafigi, yuklanish */
+.dstats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.stat .sub{font-size:12px;margin-top:4px}
+.dgraf{position:relative;padding:16px 18px 12px;margin-bottom:14px}
+.dghead{display:flex;align-items:baseline;gap:4px 12px;flex-wrap:wrap;margin-bottom:12px}
+.dghead h2{font-size:16px;font-weight:600;margin:0} .dghead .muted{font-size:12.5px}
+.dgbody{display:flex;gap:10px}
+.dgy{display:flex;flex-direction:column;justify-content:space-between;height:120px;font-size:11px;line-height:1;color:var(--muted);text-align:right;min-width:32px}
+.dgp{flex:1;min-width:0;display:flex;height:142px;background:linear-gradient(var(--line),var(--line)) 0 0/100% 1px no-repeat,linear-gradient(var(--line),var(--line)) 0 60px/100% 1px no-repeat,linear-gradient(var(--line2),var(--line2)) 0 120px/100% 1px no-repeat}
+.dgk{position:relative;flex:1 1 0;min-width:0;height:142px;padding:0 1px;border:0;background:none;cursor:pointer;outline:none}
+.dgk i{position:absolute;left:50%;transform:translateX(-50%);bottom:22px;width:min(calc(100% - 2px),20px);max-height:120px;border-radius:4px 4px 0 0;background:var(--teal);opacity:.75}
+.dgk::before{content:"";position:absolute;inset:0 0 22px;border-radius:6px}
+.dgk:hover::before,.dgk:focus-visible::before{background:var(--g2)} .dgk.on::before{background:var(--g2);box-shadow:inset 0 0 0 1px var(--line2)}
+.dgk.on i,.dgk:hover i{opacity:1}
+.dgk.bugun i{background:repeating-linear-gradient(135deg,var(--teal) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--teal)}
+.dgk.dam::after{content:"";position:absolute;left:50%;bottom:25px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--faint)}
+.dgk small{position:absolute;bottom:0;left:50%;transform:translateX(-50%);font-size:10.5px;color:var(--muted);white-space:nowrap}
+.dgtip{position:absolute;z-index:5;transform:translateY(-100%);display:flex;flex-direction:column;gap:1px;padding:9px 12px;border-radius:12px;background:var(--pop-bg);border:1px solid var(--line2);box-shadow:var(--shadow);font-size:12px;color:var(--muted);pointer-events:none;white-space:nowrap}
+.dgtip b{font-size:15px;color:var(--text)}
+.dgbosh{margin:auto}
+.skel{display:flex;flex-direction:column;gap:8px;padding:6px 0} .skel i{height:52px;border-radius:14px;background:var(--row);animation:skel 1.2s ease-in-out infinite alternate}
+@keyframes skel{to{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.skel i{animation:none}}
+
+/* ---- Qarzdorlik: asosiy ko'rsatkichlar, eslatmalar, filtr, to'lovlar tarixi */
+.dqbosh{grid-template-columns:repeat(4,minmax(0,1fr))}
+.dqbosh .stat[data-cf]{cursor:pointer}
+.dqbosh .v{font-size:23px} .dqbosh .v.v2b{font-size:18px;margin-top:0} .dqbosh .z{opacity:.45}
+.dqbosh .cv2,.dqbosh .s2{font-size:12px;color:var(--muted);margin-top:5px;overflow-wrap:anywhere} .dqbosh .cv2{color:var(--text)}
+.dqbosh .s2 .link{display:inline;padding:0;min-height:0}
+@media (min-width:1100px){ .dqstats.dqcols .stat .v.sm{font-size:16.5px} .dqstats.dqcols .stat .v2,.dqstats.dqcols .stat:not([data-cf="all"]) .vv .v2{font-size:15px} }
+.dqnote{display:block} .dqnote summary{cursor:pointer;display:flex;gap:10px;align-items:baseline;min-width:0}
+.dqnote summary b{white-space:nowrap} .dqnote summary span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+.dqnote[open] summary span{display:none} .dqnote ul{margin:8px 0 0;padding-left:18px} .dqnote li{margin:3px 0;overflow-wrap:anywhere}
+.fmsum{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;padding:4px 10px 12px} .fmsum small{grid-column:1/-1}
+.dqtolh{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap} .dqtolh .oyn{display:flex;align-items:center;gap:8px} .dqtolh .ibtn:disabled{opacity:.35;cursor:default}
+.tablecard .link.dqtoz{display:inline;padding:0;min-height:0}
+@media (max-width:1099px){ .dqbosh{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@media (max-width:760px){ .dqbosh .v{font-size:18px} .dqbosh .v.v2b{font-size:16px} }
+
+/* telefonda qarzdorlar jadvali kartochkalar ko'rinishida; sarlavha — saralash tugmalari qatori */
+@media (max-width:760px){
+  .dqbosh>.stat:first-child,.dqbosh>.stat:last-child{grid-column:1/-1}
+  .dstats>.stat:last-child:nth-child(odd){grid-column:1/-1}
+  #dqBody .tablewrap:not(.dqlt){overflow:visible} #dqBody .tablewrap:not(.dqlt) table,#dqBody .tablewrap:not(.dqlt) tbody{display:block;width:100%;min-width:0}
+  #dqBody .tablewrap:not(.dqlt) thead{display:block} #dqBody .tablewrap:not(.dqlt) thead tr{display:flex;overflow-x:auto;scrollbar-width:none;margin-bottom:8px} #dqBody .tablewrap:not(.dqlt) thead th{flex:none;position:static;transform:none!important;background:none}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq],#dqBody .tablewrap:not(.dqlt) tr[data-m]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;margin-bottom:8px;padding:12px 14px;border-radius:18px;background:var(--row)}
+  #dqBody .tablewrap:not(.dqlt) tr.dqsubr{margin-left:14px;background:var(--g1)} #dqBody .tablewrap:not(.dqlt) tr.dqpick{box-shadow:inset 0 0 0 1.5px var(--yel)}
+  #dqBody tr[data-dq]>td,#dqBody tr[data-m]>td{display:block;position:static;padding:0;border:0;border-radius:0;background:none;text-align:left;white-space:normal;max-width:none!important;min-width:0;overflow-wrap:anywhere}
+  #dqBody tr[data-dq]>td::before,#dqBody tr[data-m]>td::before{display:block;font-size:11px;font-weight:400;color:var(--muted);margin-bottom:1px}
+  #dqBody .tablewrap:not(.dqlt) tr>td.dqcl:nth-child(1){grid-column:1/-1;max-width:none;padding-left:0} #dqBody td.dqcl::before{content:none!important}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(2)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(2)::before{content:"Manba"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(3)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(3)::before{content:"Javobgar / agent"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(4)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(4)::before{content:"Holati"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(5)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(5)::before{content:"Yuk chiqqan"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(6)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(6)::before{content:"To'lov muddati"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(7)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(7)::before{content:"Boshlang'ich qarz"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(8)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(8)::before{content:"Uchirildi"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(9)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(9)::before{content:"Uchdi"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(10)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(10)::before{content:"Qoldi"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(11)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(11)::before{content:"Davrda"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(12)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(12)::before{content:"Beriladigan sana"}
+  #dqBody .tablewrap:not(.dqlt) tr[data-dq]>td:nth-child(13)::before,#dqBody .tablewrap:not(.dqlt) tr[data-m]>td:nth-child(13)::before{content:"Izoh"}
+  #dqBody .tablewrap:not(.dqlt) td:nth-child(1){order:0} #dqBody .tablewrap:not(.dqlt) td:nth-child(10){order:1} #dqBody .tablewrap:not(.dqlt) td:nth-child(8){order:2} #dqBody .tablewrap:not(.dqlt) td:nth-child(7){order:3} #dqBody .tablewrap:not(.dqlt) td:nth-child(6){order:4} #dqBody .tablewrap:not(.dqlt) td:nth-child(4){order:5} #dqBody .tablewrap:not(.dqlt) td:nth-child(3){order:6} #dqBody .tablewrap:not(.dqlt) td:nth-child(12){order:7} #dqBody .tablewrap:not(.dqlt) td:nth-child(11){order:8} #dqBody .tablewrap:not(.dqlt) td:nth-child(5){order:9} #dqBody .tablewrap:not(.dqlt) td:nth-child(2){order:10} #dqBody .tablewrap:not(.dqlt) td:nth-child(9){order:11} #dqBody .tablewrap:not(.dqlt) td:nth-child(13){order:12}
+  #dqBody .tablewrap:not(.dqlt) tr>td:nth-child(13){grid-column:1/-1} #dqBody .tablewrap:not(.dqlt) tr>td:nth-child(13):empty{display:none}
+  #dqBody .tablewrap:not(.dqlt) tr.dqg,#dqBody .tablewrap:not(.dqlt) tr.dqg>td,#dqBody .tablewrap:not(.dqlt) tr.empty,#dqBody .tablewrap:not(.dqlt) tr.empty>td{display:block} #dqBody .tablewrap:not(.dqlt) tr.dqg{margin-bottom:8px}
+}
+@media (min-width:761px) and (max-width:1099px){ .dstats{grid-template-columns:repeat(6,1fr)} .dstats>.stat{grid-column:span 2} .dstats>.stat:nth-child(n+4):nth-last-child(-n+2){grid-column:span 3} #monStats>.stat{grid-column:span 3} }

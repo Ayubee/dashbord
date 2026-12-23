@@ -51,11 +51,30 @@ def day_summary(d, tid=None, ctx=None, groups=None, cal=None, absn=None):
     n = lambda *h: 0 if dtype else sum(1 for p in absent if p["holat"] in h)
     return {"date": d, "work_start": ws, "rows": rows, "absent": absent, "day_type": dtype,
             "stats": {"total": len(present | set(ros)), "came": len(rows),
+                      "rate": None if dtype else davomat_foizi(len(present | set(ros)), len(rows)),
                       "inside": sum(r["inside"] for r in rows),
                       "late": sum(1 for r in rows if r["late_min"] > 0),
                       "no_out": sum(r["no_out"] for r in rows), "no_in": sum(r["no_in"] for r in rows),
                       "absent": n("absent", "excused", "unexcused"), "pending": n("pending"),
                       "excused": n("excused"), "unexcused": n("unexcused")}}
+
+
+def dinamika(d1, d2, tid=None):
+    """Kunma-kun davomat (grafik uchun). Dam olish kunida foiz yo'q (None); bugungi kun hali tugamagan — tugadi=False."""
+    today = now_local().strftime("%Y-%m-%d")
+    d2 = min(d2, today)
+    ctx, cal, absn = make_ctx(), cal_days(d1, d2), absences_in(d1, d2)
+    wg, kunlar = work_groups(d1, d2, ctx, tid), []
+    d = date.fromisoformat(d1)
+    while d.isoformat() <= d2:
+        ds = d.isoformat()
+        s = day_summary(ds, tid, ctx, wg.get(ds, {}), cal, absn)["stats"]
+        dam = cal.get(ds)
+        kunlar.append({"date": ds, "dam": dam["name"] or CAL_KINDS.get(dam["kind"], "Dam olish") if dam else None,
+                       "total": s["total"], "came": s["came"], "late": s["late"], "absent": s["absent"], "excused": s["excused"],
+                       "rate": None if dam else davomat_foizi(s["total"], s["came"]), "tugadi": ds < today})
+        d += timedelta(days=1)
+    return {"days": kunlar}
 
 
 def month_summary(m, tid=None):

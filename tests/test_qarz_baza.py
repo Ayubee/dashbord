@@ -34,6 +34,29 @@ class Qarz(unittest.TestCase):
         self.assertEqual(self.db.q("SELECT COUNT(*) n FROM dq_pay")[0]["n"], 0)
         self.assertEqual(self.tolov(amount="1 500", ortiqcha=True)[0], 200)
 
+    def test_birlashtirilgan_mijoz_yuki_ikki_marta_sanalmaydi(self):
+        # «Rafiq»: Excel kuni 12.12; bazada 11.12 (500) va 14.12 (900) yuki bor, 14.12 dagisi — Excel'dan keyingi yangi yuk
+        for od, a in (("2026-12-11", 500), ("2026-12-14", 900)):
+            self.db.x("INSERT INTO dq_base(ckey, source, currency, odate, client, agent, tel, amount) VALUES('rafiq','salesdoc','uzs',?,'Rafiq','','',?)", (od, a))
+        yuk = {str(i): {"oid": str(i), "client": "Rafiq Навоий", "currency": "uzs", "odate": od, "summa": a, "debt": a, "agent": "", "tel": "", "srok": ""}
+               for i, (od, a) in enumerate((("2026-12-11", 500.0), ("2026-12-14", 900.0)))}
+        with mock.patch.object(hisobot, "sd_cfg", lambda: {"username": "x"}), \
+                mock.patch.object(hisobot, "sd_open_debts", lambda *a: yuk):
+            rep, err = hisobot.sd_paid_report("2026-12-13", "2026-12-23")
+        self.assertIsNone(err)
+        r = [c for c in rep["clients"] if c["ckey"] == "rafiq"]
+        self.assertEqual([(c["base"], c["left"], c["total"]) for c in r], [(1400.0, 1400.0, 0.0)])
+
+    def test_shu_oyda_tolangan(self):
+        self.db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES('ali','qolda','uzs','2026-12-20',300,'','a','')")
+        self.db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES('ali','qolda','uzs','2026-11-30',999,'','a','')")
+        p = [{"cur": "uzs", "amount": 700.0, "client": "Ali", "date": "2026-12-05"}, {"cur": "usd", "amount": 5.0, "client": "Vali", "date": "2026-12-06"}]
+        with mock.patch.object(hisobot, "sd_cfg", lambda: {"username": "x"}), mock.patch.object(hisobot, "sd_payments", lambda *a, **k: p), \
+                mock.patch.object(hisobot, "firm_on", lambda f: False):
+            d = hisobot.dq_oy_tolov()
+            self.assertEqual((d["from"], d["to"], d["uzs"], d["usd"], d["n"], d["ok"]), ("2026-12-01", "2026-12-23", 1000.0, 5.0, 3, True))
+            self.assertEqual([x["amount"] for x in hisobot.dq_tolovlar("ali", "salesdoc", "uzs", "2026-12")["rows"]], [700.0])
+
     def test_sana_chegarasi(self):
         for d in ("2027-01-01", "2020-01-01", "2026-02-31"):
             self.assertEqual(self.tolov(amount="10", date=d)[0], 400, d)

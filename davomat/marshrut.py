@@ -3,7 +3,7 @@ import json
 import re
 from datetime import date
 
-from davomat.hisobot import day_summary, export_csv, export_xlsx, feed, month_summary
+from davomat.hisobot import day_summary, dinamika, export_csv, export_xlsx, feed, month_summary
 from davomat.kalendar import cal_days, calendar_info, calendar_save_day, calendar_save_settings, set_absence
 from davomat.oyliklar import oy_public, oy_save, oy_sync, oy_test, OyError
 from davomat.shaxs import (
@@ -68,6 +68,11 @@ def get(h, p, qs, user):
         return h.send(200, day_summary(qs.get("date") or today, tid))
     if p == "/api/month":
         return h.send(200, month_summary(qs.get("month") or today[:7], tid))
+    if p == "/api/davomat/dinamika":
+        d1, d2 = qs.get("from", ""), qs.get("to", "")
+        if not (sana_ok(d1) and sana_ok(d2)) or d2 < d1 or (date.fromisoformat(d2) - date.fromisoformat(d1)).days > 61:
+            return h.send(400, {"error": "Sana oralig'i noto'g'ri"})
+        return h.send(200, dinamika(d1, d2, tid))
     if p == "/api/person":
         pd, pk = qs.get("date", ""), qs.get("key", "")
         g = day_groups(pd, make_ctx(), tid).get(pk)

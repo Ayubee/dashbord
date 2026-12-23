@@ -268,6 +268,7 @@ def dq_alias_fix(live_rows=None):
     if not old:
         return False
     base_day = dq_info().get("base_day") or ""
+    xl_day = dq_info().get("xl_day") or ""
     snap = db.q("SELECT MIN(date) AS d FROM sd_debt_snap WHERE date>=?", (base_day,))
     day = snap[0]["d"] if snap and snap[0]["d"] else ""
     rows = list(_sd_snap(day).values()) if day else list((live_rows if live_rows is not None else sd_open_debts(0)).values())
@@ -275,6 +276,8 @@ def dq_alias_fix(live_rows=None):
     for r in rows:
         ck = dq_ckey(r.get("client"))
         if ck not in DQ_ALIAS_TARGETS or float(r.get("debt") or 0) <= 0.005:
+            continue
+        if xl_day and (r.get("odate") or "") > xl_day:      # keyingi yuklar hisobotda «yangi yuk» bo'lib qo'shiladi
             continue
         x = new.setdefault((ck, r["currency"], r.get("odate") or ""), {"agent": r.get("agent") or "", "tel": r.get("tel") or "", "amount": 0.0})
         x["amount"] += float(r["debt"])

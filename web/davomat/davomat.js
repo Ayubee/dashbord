@@ -21,7 +21,7 @@ function renderTermCards(){
     return `<div class="card tcard" data-tid="${t.id}" title="${esc(t.error || "")}">
       <div class="k"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2.5" width="12" height="19" rx="2"/><circle cx="12" cy="9" r="2.5"/></svg><b>${esc(t.name)}</b>· ${esc(t.host)}${t.model ? " · " + esc(t.model) : ""}</div>
       <div class="big ${cls}"><span class="dot"></span>${esc(txt)}</div>
-      <div class="s">o'tishlar: ${t.events_total}${t.last_event ? " · oxirgisi " + t.last_event.slice(5,10) + " " + hm(t.last_event) + " (" + ago(t.last_event, S.now) + ")" : ""}</div></div>`;
+      <div class="s">o'tishlar: ${t.events_total}${t.last_event ? " · oxirgisi " + ddmm(t.last_event) + " " + hm(t.last_event) + " (" + ago(t.last_event, S.now) + ")" : ""}</div></div>`;
   }).join("") || `<div class="card tcard" data-tid=""><div class="k">Terminal</div><div class="big warn">Hali terminal qo'shilmagan</div><div class="s">Sozlamalar → Terminallar bo'limida qo'shing</div></div>`;
   box.insertAdjacentHTML("afterbegin", html);
   box.querySelectorAll(".tcard").forEach(c => c.onclick = () => { location.href = "/sozlamalar#terminals"; });
@@ -75,12 +75,33 @@ const match = r => { const q = $("q").value.trim().toLowerCase(); return !q || [
 // kartochka bosilsa — jadval filtrlanadi; qayta bosilsa — hammasi
 let dayF = "";
 const DAYF = {
-  came:   {label: "Kelganlar",        row: () => true,          absent: false},
-  late:   {label: "Kechikkanlar",     row: r => r.late_min > 0, absent: false},
-  absent: {label: "Kelmaganlar",      row: () => false,         absent: true},
-  inside: {label: "Hozir ishdagilar", row: r => r.inside,       absent: false},
+  came:   {label: "Kelganlar",              row: () => true,          absent: () => false},
+  late:   {label: "Kechikkanlar",           row: r => r.late_min > 0, absent: () => false},
+  inside: {label: "Hozir ishdagilar",       row: r => r.inside,       absent: () => false},
+  absent: {label: "Kelmaganlar",            row: () => false,         absent: () => true},
+  exc:    {label: "Sababli kelmaganlar",    row: () => false,         absent: r => r.holat === "excused"},
+  unx:    {label: "Sababsiz kelmaganlar",   row: () => false,         absent: r => r.holat === "unexcused"},
+  noout:  {label: "Ketishi belgilanmagan",  row: r => r.no_out,       absent: () => false},
+  noin:   {label: "Kelishi belgilanmagan",  row: r => r.no_in,        absent: () => false},
 };
-function setDayF(f){ dayF = dayF === f ? "" : f; renderDay(); }
+const MONF = {
+  late:   {label: "Kechikkanlar",           row: r => r.late_days > 0},
+  absent: {label: "Kelmagan kuni borlar",   row: r => r.absent_days > 0},
+  exc:    {label: "Sababli kelmaganlar",    row: r => r.excused_days > 0},
+  unx:    {label: "Sababsiz kelmaganlar",   row: r => r.unexcused_days > 0},
+  noout:  {label: "Ketishi belgilanmagan",  row: r => r.no_out_days > 0},
+  full:   {label: "Hamma ish kuni kelgan",  row: r => r.rate === 100},
+};
+function holatTanlov(){
+  const F = mode === "day" ? DAYF : MONF;
+  if (!F[dayF]) dayF = "";
+  $("fHolat").innerHTML = `<option value="">Hamma holatlar</option>` + Object.entries(F).map(([k, f]) => `<option value="${k}">${f.label}</option>`).join("");
+  $("fHolat").value = dayF;
+}
+const chiz = () => mode === "day" ? renderDay() : renderMonth();
+function setDayF(f){ dayF = dayF === f ? "" : f; $("fHolat").value = dayF; chiz(); }
+$("fHolat").onchange = () => { dayF = $("fHolat").value; chiz(); };
+const topilmadi = F => $("q").value.trim() ? `«${esc($("q").value.trim())}» bo'yicha hech kim topilmadi` : F ? `${F.label}: hech kim yo'q` : "Bu davrga ma'lumot yo'q";
 document.querySelectorAll("[data-df]").forEach(c => {
   c.onclick = () => setDayF(c.dataset.df);
   c.onkeydown = e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); setDayF(c.dataset.df); } };
@@ -93,6 +114,8 @@ function renderDay(){
   $("dayBanner").hidden = !dt;
   if (dt) $("dayBanner").innerHTML = `<span>${dt.kind === "holiday" ? "🎉 <b>Bayram</b>" : "🌿 <b>Dam olish kuni</b>"}${dt.name ? " — " + esc(dt.name) : ""}. Kelmaganlar hisobga olinmaydi.</span>`;
   $("absLbl").textContent = dt ? "Kelmadi (dam olish)" : d.date === today ? "Hali kelmagan" : s.excused ? `Kelmadi · ${s.excused} sababli` : "Kelmadi";
+  $("sRate").textContent = s.rate === null ? "—" : s.rate + "%";
+  $("sRateSub").textContent = s.rate === null ? "dam olish kuni hisoblanmaydi" : d.date === today ? "kun hali tugamagan" : `${s.total} xodimdan ${s.came} tasi keldi`;
   $("bCame").style.width = pct(s.came); $("bLate").style.width = pct(s.late); $("bAbsent").style.width = pct(s.absent + s.pending); $("bInside").style.width = pct(s.inside);
   document.querySelectorAll("[data-df]").forEach(c => { c.classList.toggle("on", c.dataset.df === dayF); c.setAttribute("aria-pressed", c.dataset.df === dayF); });
   const F = DAYF[dayF];
@@ -104,10 +127,10 @@ function renderDay(){
     <td class="num">${ishladi(r)}</td><td>${statusPills(r)}</td>
     <td><div class="chips">${r.terminals.map(tpill).join("")}</div></td>
     <td class="num">${r.count}</td><td style="text-align:right">${eyeBtn}</td></tr>`));
-  d.absent.filter(match).filter(() => !F || F.absent).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
+  d.absent.filter(match).filter(r => !F || F.absent(r)).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
     <td>${absPill(r, dt)}</td><td>—</td><td class="num">0</td><td></td></tr>`));
   $("tableWrap").innerHTML = `<table><thead><tr><th>Xodim</th><th>Bo'lim</th><th>Keldi</th><th>Ketdi</th><th>Ishladi</th><th>Holat</th><th>Terminal</th><th>O'tishlar</th><th></th></tr></thead>
-    <tbody>${rows.join("") || `<tr class="empty"><td colspan="9">${F ? `${F.label}: hech kim yo'q` : "Bu kunga ma'lumot yo'q"}</td></tr>`}</tbody></table>`;
+    <tbody>${rows.join("") || `<tr class="empty"><td colspan="9">${topilmadi(F)}</td></tr>`}</tbody></table>`;
   if (F){
     const n = document.createElement("div"); n.className = "banner"; n.style.marginBottom = "12px";
     n.innerHTML = `<span>Faqat <b>${F.label.toLowerCase()}</b> ko'rsatilmoqda (${rows.length}) — <a class="link">hammasini ko'rsatish</a></span>`;
@@ -118,10 +141,19 @@ function renderDay(){
 }
 
 /* ---------- oylik tabel */
+function renderMonStats(rows){
+  const y = k => rows.reduce((a, r) => a + (r[k] || 0), 0), ish = y("work_days"), kel = y("came_work_days");
+  const k = (l, v, sub, rang) => `<div class="card stat"${rang ? ` style="color:var(--${rang})"` : ""}><div class="l">${l}</div><div class="v">${v}</div><div class="sub muted">${sub}</div></div>`;
+  $("monStats").innerHTML = k("Davomat foizi", ish ? Math.round(kel / ish * 100) + "%" : "—", ish ? `${sum(ish)} ish kunidan ${sum(kel)} tasida kelgan` : "ish kuni yo'q")
+    + k("Kelmagan kunlar", sum(y("absent_days")), `sababli ${y("excused_days")} · sababsiz ${y("unexcused_days")}`, "red")
+    + k("Kechikishlar", sum(y("late_days")), `${rows.filter(r => r.late_days).length} xodim`, "orange")
+    + k("Ketishi belgilanmagan", sum(y("no_out_days")), "bu kunlarning soati to'liq emas");
+}
 function renderMonth(){
   const d = data; if (!d || !d.days) return;
   $("dayBanner").hidden = true;
-  const rows = d.rows.filter(match);
+  const F = MONF[dayF], rows = d.rows.filter(match).filter(r => !F || F.row(r));
+  renderMonStats(d.rows);
   const dayInfo = [];
   let head = `<th>Xodim</th>`;
   for (let i = 1; i <= d.days; i++){
@@ -132,7 +164,7 @@ function renderMonth(){
     dayInfo.push({ds, cls, future: ds > d.today, rest: !!dt, tip});
     head += `<th class="${cls}"${tip ? ` title="${esc(tip)}"` : ""}>${i}<small>${DSHORT[wd]}</small></th>`;
   }
-  head += `<th>Kun</th><th>Soat</th><th>Kech.</th><th title="Sababli kelmagan kunlar">Sab.</th><th title="Sababsiz kelmagan kunlar">✕</th>`;
+  head += `<th>Kun</th><th>Soat</th><th>Kech.</th><th title="Sababli kelmagan kunlar">Sab.</th><th title="Sababsiz kelmagan kunlar">✕</th><th title="Jami kelmagan ish kunlari">Kelm.</th><th title="Ish kunlarining necha foizida kelgan">%</th>`;
   const body = rows.map(r => {
     let tds = `<td>${who(r)}</td>`;
     dayInfo.forEach((di, k) => {
@@ -141,17 +173,60 @@ function renderMonth(){
         : !v ? `<td class="${di.cls} c-none"${di.future || di.rest ? "" : ` data-day="${di.ds}"`}${di.tip ? ` title="${esc(di.tip)}"` : ""}>${di.future || di.rest ? "" : "·"}</td>`
         : `<td class="${di.cls} ${v.late > 0 ? "c-late" : ""}" data-day="${di.ds}" title="${v.in ? "Keldi " + v.in : "Kelishi belgilanmagan"}${v.no_out ? " · Ketishi belgilanmagan" : ""}${v.out ? " · Ketdi " + v.out : ""}${v.late > 0 ? " · " + lateTxt(v.late) + " kechikdi" : ""} · ${v.terms.join(", ")}">${v.no_out && !v.w ? "✓?" : hmm(v.w)}</td>`;
     });
-    tds += `<td class="tot">${r.total_days}</td><td class="tot">${hmm(r.total_min)}</td><td class="tot" style="color:var(--orange)">${r.late_days || ""}</td><td class="tot">${r.excused_days || ""}</td><td class="tot" style="color:var(--red)">${r.unexcused_days || ""}</td>`;
+    tds += `<td class="tot">${r.total_days}</td><td class="tot">${hmm(r.total_min)}</td><td class="tot" style="color:var(--orange)">${r.late_days || ""}</td><td class="tot">${r.excused_days || ""}</td><td class="tot" style="color:var(--red)">${r.unexcused_days || ""}</td><td class="tot">${r.absent_days || ""}</td><td class="tot">${r.rate === null ? "" : r.rate}</td>`;
     return `<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">${tds}</tr>`;
   }).join("");
-  $("tableWrap").innerHTML = `<table class="tabel"><thead><tr>${head}</tr></thead><tbody>${body || `<tr class="empty"><td colspan="${d.days + 6}">Ma'lumot yo'q</td></tr>`}</tbody></table>`;
+  $("tableWrap").innerHTML = `<table class="tabel"><thead><tr>${head}</tr></thead><tbody>${body || `<tr class="empty"><td colspan="${d.days + 8}">${topilmadi(F)}</td></tr>`}</tbody></table>`;
   $("tableWrap").querySelectorAll("td[data-day]").forEach(td => { td.style.cursor = "pointer"; td.onclick = () => { const tr = td.parentElement; openPerson(tr.dataset.key, tr.dataset.name, td.dataset.day); }; });
 }
 
+/* ---------- davomat dinamikasi (kunma-kun foiz) */
+let dgSeq = 0, dgOxirgi = "", dgVaqt = 0;
+async function loadDinamika(){
+  const tor = matchMedia("(max-width:760px)").matches, seq = ++dgSeq;
+  let a, b;
+  if (mode === "month"){ a = viewMonth + "-01"; b = addDays(addMonths(viewMonth, 1) + "-01", -1); }
+  else { const n = tor ? 14 : 30; b = viewDate <= today && viewDate > addDays(today, -n) ? today : viewDate; a = addDays(b, 1 - n); }
+  if (a > today){ $("dgSub").textContent = ""; $("dgPlot").innerHTML = `<p class="muted dgbosh">Bu kunlar hali kelmagan</p>`; return; }
+  try{
+    const d = await j(`/api/davomat/dinamika?from=${a}&to=${b}${tid ? "&terminal=" + tid : ""}`);
+    if (seq === dgSeq) dinamikaChiz(d.days);
+  }catch(e){ if (seq === dgSeq && e.message !== "auth"){ $("dgSub").textContent = ""; $("dgPlot").innerHTML = `<p class="muted dgbosh">Grafikni yuklab bo'lmadi. ${esc(e.message)}</p>`; } }
+}
+const kunQisqa = d => d.slice(8, 10) + "." + d.slice(5, 7);
+function dinamikaChiz(ks){
+  $("dgTip").hidden = true;
+  const ish = ks.filter(k => k.rate !== null && k.total && k.tugadi), or = ish.length ? Math.round(ish.reduce((s, k) => s + k.came, 0) / ish.reduce((s, k) => s + k.total, 0) * 100) : null;
+  $("dgSub").textContent = `${ddmm(ks[0].date)} – ${ddmm(ks[ks.length - 1].date)}${or === null ? "" : ` · o'rtacha ${or}%${ks.some(k => !k.tugadi) ? " (bugunsiz)" : ""}`}`;
+  const qadam = Math.ceil(ks.length / (matchMedia("(max-width:760px)").matches ? 5 : 10));
+  $("dgPlot").innerHTML = ks.map((k, i) => {
+    const izoh = k.rate === null ? (k.dam ? k.dam : "ma'lumot yo'q") : `${k.rate}% keldi`;
+    return `<button type="button" class="dgk${k.rate === null ? " dam" : ""}${k.tugadi ? "" : " bugun"}${mode === "day" && k.date === viewDate ? " on" : ""}" data-i="${i}" aria-label="${ddmm(k.date)}: ${esc(izoh)}">`
+      + `<i style="height:${Math.round((k.rate || 0) * 1.2)}px"></i>${(ks.length - 1 - i) % qadam ? "" : `<small>${kunQisqa(k.date)}</small>`}</button>`;
+  }).join("");
+  $("dgPlot").querySelectorAll(".dgk").forEach(b => {
+    const k = ks[+b.dataset.i];
+    b.onmouseenter = b.onfocus = () => {
+      const t = $("dgTip"), q = $("dinam").getBoundingClientRect(), r = b.getBoundingClientRect();
+      t.innerHTML = `<b>${k.rate === null ? esc(k.dam || "Ma'lumot yo'q") : k.rate + "%"}</b><span>${ddmm(k.date)}${k.tugadi ? "" : " · kun tugamagan"}</span>`
+        + (k.total && k.rate !== null ? `<span>Keldi: ${k.came} / ${k.total}</span><span>Kechikdi: ${k.late}</span>${k.excused ? `<span>Sababli: ${k.excused}</span>` : ""}` : k.came ? `<span>Keldi: ${k.came}</span>` : "");
+      t.hidden = false;
+      t.style.left = Math.max(8, Math.min(q.width - t.offsetWidth - 8, r.left - q.left + r.width / 2 - t.offsetWidth / 2)) + "px";
+      t.style.top = $("dgPlot").offsetTop - 6 + "px";
+    };
+    b.onmouseleave = b.onblur = () => { $("dgTip").hidden = true; };
+    b.onclick = () => { viewDate = k.date; $("date").value = viewDate; setMode("day"); };
+  });
+}
+
 let loadSeq = 0;
+function skelet(){ $("tableWrap").innerHTML = `<div class="skel" role="status" aria-label="Yuklanmoqda">${"<i></i>".repeat(6)}</div>`; }
 async function load(){
   // faqat eng oxirgi so'rov javobi chiziladi: sekin kelgan eski javob (boshqa kun/oy/rejim) yangisini bosib ketmasin
   const seq = ++loadSeq, m = mode;
+  if (!data) skelet();
+  const dgKey = [mode, mode === "day" ? viewDate : viewMonth, tid].join("|");
+  if (dgKey !== dgOxirgi || Date.now() - dgVaqt > 60000){ dgOxirgi = dgKey; dgVaqt = Date.now(); loadDinamika(); }
   try{
     const tq = tid ? `&terminal=${tid}` : "";
     const d = await j(m === "day" ? `/api/day?date=${viewDate}${tq}` : `/api/month?month=${viewMonth}${tq}`);
@@ -160,13 +235,14 @@ async function load(){
     const n = new Date(); $("updTxt").textContent = `Yangilandi: ${String(n.getHours()).padStart(2,"0")}:${String(n.getMinutes()).padStart(2,"0")}`;
     xatoQutisi("xatoBox", ""); $("tableWrap").classList.remove("eski");
   }catch(e){ if (seq === loadSeq && e.message !== "auth"){      // tanlangan kunning ma'lumoti kelmadi: boshqa kunniki jim qolib ketmasin
-    xatoQutisi("xatoBox", `Davomatni yuklab bo'lmadi. ${e.message}`, load); $("tableWrap").classList.add("eski");
+    xatoQutisi("xatoBox", `Davomatni yuklab bo'lmadi. ${e.message}`, load); $("tableWrap").classList.add("eski"); if (!data) $("tableWrap").innerHTML = "";
     $("updTxt").textContent = data ? "Ekrandagi ma'lumot eskirgan" : ""; } }
 }
 function setMode(m){
   mode = m;
   $("mDay").classList.toggle("on", m === "day"); $("mMonth").classList.toggle("on", m === "month");
-  $("date").hidden = m !== "day"; $("month").hidden = m !== "month"; $("dayStats").hidden = m !== "day";
+  $("date").hidden = m !== "day"; $("month").hidden = m !== "month"; $("dayStats").hidden = m !== "day"; $("monStats").hidden = m !== "month";
+  holatTanlov();
   load();
 }
 $("mDay").onclick = () => setMode("day");
@@ -177,7 +253,7 @@ $("goToday").onclick = () => { viewDate = today; viewMonth = today.slice(0,7); $
 $("date").onchange = () => { viewDate = $("date").value || today; load(); };
 $("month").onchange = () => { viewMonth = $("month").value || today.slice(0,7); load(); };
 $("tfilter").onchange = () => { tid = $("tfilter").value; load(); };
-$("refresh").onclick = () => { pollState(); load(); };
+$("refresh").onclick = () => { dgVaqt = 0; pollState(); load(); };
 $("unlLink").onclick = () => { location.href = "/sozlamalar#match"; };
 
 /* ---------- xodim rasmlari */
@@ -302,7 +378,7 @@ async function boshla(){
 }
 sahifaOch({
   nav: "davomat", sarlavha: "Davomat", boshla, holat: holatKeldi,
-  qidir: () => mode === "day" ? renderDay() : renderMonth(),
+  qidir: chiz,
   qidiruvMatni: () => "Xodim, tabel raqami yoki bo'lim...",
   xabarBosildi: () => { location.href = "/bildirishnomalar"; },
 });

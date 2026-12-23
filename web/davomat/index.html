@@ -54,12 +54,29 @@
         <button class="ibtn" id="next" title="Keyingi">→</button>
         <button class="link" id="goToday">Bugun</button>
         <select class="sel" id="tfilter" title="Terminal bo'yicha"><option value="">Hamma terminallar</option></select>
+        <select class="sel" id="fHolat" title="Holat bo'yicha" aria-label="Holat"></select>
         <span class="sp"></span>
         <span class="muted" id="updTxt"></span>
         <button class="link" id="refresh">↻ Yangilash</button>
         <button class="link" id="btnExcel">↓ Excel</button>
       </div>
 
+      <div class="stats dstats" id="dayStats">
+        <div class="card stat pick" data-df="came" role="button" tabindex="0" title="Faqat kelganlarni ko'rsatish" style="color:var(--teal)"><div class="l">Keldi</div><div class="v" id="sCame">—</div><div class="bar"><b id="bCame"></b></div></div>
+        <div class="card stat pick" data-df="absent" role="button" tabindex="0" title="Faqat kelmaganlarni ko'rsatish" style="color:var(--red)"><div class="l" id="absLbl">Kelmadi</div><div class="v" id="sAbsent">—</div><div class="bar"><b id="bAbsent"></b></div></div>
+        <div class="card stat pick" data-df="late" role="button" tabindex="0" title="Faqat kechikkanlarni ko'rsatish" style="color:var(--orange)"><div class="l" id="lateLbl">Kechikdi</div><div class="v" id="sLate">—</div><div class="bar"><b id="bLate"></b></div></div>
+        <div class="card stat pick" data-df="inside" role="button" tabindex="0" title="Faqat hozir ishdagilarni ko'rsatish" style="color:var(--green)"><div class="l">Hozir ishda</div><div class="v" id="sInside">—</div><div class="bar"><b id="bInside"></b></div></div>
+        <div class="card stat"><div class="l">Davomat foizi</div><div class="v" id="sRate">—</div><div class="sub muted" id="sRateSub"></div></div>
+      </div>
+      <div class="stats dstats" id="monStats" hidden></div>
+
+      <div class="card dgraf" id="dinam">
+        <div class="dghead"><h2>Davomat dinamikasi</h2><span class="muted" id="dgSub"></span></div>
+        <div class="dgbody"><div class="dgy" aria-hidden="true"><span>100%</span><span>50%</span><span>0</span></div><div class="dgp" id="dgPlot"></div></div>
+        <div class="dgtip" id="dgTip" hidden></div>
+      </div>
+
+      <div class="card tablecard"><div class="tablewrap" id="tableWrap"></div></div>
       <div class="cards" id="cards">
         <div class="card last" id="lastCard">
           <div class="av lg sq" id="lastPh"></div>
@@ -67,15 +84,6 @@
           <div><div class="t" id="lastTime"></div><div class="ago" id="lastAgo"></div></div>
         </div>
       </div>
-
-      <div class="stats" id="dayStats">
-        <div class="card stat pick" data-df="came" role="button" tabindex="0" title="Faqat kelganlarni ko'rsatish" style="color:var(--teal)"><div class="l">Keldi</div><div class="v" id="sCame">0 / 0</div><div class="bar"><b id="bCame"></b></div></div>
-        <div class="card stat pick" data-df="late" role="button" tabindex="0" title="Faqat kechikkanlarni ko'rsatish" style="color:var(--orange)"><div class="l" id="lateLbl">Kechikdi</div><div class="v" id="sLate">0</div><div class="bar"><b id="bLate"></b></div></div>
-        <div class="card stat pick" data-df="absent" role="button" tabindex="0" title="Faqat kelmaganlarni ko'rsatish" style="color:var(--red)"><div class="l" id="absLbl">Kelmadi</div><div class="v" id="sAbsent">0</div><div class="bar"><b id="bAbsent"></b></div></div>
-        <div class="card stat pick" data-df="inside" role="button" tabindex="0" title="Faqat hozir ishdagilarni ko'rsatish" style="color:var(--green)"><div class="l">Hozir ishda</div><div class="v" id="sInside">0</div><div class="bar"><b id="bInside"></b></div></div>
-      </div>
-
-      <div class="card tablecard"><div class="tablewrap" id="tableWrap"></div></div>
     </div>
   </div>
 </div>

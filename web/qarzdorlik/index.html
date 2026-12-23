@@ -53,6 +53,9 @@
         <select class="sel" id="dqHol" title="Holat bo'yicha" hidden><option value="">Hamma holatlar</option></select>
         <select class="sel" id="dqSrc" title="Manba bo'yicha" hidden><option value="">Hamma manbalar</option></select>
         <select class="sel" id="dqCur" title="Valyuta" hidden><option value="">So'm va $</option><option value="uzs">So'm</option><option value="usd">$</option></select>
+        <select class="sel" id="dqMud" title="To'lov muddati bo'yicha" hidden>
+          <option value="">Hamma muddatlar</option><option value="otgan">Muddati o'tgan</option><option value="bugun">Muddati bugun</option>
+          <option value="hafta">Keyingi 7 kunda</option><option value="keyin">7 kundan keyin</option><option value="yoq">Muddati ko'rsatilmagan</option></select>
         <span class="dqkurs" id="dqKursBox" hidden title="Faqat sizga (admin) ko'rinadi: so'mdagi qarzlarni shu kurs bo'yicha $da ham ko'rsatish"><span class="muted">Kurs</span><input class="dinput" id="dqKurs" inputmode="decimal" autocomplete="off" placeholder="Kurs: 1 $ = … so'm"><button class="btn ghost sm" id="dqUsd" type="button">💱 $da ko'rsatish</button></span>
         <select class="sel" id="dqVd" title="To'lov va'dasi bo'yicha" hidden>
           <option value="">Barcha va'dalar</option><option value="today">📅 Bugun pul beradiganlar (o'tganlari bilan)</option>
@@ -69,7 +72,7 @@
         <button class="btn ghost sm" id="dqSelBtn" type="button" title="Bir nechta mijozni belgilab, hammasiga bir yo'la beriladigan sana / izoh kiritish">☑ Belgilash</button>
         <div class="dqfm" id="dqCm"><button class="btn ghost sm" id="dqCmBtn" type="button" title="Jadvalda qaysi ustunlar ko'rinsin">👁 Ustunlar</button><div class="dqfm-pop dqcm-pop" id="dqCmPop" hidden></div></div>
       </div>
-      <div class="banner warn" id="dqErr" hidden></div>
+      <details class="banner warn dqnote" id="dqErr" hidden></details>
       <div class="banner warn xato" id="dqXato" hidden></div>
       <div id="dqBody"></div>
       <div class="dqselbar" id="dqSelBar" hidden></div>
@@ -107,6 +110,7 @@
   <div class="ferr" id="dqfErr"></div>
   <div id="dqLdBox" hidden></div>
   <div id="dqOrdBox" hidden></div>
+  <div id="dqTolBox" hidden></div>
   <div id="dqPayBox" hidden>
     <div class="sec" style="margin-top:18px">Uchirildi (qo'lda kiritish)</div>
     <div class="row2" data-adm>

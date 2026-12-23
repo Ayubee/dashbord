@@ -6,10 +6,12 @@ from qarzdorlik.amallar import (
     dq_group_xlsx, dq_history, dq_meta_bulk, dq_meta_save, dq_pay_add, dq_pay_del, dq_reassign,
 )
 from qarzdorlik.excel import dq_import
-from qarzdorlik.hisobot import dq_list, dq_orders, sd_paid_report, sd_paid_send, sd_paid_xlsx
+from qarzdorlik.hisobot import (
+    dq_list, dq_orders, dq_oy_tolov, dq_tolovlar, sd_paid_report, sd_paid_send, sd_paid_xlsx,
+)
 from qarzdorlik.manba import _dq_date, dq_info, firm_public, firm_save, FIRMS, sd_paid_info
 from qarzdorlik.vada import vd_journal, vd_map, vd_save
-from umumiy.asos import now_local
+from umumiy.asos import now_local, oy_ok
 from umumiy.kirish import is_admin, TOPILMADI
 from umumiy.salesdoc import SalesDocError, sd_cfg
 from umumiy.telegram import TgError
@@ -32,6 +34,15 @@ def get(h, p, qs, user):
         except SalesDocError as e:
             return h.send(200, {"connected": True, "error": str(e), "clients": [], "summary": {},
                                    "admin": adm, "vadalar": []})
+    if p == "/api/dq/oy":
+        return h.send(200, dq_oy_tolov(qs.get("date") or ""))
+    if p == "/api/dq/tolovlar":
+        if not oy_ok(qs.get("oy") or "") or qs["oy"] > today[:7]:
+            return h.send(400, {"error": "Oy noto'g'ri"})
+        try:
+            return h.send(200, dq_tolovlar(qs.get("client") or "", qs.get("source") or "", qs.get("currency") or "", qs["oy"]))
+        except SalesDocError as e:
+            return h.send(502, {"error": str(e)})
     if p == "/api/dq/orders":
         try:
             return h.send(200, dq_orders(qs.get("ckey") or "", qs.get("source") or "", qs.get("currency") or "", qs.get("date") or ""))
