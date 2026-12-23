@@ -727,7 +727,7 @@ def tg_photo(eid, wait=True):
 def tg_deliver(c, info, photo, text=None):
     """Hamma tanlangan chatlarga yuboradi. Natija: [(chat, ok, xato)]"""
     out, changed = [], False
-    for ch in c["chats"]:
+    for ch in [x for x in c["chats"] if x.get("davomat", True)]:
         ok, err, new_chat = tg_send(c["token"], ch["id"], text or tg_caption(info), photo)
         if new_chat:
             ch["id"], changed = new_chat, True
@@ -837,7 +837,8 @@ def tg_save(b):
         if not CHAT_RE.match(cid):
             return 400, {"error": f"Chat ID noto'g'ri: {cid}"}
         if cid not in [x["id"] for x in chats]:
-            chats.append({"id": cid, "title": str(ch.get("title") or cid)[:80]})
+            chats.append({"id": cid, "title": str(ch.get("title") or cid)[:80],
+                          "davomat": ch.get("davomat", True) is not False, "qarz": ch.get("qarz", True) is not False})
     c["chats"] = chats
     c["terminals"] = [int(t) for t in (b.get("terminals", c["terminals"]) or []) if str(t).isdigit()]
     c["skip_repeat"] = bool(b.get("skip_repeat", c["skip_repeat"]))

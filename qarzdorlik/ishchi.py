@@ -43,7 +43,7 @@ class SdDebtWorker(threading.Thread):
             print(f"[salesdoc qarzlar] {day} kun boshi nusxasi: {n} ta buyurtma", flush=True)
             return
         c = tg_cfg()
-        if CLOUD or not (row and c["enabled"] and c["token"] and c["chats"] and c["sd_debt"]) or row[0]["sent"]:
+        if CLOUD or not (row and c["enabled"] and c["token"] and any(x.get("qarz", True) for x in c["chats"]) and c["sd_debt"]) or row[0]["sent"]:
             return
         if now.strftime("%H:%M") < c["sd_debt_time"] or time.time() - SD_DEBT_STATE["send_try"] < 600:
             return

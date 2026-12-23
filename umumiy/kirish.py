@@ -51,5 +51,30 @@ def session_cookie(tok, max_age):
     return {"Set-Cookie": f"dsid={tok}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}{sec}"}
 
 
+# ----------------------------------------------------------------- huquqlar
+# Faqat admin bajaradigan so'rovlar — bitta ro'yxatda. Qolganini (davomatni ko'rish va belgilash, vaqtni tuzatish, Face ID
+# qo'shish va xodimga bog'lash, mijoz izohi va beriladigan sana) kirgan har bir foydalanuvchi bajara oladi.
+FAQAT_ADMIN = {
+    "/api/backup.zip", "/api/backup/restore", "/api/users/add", "/api/users/delete", "/api/users/admin",
+    "/api/terminals/save", "/api/terminals/delete", "/api/terminals/active", "/api/terminals/discover",
+    "/api/terminals/person/delete", "/api/term/door", "/api/term/clock", "/api/staff/delete",
+    "/api/calendar/day", "/api/calendar/settings", "/api/settings",
+    "/api/oyliklar", "/api/oyliklar/save", "/api/oyliklar/test", "/api/oyliklar/sync",
+    "/api/telegram", "/api/telegram/save", "/api/telegram/find_chats", "/api/telegram/test",
+    "/api/salesdoc/save", "/api/billz/save", "/api/billz/panel", "/api/firms/save",
+    "/api/dq/import", "/api/dq/pay", "/api/dq/pay/del", "/api/dq/reassign", "/api/sdpaid/send",
+}
+
+
+def ruxsat(p, user):
+    """None — mumkin; aks holda foydalanuvchiga ko'rsatiladigan xabar (403)."""
+    return "Bu amalni faqat admin bajara oladi" if p in FAQAT_ADMIN and not is_admin(user) else None
+
+
+def boshqa_sessiyalar(username, tok):
+    """Parol almashganda: shu qurilmadan boshqa hamma kirishlar yopiladi."""
+    db.x("DELETE FROM sessions WHERE username=? AND token<>?", (username, tok or ""))
+
+
 # marshrut funksiyasi: "bu manzil meniki emas" belgisi
 TOPILMADI = object()

@@ -123,7 +123,7 @@ def _oy_time(v, day=None):
     if isinstance(v, (int, float)) or re.fullmatch(r"\d{9,13}(\.\d+)?", sv):
         x = float(v)
         x = x / 1000 if x > 1e11 else x
-        return fmt_time(datetime.fromtimestamp(x).astimezone())
+        return fmt_time(datetime.fromtimestamp(x, now_local().tzinfo))
     if day and re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", sv):
         sv = f"{day} {sv}"
     m = re.fullmatch(r"(\d{2})[./](\d{2})[./](\d{4})[ T]*(.*)", sv)

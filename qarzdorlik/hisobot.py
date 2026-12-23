@@ -1,14 +1,16 @@
 """Qarz hisobi: davr hisoboti, kirim, ro'yxat, Excel va Telegram hisoboti."""
 import html
+import json
 import re
 from datetime import date, timedelta
 
+from qarzdorlik.hisob import boshlangich_nusxa, kech_kalitlar, kechsiz_summa, qolda_hisob, TIYIN, uchirildi
 from qarzdorlik.manba import (
     _add_days, _ddmm, _dq_date, _dq_load_index, _dq_loads, _firm_by_client, _firm_snap, _jkey, _sd_by_okey,
     _sd_snap, dq_agent_of, dq_alias_fix, DQ_BG, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_info, dq_is_staff,
     DQ_MATCH_DAYS, dq_meta, DQ_NONE, DQ_OLD_FROM, DQ_OLD_SKIP_AGENTS, DQ_OWN_SHOPS, DQ_PERIODS, dq_person, DQ_SRC,
-    firm_agents, firm_known, firm_on, firm_open, firm_open_meta, firm_open_view, firm_public, FIRMS, orders_all,
-    orders_index, SD_OPEN_CACHE, sd_open_debts, sd_open_view, sd_payments,
+    firm_agents, FIRM_CACHE, firm_known, firm_on, firm_open, firm_open_meta, firm_open_view, firm_public, FIRMS,
+    orders_all, orders_index, SD_OPEN_CACHE, sd_open_debts, sd_open_view, sd_payments,
 )
 from qarzdorlik.vada import vd_list, vd_sync
 from umumiy.asos import CFG, db, fmt_time, now_local, save_config
@@ -33,6 +35,7 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
     if d2 < base_day:
         return None, f"Hisob {_ddmm(base_day)} dan boshlanadi (Excel — {info.get('label') or ''})."
     d1, notes = max(d1, base_day), []
+    davr = []              # davr boshi haqida ogohlantirish (ma'lumot eskirgani emas — «notes»dan alohida)
     if d1 == base_day:
         s_open, s_rows, start_at = None, None, info.get("label") or ""
     else:
@@ -77,8 +80,10 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
                           "promise": m.get("promise") or "", "comment": m.get("comment") or "",
                           "staff": dq_is_staff(b["client"], m.get("javobgar"), dq_agent_of(m, b["agent"])),
                           "base": 0.0, "start": 0.0, "left": 0.0, "orders": 0, "odates": [], "odates_all": [], "srok": "",
-                          "sync": False, "sync_src": ""}
+                          "sync": False, "sync_src": "", "nomlar": []}
         c = clients[k]
+        if b["client"] not in c["nomlar"]:
+            c["nomlar"].append(b["client"])
         c["tel"] = c["tel"] or b["tel"] or ""
         c["base"] += b["amount"]
         c["orders"] += 1
@@ -115,13 +120,16 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
                 notes.append(f"{FIRMS[f]['name']}: {_ddmm(d2)} nusxasi yo'q — {_ddmm(nx[0]['date'])} boshidagi holat ko'rsatildi")
         if e is None:
             continue
-        if d1 == base_day:
-            s = None
-        elif db.q("SELECT 1 FROM sd_firm_days WHERE firm=? AND date=?", (f, d1)):
-            s = _firm_by_client(_firm_snap(f, d1), xl_day)
-        else:
-            s = "left"
-        fsync[f] = (known, _firm_by_client(e, xl_day), s, e, _firm_snap(f, d1) if isinstance(s, dict) else s)
+        s_raw = None
+        if d1 != base_day:
+            b1 = boshlangich_nusxa(d1, d2, [r["date"] for r in db.q("SELECT date FROM sd_firm_days WHERE firm=?", (f,))])
+            s_raw = _firm_snap(f, b1) if b1 else "left"
+            if not b1:
+                davr.append(f"{FIRMS[f]['name']}: bu davr uchun kun boshi nusxasi yo'q — uchirilgani noma'lum, 0 ko'rsatildi")
+            elif b1 != d1:
+                davr.append(f"{FIRMS[f]['name']}: {_ddmm(d1)} nusxasi yo'q — uchirilgani {_ddmm(b1)} dan hisoblandi")
+        s = _firm_by_client(s_raw, xl_day) if isinstance(s_raw, dict) else s_raw
+        fsync[f] = (known, _firm_by_client(e, xl_day), s, e, s_raw)
     fbase = {}       # bir mijoz Excel'da bir necha nom bilan bo'lsa — qarz Excel summalariga mutanosib bo'linadi
     for c in clients.values():
         if c["source"] in fsync and dq_fkey(c["client"]) in fsync[c["source"]][0]:
@@ -180,7 +188,7 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
     for c in clients.values():
         fk = dq_fkey(c["client"])
         xl_hol[fk] = xl_hol.get(fk) or c["holat"]
-    late, late_sum = {"n": 0, "uzs": 0.0, "usd": 0.0}, {}
+    late, late_sum, late_ids, bor = {"n": 0, "uzs": 0.0, "usd": 0.0}, {}, set(), {}
     if d2 < today and sd_cfg()["username"]:
         # o'tgan kun: yuk sanasi shu kungacha, lekin SalesDoc'ga nusxadan keyin kiritilgan buyurtmalar. Nusxada yo'qligi
         # uchun ular «to'langan» bo'lib ko'rinmasin — davr hisobiga kirmaydi, soni va summasi alohida aytiladi
@@ -191,13 +199,32 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
         for oid, r in (SD_OPEN_CACHE.get("v") or (0, {}))[1].items():
             if xl_day < (r.get("odate") or "") <= d2:
                 aft.setdefault(oid, r)
+        for r in db.q("SELECT oid, client, currency, odate, MAX(ABS(summa)) AS summa FROM sd_debt_snap "
+                      "WHERE date<=? AND odate>? AND odate<=? GROUP BY oid", (nd, xl_day, d2)):
+            kk = (dq_fkey(r["client"]), r["currency"], r["odate"])      # o'sha kungacha nusxalarda ko'rilgan yuklar
+            bor[kk] = bor.get(kk, 0.0) + (r["summa"] or 0)
         for oid, r in aft.items():
             if oid not in was:
+                late_ids.add(oid)
                 sm = abs(float(r["summa"] or 0))
                 late["n"] += 1
                 late[r["currency"]] = round(late[r["currency"]] + sm, 2)
                 kk = (dq_fkey(r["client"]), r["currency"], r["odate"])
                 late_sum[kk] = late_sum.get(kk, 0.0) + sm
+    # Garnier/Linko: nusxada buyurtma ID si yo'q — o'sha kungacha biror nusxada ko'rinmagan, keyin qarzi paydo bo'lgan yuk
+    kech_firma = {}
+    if d2 < today:
+        for f in fsync:
+            allo = orders_all(f)
+            nx = db.q("SELECT MIN(date) d FROM sd_firm_days WHERE firm=? AND date>?", (f, d2))[0]["d"]
+            keys = {o: {(r["fkey"], r["currency"], r["odate"]) for r in db.q(
+                f"SELECT DISTINCT fkey, currency, odate FROM sd_firm_snap WHERE firm=? AND date{o}? AND odate>? AND odate<=? AND debt>0.005",
+                (f, nx, xl_day, d2))} for o in ("<=", ">")}
+            hozir = {x for x, v in (FIRM_CACHE.get(f) or (0, {}))[1].items() if v > TIYIN and xl_day < x[2] <= d2}
+            kech_firma[f] = kech_kalitlar(keys["<="], keys[">"] | hozir)
+            for kk in kech_firma[f]:
+                late["n"] += 1
+                late[kk[1]] = round(late[kk[1]] + float((allo.get(kk) or {}).get("summa") or 0), 2)
     cidx, newl, nkeys = {}, {}, {}      # nkeys — mijozga qo'shilgan yangi/eski yuklar kaliti
     for k, c in clients.items():
         cidx.setdefault((c["source"], dq_fkey(c["client"]), c["currency"]), k)
@@ -207,8 +234,10 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
             if kk not in keys or v["summa"] > keys[kk]["summa"]:
                 keys[kk] = {**keys.get(kk, {}), **v}
         for (fk, cur, od), v in keys.items():
-            summa = float(v.get("summa") or 0) - (late_sum.get((fk, cur, od), 0.0) if sysn == "salesdoc" else 0.0)
-            if not od or od <= xl_day or od > d2 or summa <= 0.005:
+            summa = float(v.get("summa") or 0)
+            if sysn == "salesdoc" and (fk, cur, od) in late_sum:
+                summa = kechsiz_summa(summa, v.get("ids"), late_ids, late_sum[(fk, cur, od)], bor.get((fk, cur, od), 0.0))
+            if not od or od <= xl_day or od > d2 or summa <= 0.005 or (fk, cur, od) in kech_firma.get(sysn, ()):
                 continue
             left = min(e_map.get((fk, cur, od), 0.0), summa)
             start = summa if (s_map is None or od >= d1) else left if s_map == "left" else \
@@ -363,9 +392,7 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
                 xs = xb if s is None else xl if s == "left" else min(over(s), xb)
                 xo = (xb, max(xs, xl), xl)
         elif c["source"] != "salesdoc":           # qo'lda: Excel summasi minus kiritilgan uchirilgan summalar
-            pl = pays.get(k, [])
-            c["start"] = max(c["base"] - sum(a for d, a in pl if d < d1), 0.0)
-            c["left"] = max(c["base"] - sum(a for d, a in pl if d <= d2), 0.0)
+            c["start"], c["left"], c["ortiqcha"] = qolda_hisob(c["base"], pays.get(k, []), d1, d2)
         # holati bo'sh yoki «Nomalum» — «Unadigan» hisoblanadi (bazadagi yozuv o'zgarmaydi). Hodimlar va o'zimizning
         # do'konlar alohida yuradi.
         if c["holat"] not in DQ_HOLAT[:2] and not c["staff"] and c["ckey"] not in own:
@@ -387,8 +414,9 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
             c["base"] += xo[0]
             c["start"] += xo[1]
             c["left"] += xo[2]
-        c["paid"] = max(c["start"] - c["left"], 0.0)
-        c["total"] = max(c["base"] - c["left"], 0.0)
+        c["paid"], c["total"] = uchirildi(c["base"], c["start"], c["left"])
+        if len({" ".join(x.lower().split()) for x in c.pop("nomlar", [])}) > 1:
+            c["nomlar"] = sorted({b["client"] for b in db.q("SELECT DISTINCT client FROM dq_base WHERE ckey=?", (c["ckey"],))})
         od = sorted(x for x in c.pop("odates") if x)
         allod = sorted(x for x in c.pop("odates_all") if x)
         od = od or allod            # qarzi yopilgan bo'lsa — barcha yuklar sanasi
@@ -405,6 +433,7 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
         if len({c["source"] for c in cs}) > 1:
             for c in cs:
                 c["dup"] = ", ".join(sorted({f"{x['client']} ({DQ_SRC.get(x['source'], x['source'])})" for x in cs if x is not c}))
+    yoq = _yoqolgan(info, d1, d2, e_rows)
     lst = list(clients.values())
     F = ("base", "start", "paid", "left", "total")
     summ = {}
@@ -428,8 +457,28 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
         return sorted(g.values(), key=lambda x: (-x["uzs"][2], -x["usd"][2], -x["uzs"][0], -x["usd"][0], x["name"]))
     lst.sort(key=lambda c: (-c["paid"], -c["total"], -c["base"], c["client"]))
     return {"from": d1, "to": d2, "base_day": base_day, "base_label": info.get("label") or "", "start_at": start_at,
-            "end_at": end_at, "notes": notes, "late": late, "summary": summ, "clients": lst, "javobgar": group("javobgar"), "holat": group("holat"),
+            "end_at": end_at, "notes": notes, "davr": davr, "late": late, "yoqolgan": yoq, "summary": summ, "clients": lst, "javobgar": group("javobgar"), "holat": group("holat"),
             "source": group("source", lambda x: DQ_SRC.get(x, x))}, None
+
+
+def _yoqolgan(info, d1, d2, e_rows):
+    """Davrda qarzi bor edi-yu, SalesDoc'dan butunlay o'chirilgan yoki bekor qilingan yuklar: «uchirildi» ichida ko'rinadi,
+    lekin to'lov emas. Summalar o'zgartirilmaydi — soni va summasi alohida aytiladi."""
+    out = {"n": 0, "uzs": 0.0, "usd": 0.0}
+    try:
+        gone = set(json.loads(info.get("gone:salesdoc") or "[]")) - set(e_rows)
+    except ValueError:
+        gone = set()
+    if not gone:
+        return out
+    last = {}
+    for r in db.q("SELECT oid, currency, debt FROM sd_debt_snap WHERE date>=? AND date<=? ORDER BY date", (d1, d2)):
+        if str(r["oid"]) in gone:
+            last[r["oid"]] = r
+    for r in last.values():
+        out["n"] += 1
+        out[r["currency"]] = round(out[r["currency"]] + (r["debt"] or 0), 2)
+    return out
 
 
 def _sd_srok_by_key(rows):
@@ -560,14 +609,14 @@ def sd_paid_caption(rep):
 def sd_paid_send(day):
     """Kun hisobotini Telegram chatlariga yuboradi. (status, javob)"""
     c = tg_cfg()
-    if not (c["token"] and c["chats"]):
-        return 400, {"error": "Telegram'da bot tokeni yoki chat yo'q"}
+    if not (c["token"] and any(x.get("qarz", True) for x in c["chats"])):
+        return 400, {"error": "Telegram'da bot tokeni yoki qarz hisoboti yuboriladigan chat yo'q"}
     rep, err = sd_paid_report(day, day)
     if err:
         return 400, {"error": err}
     data, cap = sd_paid_xlsx(rep), sd_paid_caption(rep)
     sent, bad = 0, []
-    for ch in c["chats"]:
+    for ch in [x for x in c["chats"] if x.get("qarz", True)]:
         ok, e, new_chat = tg_send_doc(c["token"], ch["id"], cap, f"uchirilgan_qarzlar_{day}.xlsx", data)
         if new_chat:
             ch["id"] = new_chat
@@ -657,8 +706,18 @@ def dq_list(admin=False, days=1, on="", fresh=False):
             "admin": admin, "vadalar": vd_list() if admin else [],
             "days": days, "from": rep["from"], "from_want": want, "own": [dq_ckey(x) for x in DQ_OWN_SHOPS],
             "upd_at": dq_info().get("upd_at", ""), "on": on, "base_day": rep["base_day"], "snap_days": dq_snap_days(),
-            "notes": rep["notes"], "late": rep["late"], "refreshing": DQ_BG["busy"],
+            "notes": rep["notes"], "davr": rep["davr"], "late": rep["late"], "yoqolgan": rep["yoqolgan"],
+            "ortiq": _ortiq() if not on else None, "refreshing": DQ_BG["busy"],
             "firms": {f: firm_public(f) for f in FIRMS}}
+
+
+def _ortiq():
+    """SalesDoc'da qarzidan ko'p to'lagan mijozlar (ortiqcha to'lov) — qarz summasiga aralashmaydi."""
+    l = SD_OPEN_CACHE.get("ortiq") or []
+    t = {"n": len({dq_fkey(x["client"]) for x in l}), "uzs": 0.0, "usd": 0.0}
+    for x in l:
+        t[x["currency"]] = round(t[x["currency"]] + x["amount"], 2)
+    return {**t, "rows": sorted(l, key=lambda x: -x["amount"])[:200]}
 
 
 def dq_orders(ckey, source, currency, on=""):

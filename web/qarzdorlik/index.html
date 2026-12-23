@@ -64,12 +64,13 @@
         <span class="sp"></span>
         <span class="muted" id="dqUpd"></span>
         <button class="link" id="dqRefresh">↻ Yangilash</button>
-        <button class="btn ghost sm" id="dqImp" type="button" title="Qarzdorlik Excel'ini boshlang'ich holat qilib yuklash">Excel'dan yuklash</button>
+        <button class="btn ghost sm" data-adm id="dqImp" type="button" title="Qarzdorlik Excel'ini boshlang'ich holat qilib yuklash">Excel'dan yuklash</button>
         <button class="btn ghost sm" id="dqXls" type="button" title="Kunlik / oylik / yillik uchirilgan qarzlar hisoboti — Excel">↓ Hisobot</button>
         <button class="btn ghost sm" id="dqSelBtn" type="button" title="Bir nechta mijozni belgilab, hammasiga bir yo'la beriladigan sana / izoh kiritish">☑ Belgilash</button>
         <div class="dqfm" id="dqCm"><button class="btn ghost sm" id="dqCmBtn" type="button" title="Jadvalda qaysi ustunlar ko'rinsin">👁 Ustunlar</button><div class="dqfm-pop dqcm-pop" id="dqCmPop" hidden></div></div>
       </div>
       <div class="banner warn" id="dqErr" hidden></div>
+      <div class="banner warn xato" id="dqXato" hidden></div>
       <div id="dqBody"></div>
       <div class="dqselbar" id="dqSelBar" hidden></div>
     </div>
@@ -92,6 +93,7 @@
 <div class="modal" id="mDq"><form class="mbox sm" id="dqForm" autocomplete="off">
   <div class="mhead"><div><h3 id="dqTitle"></h3><div class="muted" id="dqSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
   <div id="dqVdBox" hidden></div>
+  <div class="banner warn" id="dqNomlar" style="font-size:12.5px" hidden></div>
   <div class="row2">
     <label class="field"><span>Javobgar</span><input id="dqfJav" list="dqJavList" maxlength="100" placeholder="Agent yoki dostavshik"></label>
     <label class="field"><span>Agent</span><input id="dqfAg" list="dqAgList" maxlength="100" placeholder="SalesDoc'dagi agent"><small class="muted" id="dqfAg0" style="font-size:11.5px"></small></label>
@@ -107,12 +109,12 @@
   <div id="dqOrdBox" hidden></div>
   <div id="dqPayBox" hidden>
     <div class="sec" style="margin-top:18px">Uchirildi (qo'lda kiritish)</div>
-    <div class="row2">
+    <div class="row2" data-adm>
       <label class="field"><span id="dqpAmtL">Summa</span><input id="dqpAmt" inputmode="decimal" placeholder="200 000"></label>
       <label class="field"><span>Sana</span><input type="date" id="dqpDate"></label>
     </div>
-    <label class="field"><span>Izoh (ixtiyoriy)</span><input id="dqpNote" maxlength="500"></label>
-    <button class="btn ghost full" type="button" id="dqpBtn">+ Uchirilgan summani kiritish</button>
+    <label class="field" data-adm><span>Izoh (ixtiyoriy)</span><input id="dqpNote" maxlength="500"></label>
+    <button class="btn ghost full" data-adm type="button" id="dqpBtn">+ Uchirilgan summani kiritish</button>
     <div class="ferr" id="dqpErr"></div>
     <ul class="ulist" id="dqpList" style="margin-top:10px"></ul>
   </div>

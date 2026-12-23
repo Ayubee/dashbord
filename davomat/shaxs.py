@@ -1,8 +1,10 @@
 """Shaxsni aniqlash (terminal ID -> xodim) va o'tishlarni keldi/ketdi ga ajratish."""
 import re
 import secrets
+import threading
 from datetime import datetime, timedelta
 
+from davomat.hisob import boshlangan_kun
 from davomat.hodisalar import term_names
 from umumiy.asos import CFG, db, fmt_time, IN_ST, now_local, OUT_ST, parse_time
 
@@ -10,10 +12,12 @@ from umumiy.asos import CFG, db, fmt_time, IN_ST, now_local, OUT_ST, parse_time
 # ----------------------------------------------------------------- shaxs aniqlash (terminal ID -> xodim)
 def make_ctx():
     return {
-        "staff": {s["id"]: s for s in db.q("SELECT id, name, code, dept FROM staff")},
+        "staff": {s["id"]: s for s in db.q("SELECT id, name, code, dept, created FROM staff")},
         "links": {(l["terminal_id"], l["emp"]): l["staff_id"] for l in db.q("SELECT * FROM links")},
         "tusers": {(u["terminal_id"], u["emp"]): u["name"] for u in db.q("SELECT * FROM term_users")},
         "tnames": term_names(),
+        "first": {(r["terminal_id"], r["emp"]): r["d"] for r in db.q(
+            "SELECT terminal_id, emp, MIN(date) d FROM events GROUP BY terminal_id, emp")},
         "tdept": {(r["terminal_id"], r["emp"]): r["name"] for r in db.q(
             "SELECT u.terminal_id, u.emp, g.name FROM term_users u JOIN term_groups g "
             "ON g.terminal_id = u.terminal_id AND g.group_id = u.dept_id")},
@@ -33,14 +37,27 @@ def dept_of(sid, ctx):
     return ctx["sdept"].get(sid) or s.get("dept") or ""
 
 
+def staff_since(sid, ctx):
+    """Xodim qaysi kundan kutiladi (undan oldingi kunlarda «kelmadi» deb yozilmaydi)."""
+    if "since" not in ctx:
+        f = {}
+        for k, v in ctx["links"].items():
+            d = ctx["first"].get(k)
+            if d and d < f.get(v, "9"):
+                f[v] = d
+        ctx["since"] = {i: boshlangan_kun(s["created"], f.get(i)) for i, s in ctx["staff"].items()}
+    return ctx["since"].get(sid, "")
+
+
 def person_of(tid, emp, ctx, ev_name=""):
     sid = ctx["links"].get((tid, emp))
     s = ctx["staff"].get(sid)
     if s:
-        return {"key": f"s{sid}", "name": s["name"], "code": s["code"] or "", "dept": dept_of(sid, ctx), "linked": True}
+        return {"key": f"s{sid}", "name": s["name"], "code": s["code"] or "", "dept": dept_of(sid, ctx), "linked": True,
+                "since": staff_since(sid, ctx)}
     return {"key": f"t{tid}-{emp}", "name": ctx["tusers"].get((tid, emp)) or ev_name or "",
             "code": f"{ctx['tnames'].get(tid, '?')} · ID {emp}", "dept": ctx["tdept"].get((tid, emp), ""),
-            "linked": False}
+            "linked": False, "since": ctx["first"].get((tid, emp), "")}
 
 
 def key_pairs(key, ctx):
@@ -120,6 +137,9 @@ def set_event_kind(b, me):
     return 200, {"ok": True}
 
 
+QOSHISH_LOCK = threading.Lock()
+
+
 def add_manual_event(b, me):
     """Terminaldan o'tishni unutgan xodimga keldi/ketdi vaqtini qo'lda qo'shish.
     Terminal o'qishi va ofis↔bulut sinxroni bunday o'tishlarni hisobga olmaydi (added_by)."""
@@ -145,17 +165,18 @@ def add_manual_event(b, me):
     tid, emp = next(((r["terminal_id"], r["emp"]) for r in used if (r["terminal_id"], r["emp"]) in pairs), pairs[0])
     name = person_of(tid, emp, ctx)["name"]
     t = fmt_time(dt)
-    if db.q("SELECT 1 FROM events WHERE terminal_id=? AND emp=? AND substr(time,1,16)=?", (tid, emp, t[:16])):
-        return 409, {"error": "Shu daqiqada o'tish allaqachon bor"}
-    while True:   # terminal seriyalari musbat — qo'lda qo'shilganlarga manfiy, takrorlanmas raqam
-        serial = -1 - secrets.randbelow(10 ** 12)
-        if not db.q("SELECT 1 FROM events WHERE terminal_id=? AND serial=?", (tid, serial)):
-            break
-    nowt = fmt_time(now_local())
-    eid = db.x("INSERT INTO events(terminal_id, serial, time, date, emp, name, att_status, verify, picture_url, "
-               "manual_kind, manual_by, manual_at, added_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-               (tid, serial, t, d, emp, name, "checkIn" if kind == "in" else "checkOut", "manual", "",
-                kind, me, nowt, me))
+    with QOSHISH_LOCK:   # tekshirish va yozish bitta amal: tugma ikki marta bosilsa ham bitta yozuv
+        if db.q("SELECT 1 FROM events WHERE terminal_id=? AND emp=? AND substr(time,1,16)=?", (tid, emp, t[:16])):
+            return 409, {"error": "Shu daqiqada o'tish allaqachon bor"}
+        while True:   # terminal seriyalari musbat — qo'lda qo'shilganlarga manfiy, takrorlanmas raqam
+            serial = -1 - secrets.randbelow(10 ** 12)
+            if not db.q("SELECT 1 FROM events WHERE terminal_id=? AND serial=?", (tid, serial)):
+                break
+        nowt = fmt_time(now_local())
+        eid = db.x("INSERT INTO events(terminal_id, serial, time, date, emp, name, att_status, verify, picture_url, "
+                   "manual_kind, manual_by, manual_at, added_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (tid, serial, t, d, emp, name, "checkIn" if kind == "in" else "checkOut", "manual", "",
+                    kind, me, nowt, me))
     print(f"[qo'lda] {name or emp}: {'keldi' if kind == 'in' else 'ketdi'} {t} qo'shildi ({me})", flush=True)
     return 200, {"ok": True, "id": eid}
 
@@ -228,8 +249,8 @@ def roster(ctx, tid=None):
     for sid, s in ctx["staff"].items():
         if tid and not any(v == sid and k[0] == tid for k, v in ctx["links"].items()):
             continue
-        out[f"s{sid}"] = {"key": f"s{sid}", "name": s["name"], "code": s["code"] or "", "dept": s["dept"] or "",
-                          "linked": True}
+        out[f"s{sid}"] = {"key": f"s{sid}", "name": s["name"], "code": s["code"] or "", "dept": dept_of(sid, ctx),
+                          "linked": True, "since": staff_since(sid, ctx)}
     for (t, emp), name in ctx["tusers"].items():
         if (t, emp) in ctx["links"] and ctx["links"][(t, emp)] in ctx["staff"]:
             continue

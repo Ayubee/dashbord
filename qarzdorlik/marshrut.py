@@ -88,8 +88,8 @@ def post(h, p, body, me):
     if p == "/api/dq/meta/bulk":
         return h.send(*dq_meta_bulk(body, me))
     if p in ("/api/dq/meta", "/api/dq/pay", "/api/dq/pay/del"):
-        fn = {"/api/dq/meta": lambda: dq_meta_save(body, me), "/api/dq/pay": lambda: dq_pay_add(body, me),
-              "/api/dq/pay/del": lambda: dq_pay_del(body)}[p]
+        fn = {"/api/dq/meta": lambda: dq_meta_save(body, me, is_admin(me)), "/api/dq/pay": lambda: dq_pay_add(body, me),
+              "/api/dq/pay/del": lambda: dq_pay_del(body, me)}[p]
         return h.send(*fn())
     if p == "/api/dq/import":
         upd = bool(body.get("update"))

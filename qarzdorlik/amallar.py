@@ -1,10 +1,13 @@
 """Mijozga o'zgartirish kiritish: javobgar, sana, izoh, qo'lda to'lov."""
+import json
+import threading
 from datetime import date
 
-from qarzdorlik.hisobot import SD_CUR_NAME
+from qarzdorlik.hisob import summa_oqi, TIYIN, tolov_xatosi
+from qarzdorlik.hisobot import _money, SD_CUR_NAME
 from qarzdorlik.manba import (
-    _dq_date, _jkey, dq_agent_of, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_jav_name, dq_meta, dq_person, DQ_SRC,
-    firm_agents, FIRMS,
+    _dq_date, _jkey, dq_agent_of, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_info, dq_jav_name, dq_meta, dq_person,
+    DQ_SRC, firm_agents, FIRMS,
 )
 from umumiy.asos import db, fmt_time, now_local
 from umumiy.excel import xlsx_bytes
@@ -81,7 +84,8 @@ def dq_group_xlsx(b):
     return xlsx_bytes([(name, cc, rr, ff)])
 
 
-def dq_meta_save(b, by):
+def dq_meta_save(b, by, admin=True):
+    """Mijoz ma'lumoti. Oddiy foydalanuvchi faqat izoh va beriladigan sanani o'zgartiradi — qolgani o'z holicha qoladi."""
     ck = dq_ckey(b.get("ckey") or b.get("client"))
     if not ck:
         return 400, {"error": "Mijoz ko'rsatilmagan"}
@@ -93,7 +97,9 @@ def dq_meta_save(b, by):
         return 400, {"error": "Beriladigan sana noto'g'ri"}
     f = {"javobgar": dq_jav_name(b.get("javobgar")), "holat": holat, "promise": promise,
          "comment": str(b.get("comment") or "").strip()[:2000]}
-    if "agent" in b:     # bo'sh — SalesDoc/Excel'dagi agentga qaytadi
+    if not admin:
+        f = {k: f[k] for k in ("promise", "comment")}
+    elif "agent" in b:     # bo'sh — SalesDoc/Excel'dagi agentga qaytadi
         ag = " ".join(str(b.get("agent") or "").split())[:100]
         f["agent"] = "" if _jkey(dq_person(ag)) == _jkey(dq_person(b.get("agent0"))) else ag
     with db.lock:
@@ -153,36 +159,72 @@ def dq_meta_bulk(b, by):
     return 200, {"ok": True, "n": len(cl)}
 
 
-def _dq_money(v):
-    try:
-        v = round(float(str(v).replace(" ", "").replace(",", ".")), 2)
-    except ValueError:
-        return None
-    return v if 0 < v < 1e13 else None
+PAY_LOCK = threading.Lock()
+PAY_RID = {}          # so'rov belgisi → javob: tugma ikki marta bosilsa yoki tarmoq qayta yuborsa, to'lov bitta yoziladi
 
 
 def dq_pay_add(b, by):
     ck, src, cur = dq_ckey(b.get("ckey")), str(b.get("source") or ""), str(b.get("currency") or "")
     if not ck or src not in DQ_SRC or src == "salesdoc" or cur not in SD_CUR_NAME:
         return 400, {"error": "SalesDoc qarzlari SalesDoc'ning o'zidan hisoblanadi — qo'lda faqat qo'lda yuritiladigan qarzga kiritiladi"}
-    amt, day = _dq_money(b.get("amount")), _dq_date(b.get("date")) or now_local().date().isoformat()
-    if not amt:
-        return 400, {"error": "Summani kiriting"}
-    if not db.q("SELECT 1 FROM dq_base WHERE ckey=? AND source=? AND currency=?", (ck, src, cur)):
-        return 404, {"error": "Bu mijozning qo'lda yuritiladigan qarzi yo'q"}
-    db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES(?,?,?,?,?,?,?,?)",
-         (ck, src, cur, day, amt, str(b.get("note") or "").strip()[:500], by, fmt_time(now_local())))
-    return 200, {"ok": True}
+    now = now_local()
+    amt, day = summa_oqi(b.get("amount"), cur), _dq_date(b.get("date"))
+    if b.get("date") and not day:
+        return 400, {"error": "Sana noto'g'ri"}
+    day, rid = day or now.date().isoformat(), str(b.get("rid") or "")[:64]
+    with PAY_LOCK:
+        if rid and rid in PAY_RID:
+            return 200, PAY_RID[rid]
+        base = db.q("SELECT SUM(amount) AS s FROM dq_base WHERE ckey=? AND source=? AND currency=?", (ck, src, cur))[0]["s"]
+        if base is None:
+            return 404, {"error": "Bu mijozning qo'lda yuritiladigan qarzi yo'q"}
+        start = dq_info().get("base_day") or ""
+        paid = db.q("SELECT SUM(amount) AS s FROM dq_pay WHERE ckey=? AND source=? AND currency=? AND date>=?",
+                    (ck, src, cur, start))[0]["s"] or 0.0
+        left = round(max(base - paid, 0.0), 2)
+        err, over = tolov_xatosi(amt, left, day, now.date().isoformat(), start)
+        if err:
+            return 400, {"error": err}
+        if over > TIYIN and b.get("ortiqcha") is not True:
+            return 409, {"error": f"Qoldiq {_money(left, cur)}. Kiritilgan summa undan {_money(over, cur)} ko'p.", "ortiqcha": over}
+        pid = db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES(?,?,?,?,?,?,?,?)",
+                   (ck, src, cur, day, amt, str(b.get("note") or "").strip()[:500], by, fmt_time(now)))
+        res = {"ok": True, "id": pid, "qoldi": round(max(left - amt, 0.0), 2), "ortiqcha": over}
+        if rid:
+            PAY_RID[rid] = res
+            while len(PAY_RID) > 500:
+                PAY_RID.pop(next(iter(PAY_RID)))
+    return 200, res
+
+
+def _pay_jurnal():
+    try:
+        return json.loads(dq_info().get("pay_del") or "[]")
+    except ValueError:
+        return []
 
 
 def dq_history(ck):
     ck = dq_ckey(ck)
     return {"pays": db.q("SELECT id, source, currency, date, amount, note, by, at FROM dq_pay WHERE ckey=? ORDER BY date DESC, id DESC", (ck,)),
-            "base": db.q("SELECT source, currency, odate, amount FROM dq_base WHERE ckey=? ORDER BY odate", (ck,))}
+            "base": db.q("SELECT source, currency, odate, amount FROM dq_base WHERE ckey=? ORDER BY odate", (ck,)),
+            "ochirilgan": [x for x in reversed(_pay_jurnal()) if x["ckey"] == ck]}
 
 
-def dq_pay_del(b):
-    pid = int(b.get("id") or 0)
-    if not db.n("DELETE FROM dq_pay WHERE id=?", (pid,)):
-        return 404, {"error": "Topilmadi"}
+def dq_pay_del(b, by):
+    """To'lov yozuvini o'chirish. Kim, qachon va qanday yozuvni o'chirgani saqlanib qoladi."""
+    try:
+        pid = int(b.get("id") or 0)
+    except (TypeError, ValueError):
+        pid = 0
+    with PAY_LOCK:
+        r = db.q("SELECT * FROM dq_pay WHERE id=?", (pid,))
+        if not r:
+            return 404, {"error": "Topilmadi"}
+        log = _pay_jurnal() + [{**r[0], "del_by": by, "del_at": fmt_time(now_local())}]
+        with db.lock:              # jurnal va o'chirish — birga
+            c = db.conn
+            c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('pay_del', ?)", (json.dumps(log[-2000:], ensure_ascii=False),))
+            c.execute("DELETE FROM dq_pay WHERE id=?", (pid,))
+            c.commit()
     return 200, {"ok": True}

@@ -4,10 +4,11 @@ import csv
 import io
 from datetime import date, datetime, timedelta
 
+from davomat.hisob import davomat_foizi, kelmagan_holati, kun_hisobi
 from davomat.hodisalar import terminals
 from davomat.kalendar import absences_in, cal_days, CAL_KINDS
 from davomat.shaxs import day_groups, event_kinds, make_ctx, max_shift_sec, person_of, roster, work_groups
-from umumiy.asos import CFG, db, now_local, parse_time
+from umumiy.asos import CFG, db, now_local
 from umumiy.excel import xlsx_bytes
 
 
@@ -21,52 +22,40 @@ def day_summary(d, tid=None, ctx=None, groups=None, cal=None, absn=None):
         absn = absences_in(d, d)
     now = now_local()
     is_today = d == now.strftime("%Y-%m-%d")
-    is_yday = d == (now - timedelta(days=1)).strftime("%Y-%m-%d")
     maxs = max_shift_sec()
     ws = CFG.get("work_start", "09:00")
-    wh, wm = map(int, ws.split(":"))
     rows = []
-    for key, g in groups.items():
+    for g in groups.values():
         lst = g["evs"]
-        real = [e for e in lst if e["kind"] != "repeat"]
-        ins = [e for e in real if e["kind"] == "in"]
-        outs = [e for e in real if e["kind"] == "out"]
-        worked, cur = 0.0, None
-        for e in real:
-            if e["kind"] == "in" and cur is None:
-                cur = parse_time(e["time"])
-            elif e["kind"] == "out" and cur is not None:
-                worked += (parse_time(e["time"]) - cur).total_seconds()
-                cur = None
-        inside = bool(real) and real[-1]["kind"] == "in"
-        # hali chiqmagan: bugun kelgan, yoki kecha kelgan-u tungi smena hali tugamagan
-        open_now = inside and (is_today or (is_yday and (now - parse_time(real[-1]["time"])).total_seconds() <= maxs))
-        if cur is not None and open_now:
-            worked += max(0, (now - cur).total_seconds())
-        first = ins[0] if ins else (real[0] if real else lst[0])
-        last_out = outs[-1] if outs else None
-        hh, mm = map(int, first["time"][11:16].split(":"))
-        late = 0 if dtype else max(0, hh * 60 + mm - (wh * 60 + wm))   # dam olish/bayramda kechikish yo'q
-        p = g["p"]
-        rows.append({**p, "first_in": first["time"], "first_id": first["id"], "first_term": first["terminal"],
+        r = kun_hisobi(lst, d, now, ws, bool(dtype), maxs)
+        if not r:                       # hamma o'tishi «Hisobga olinmasin» — kelgan emas
+            continue
+        first, last_out = r["first"], r["last"]
+        rows.append({**g["p"], "first_in": first["time"] if first else None, "first_id": first["id"] if first else None,
+                     "first_term": first["terminal"] if first else "",
                      "last_out": last_out["time"] if last_out else None,
                      "last_out_term": last_out["terminal"] if last_out else None,
                      "out_next_day": bool(last_out) and last_out["time"][:10] != d,
-                     "inside": open_now, "worked_min": int(worked // 60), "late_min": late,
+                     "inside": r["inside"], "worked_min": r["worked_min"], "late_min": r["late_min"],
+                     "no_in": r["no_in"], "no_out": r["no_out"],
                      "count": len(lst), "terminals": sorted({e["terminal"] for e in lst})})
-    rows.sort(key=lambda r: r["first_in"])
+    rows.sort(key=lambda r: r["first_in"] or r["last_out"] or "")
     present = {r["key"] for r in rows}
-    ros = roster(ctx, tid)
-    absent = sorted([{**p, "absence": absn.get((k, d))} for k, p in ros.items() if k not in present],
-                    key=lambda p: (not p["linked"], (p["name"] or "").lower(), p["key"]))
-    exc = sum(1 for p in absent if (p["absence"] or {}).get("kind") == "excused")
-    unx = sum(1 for p in absent if (p["absence"] or {}).get("kind") == "unexcused")
+    ros = {k: p for k, p in roster(ctx, tid).items() if p["since"] <= d}
+    absent = []
+    for k, p in ros.items():
+        if k not in present:
+            ab = absn.get((k, d))
+            absent.append({**p, "absence": ab, "holat": kelmagan_holati(ab, is_today)})
+    absent.sort(key=lambda p: (not p["linked"], (p["name"] or "").lower(), p["key"]))
+    n = lambda *h: 0 if dtype else sum(1 for p in absent if p["holat"] in h)
     return {"date": d, "work_start": ws, "rows": rows, "absent": absent, "day_type": dtype,
             "stats": {"total": len(present | set(ros)), "came": len(rows),
                       "inside": sum(r["inside"] for r in rows),
                       "late": sum(1 for r in rows if r["late_min"] > 0),
-                      "absent": 0 if dtype else len(absent),
-                      "excused": 0 if dtype else exc, "unexcused": 0 if dtype else unx}}
+                      "no_out": sum(r["no_out"] for r in rows), "no_in": sum(r["no_in"] for r in rows),
+                      "absent": n("absent", "excused", "unexcused"), "pending": n("pending"),
+                      "excused": n("excused"), "unexcused": n("unexcused")}}
 
 
 def month_summary(m, tid=None):
@@ -83,17 +72,17 @@ def month_summary(m, tid=None):
         if ds > today:
             break
         for r in day_summary(ds, tid, ctx, wg.get(ds, {}), cal, {})["rows"]:
-            p = people.setdefault(r["key"], {k: r[k] for k in ("key", "name", "code", "dept", "linked")} | {"days": {}})
-            p["days"][str(d)] = {"w": r["worked_min"], "late": r["late_min"], "in": r["first_in"][11:16],
+            p = people.setdefault(r["key"], {k: r[k] for k in ("key", "name", "code", "dept", "linked", "since")} | {"days": {}})
+            p["days"][str(d)] = {"w": r["worked_min"], "late": r["late_min"], "in": r["first_in"][11:16] if r["first_in"] else None,
                                  "out": r["last_out"][11:16] if r["last_out"] else None,
-                                 "terms": r["terminals"]}
+                                 "no_in": r["no_in"], "no_out": r["no_out"], "terms": r["terminals"]}
     for k, p in roster(ctx, tid).items():
         people.setdefault(k, {**p, "days": {}})
     for p in people.values():
         p["abs"] = {}
-    for (k, ds), a in absn.items():   # kelgan kuni yoki kelajak kunlar uchun belgi ko'rsatilmaydi
+    for (k, ds), a in absn.items():   # kelgan, dam olish yoki kelajak kunlar uchun belgi ko'rsatilmaydi
         dd = str(int(ds[8:10]))
-        if k in people and dd not in people[k]["days"] and ds <= today:
+        if k in people and dd not in people[k]["days"] and ds <= today and ds not in cal:
             people[k]["abs"][dd] = {"kind": a["kind"], "reason": a["reason"]}
     rows = sorted(people.values(), key=lambda p: (not p["linked"], (p["name"] or "").lower(), p["key"]))
     for p in rows:
@@ -102,8 +91,21 @@ def month_summary(m, tid=None):
         p["total_days"] = len(p["days"])
         p["total_min"] = sum(v["w"] for v in p["days"].values())
         p["late_days"] = sum(1 for v in p["days"].values() if v["late"] > 0)
+        p["no_out_days"] = sum(1 for v in p["days"].values() if v["no_out"])
+        # ish kunlari: xodim ro'yxatda bo'lgan, dam olishsiz kunlar; bugun — faqat kelgan bo'lsa (kun hali tugamagan)
+        since = p.get("since") or ""
+        ish = [str(d) for d in range(1, ndays + 1) for ds in [f"{m1[:8]}{d:02d}"]
+               if since <= ds <= today and ds not in cal and (ds < today or str(d) in p["days"])]
+        p["work_days"] = len(ish)
+        p["came_work_days"] = sum(1 for d in ish if d in p["days"])
+        p["absent_days"] = p["work_days"] - p["came_work_days"]
+        p["rate"] = davomat_foizi(p["work_days"], p["came_work_days"])
     return {"month": m, "days": ndays, "today": today, "work_start": CFG.get("work_start"), "rows": rows,
             "day_types": {str(int(k[8:10])): v for k, v in cal.items()}}
+
+
+def belgi_yoq(r):
+    return "Kelishi belgilanmagan" if r["no_in"] else "Ketishi belgilanmagan" if r["no_out"] else ""
 
 
 def export_csv(d1, d2, tid=None):
@@ -118,8 +120,9 @@ def export_csv(d1, d2, tid=None):
     wg = work_groups(d1, d2, ctx, tid)
     cal, absn = cal_days(d1, d2), absences_in(d1, d2)
 
-    def abs_txt(a):
-        return ("Sababli: " + a["reason"]) if a["kind"] == "excused" else "Sababsiz"
+    def abs_txt(p):
+        return {"excused": "Sababli: " + ((p["absence"] or {}).get("reason") or ""), "unexcused": "Sababsiz",
+                "pending": "Hali kelmagan", "absent": "Kelmadi (belgilanmagan)"}[p["holat"]]
     while dt <= end:
         ds = dt.strftime("%Y-%m-%d")
         s = day_summary(ds, tid, ctx, wg.get(ds, {}), cal, absn)
@@ -127,16 +130,14 @@ def export_csv(d1, d2, tid=None):
             if s["day_type"] else ""
         for r in s["rows"]:
             out_t = (r["last_out"][11:16] + (" (+1)" if r["out_next_day"] else "")) if r["last_out"] else ""
-            w.writerow([s["date"], r["name"], r["code"], r["dept"], r["first_in"][11:16], r["first_term"],
+            w.writerow([s["date"], r["name"], r["code"], r["dept"], (r["first_in"] or "")[11:16], r["first_term"],
                         out_t, r["last_out_term"] or "",
                         f"{r['worked_min'] // 60}:{r['worked_min'] % 60:02d}",
                         f"{r['late_min'] // 60}:{r['late_min'] % 60:02d}" if r["late_min"] else "",
-                        ", ".join(r["terminals"]), dtxt])
+                        ", ".join(r["terminals"]), "; ".join(x for x in (dtxt, belgi_yoq(r)) if x)])
         if not s["day_type"]:
             for p in s["absent"]:
-                if p["absence"]:
-                    w.writerow([s["date"], p["name"], p["code"], p["dept"], "", "", "", "", "", "", "",
-                                abs_txt(p["absence"])])
+                w.writerow([s["date"], p["name"], p["code"], p["dept"], "", "", "", "", "", "", "", abs_txt(p)])
         dt += timedelta(days=1)
     return out.getvalue().encode("utf-8")
 
@@ -162,7 +163,7 @@ def export_xlsx(d1, d2, tid=None):
     cal, absn = cal_days(d1, d2), absences_in(d1, d2)
     hm = lambda m: f"{m // 60}:{m % 60:02d}"
     rows, people, grid, days = [], {}, {}, []
-    person = lambda pp: people.setdefault(pp["key"], {"p": pp, "work": 0, "came": 0, "abs": 0, "exc": 0, "unx": 0,
+    person = lambda pp: people.setdefault(pp["key"], {"p": pp, "work": 0, "came": 0, "rest": 0, "noout": 0, "abs": 0, "exc": 0, "unx": 0,
                                                       "late_n": 0, "late": 0, "min": 0})
     x = a
     while x <= b:
@@ -174,7 +175,8 @@ def export_xlsx(d1, d2, tid=None):
         wd = WEEKDAYS_UZ[x.weekday()]
         for r in s["rows"]:
             p = person(r)
-            p["came"] += 1
+            p["came" if not dt else "rest"] += 1
+            p["noout"] += r["no_out"]
             p["min"] += r["worked_min"]
             if r["late_min"]:
                 p["late_n"] += 1
@@ -183,10 +185,10 @@ def export_xlsx(d1, d2, tid=None):
                 p["work"] += 1
             out_t = (r["last_out"][11:16] + (" (+1 kun)" if r["out_next_day"] else "")) if r["last_out"] \
                 else ("hali ishda" if r["inside"] else "")
-            rows.append([ds, wd, r["name"], r["code"], r["dept"], "Keldi", "", r["first_in"][11:16], r["first_term"],
+            rows.append([ds, wd, r["name"], r["code"], r["dept"], "Keldi", belgi_yoq(r), (r["first_in"] or "")[11:16], r["first_term"],
                          out_t, r["last_out_term"] or "", round(r["worked_min"] / 60, 2), hm(r["worked_min"]),
                          r["late_min"] or None, ", ".join(r["terminals"]), dtxt])
-            grid[(r["key"], ds)] = r["first_in"][11:16]
+            grid[(r["key"], ds)] = r["first_in"][11:16] if r["first_in"] else "keldi"
         for pp in s["absent"]:
             if dt:
                 grid[(pp["key"], ds)] = "dam"
@@ -194,7 +196,7 @@ def export_xlsx(d1, d2, tid=None):
                 continue
             p = person(pp)
             ab = pp["absence"] or {}
-            if x == today and not ab:          # bugun: kun hali tugamagan
+            if pp["holat"] == "pending":       # bugun: kun hali tugamagan
                 rows.append([ds, wd, pp["name"], pp["code"], pp["dept"], "Hali kelmagan", "", "", "", "", "", None, "",
                              None, "", dtxt])
                 grid[(pp["key"], ds)] = "—"
@@ -216,10 +218,10 @@ def export_xlsx(d1, d2, tid=None):
 
     order = sorted(people.values(), key=lambda v: (not v["p"].get("linked", True), (v["p"]["name"] or "").lower()))
     summ = [[v["p"]["name"], v["p"]["code"], v["p"]["dept"], v["work"], v["came"], (v["abs"], "red") if v["abs"] else 0,
-             v["exc"], v["unx"], round(v["came"] / v["work"] * 100) if v["work"] else None,
-             v["late_n"], v["late"], round(v["min"] / 60, 2), hm(v["min"])] for v in order]
+             v["exc"], v["unx"], davomat_foizi(v["work"], v["came"]), v["rest"],
+             v["late_n"], v["late"], round(v["min"] / 60, 2), hm(v["min"]), v["noout"]] for v in order]
     mat = [[v["p"]["name"], v["p"]["code"], v["p"]["dept"]] + [grid.get((v["p"]["key"], ds), "") for ds in days]
-           + [v["came"], v["abs"]] for v in order]
+           + [v["came"] + v["rest"], v["abs"]] for v in order]
     tname = next((t["name"] for t in terminals() if t["id"] == tid), "") if tid else "Hamma terminallar"
     info = [["Davr", f"{a:%d.%m.%Y} — {b:%d.%m.%Y}"], ["Terminal", tname],
             ["Ish boshlanishi", CFG.get("work_start", "09:00")],
@@ -228,8 +230,9 @@ def export_xlsx(d1, d2, tid=None):
             ["Jami", "Xodim bo'yicha: ish kunlari, kelgan va kelmagan kunlar, kechikish, ishlagan soat."],
             ["Kunlar", "Jadval: kelgan kuni — kelgan vaqti, kelmagan kuni — sababi, dam olish/bayram — «dam», "
                        "bugun hali kelmagan — «—»."],
-            ["", ""], ["Eslatma", "Ish kunlari — dam olish va bayram kunlarisiz. Dam olish kuni kelganlar ham «Keldi» "
-                                  "bo'lib yoziladi, lekin kelmaganlari hisoblanmaydi."]]
+            ["", ""], ["Eslatma", "Ish kunlari — dam olish va bayram kunlarisiz, xodim ro'yxatga qo'shilgan kundan "
+                                  "boshlab. Dam olish kuni kelgani alohida ustunda va foizga kirmaydi."],
+            ["", "Ketishi belgilanmagan kunda oxirgi kirishdan keyingi vaqt noma'lum, ishlagan soatga qo'shilmaydi."]]
     sheets = [
         ("Davomat", [("Sana", "d", 11), ("Hafta kuni", "s", 12), ("Xodim", "s", 28), ("Tabel / ID", "s", 11),
                      ("Bo'lim", "s", 16), ("Holat", "s", 10), ("Sabab", "s", 22), ("Keldi", "s", 8),
@@ -238,8 +241,9 @@ def export_xlsx(d1, d2, tid=None):
                      ("Terminallar", "s", 20), ("Kun turi", "s", 16)], rows),
         ("Jami", [("Xodim", "s", 28), ("Tabel / ID", "s", 11), ("Bo'lim", "s", 16), ("Ish kunlari", "n", 9),
                   ("Keldi (kun)", "n", 9), ("Kelmadi (kun)", "n", 10), ("Sababli", "n", 9), ("Sababsiz", "n", 9),
-                  ("Davomat %", "n", 10), ("Kechikkan kunlar", "n", 10), ("Kechikish jami (daq)", "n", 11),
-                  ("Ishlagan (soat)", "n", 10), ("Ishlagan (s:daq)", "s", 11)], summ),
+                  ("Davomat %", "n", 10), ("Dam olish kuni kelgan", "n", 11), ("Kechikkan kunlar", "n", 10), ("Kechikish jami (daq)", "n", 11),
+                  ("Ishlagan (soat)", "n", 10), ("Ishlagan (s:daq)", "s", 11),
+                  ("Ketishi belgilanmagan kunlar", "n", 14)], summ),
         ("Kunlar", [("Xodim", "s", 28), ("Tabel / ID", "s", 11), ("Bo'lim", "s", 16)]
          + [(f"{date.fromisoformat(ds):%d.%m}", "s", 9) for ds in days]
          + [("Keldi", "n", 7), ("Kelmadi", "n", 8)], mat),

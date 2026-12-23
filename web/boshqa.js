@@ -14,7 +14,8 @@ $$(".side .nav[data-nav]").forEach(b => { const x = BOLIM[b.dataset.nav]; if (x)
 function showSettings(tab){
   view = "settings"; $("viewSettings").hidden = false; $("viewSales").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
   $("pageTitle").textContent = "Sozlamalar"; bolim("settings");
-  openTab(document.querySelector(`[data-st="${tab}"]`) ? tab : curTab);
+  const bor = t => { const b = document.querySelector(`[data-st="${t}"]`); return b && (isAdmin || !("adm" in b.dataset)); };
+  openTab(bor(tab) ? tab : bor(curTab) ? curTab : "staff");
 }
 
 /* ================= SAVDO (BILLZ) ================= */
@@ -920,7 +921,7 @@ async function loadStaff(){
     <td><div class="who"><div class="av">${av("s" + s.id, s.name)}</div><b>${esc(s.name)}</b></div></td>
     <td>${esc(s.code) || '<span class="muted">—</span>'}</td><td>${esc(s.tdept || s.dept) || '<span class="muted">—</span>'}</td>
     <td><div class="chips">${s.links.map(l => `<span class="pill p-term">${esc(l.terminal)} · ID ${esc(l.emp)}</span>`).join("") || '<span class="pill p-unl">bog\'lanmagan</span>'}</div></td>
-    <td style="text-align:right"><button class="btn danger sm" data-sdel="${s.id}">O'chirish</button></td></tr>`).join("")
+    <td style="text-align:right"><button class="btn danger sm" data-adm data-sdel="${s.id}">O'chirish</button></td></tr>`).join("")
     || `<tr class="empty"><td colspan="5">Hali xodim yo'q. "+ Xodim qo'shish" yoki "Moslash" bo'limidagi avtomatik bog'lashdan foydalaning.</td></tr>`;
   $("staffBody").querySelectorAll("tr.row").forEach(tr => tr.onclick = e => { if (!e.target.closest("[data-sdel]")) staffForm(ST.staff.find(s => s.id == tr.dataset.id)); });
   $("staffBody").querySelectorAll("[data-sdel]").forEach(b => b.onclick = async () => {
@@ -938,7 +939,7 @@ async function loadStaff(){
     <td><select class="sel" style="min-width:230px" data-t="${u.terminal_id}" data-e="${esc(u.emp)}">${staffOpts(u.staff_id)}</select>
     ${u.staff_id ? "" : '<span class="pill p-unl" style="margin-left:6px">bog\'lanmagan</span>'}</td>
     <td style="text-align:right;white-space:nowrap">${termActive(u.terminal_id) ? `<button class="btn ghost sm" type="button" data-enr="${u.terminal_id}|${esc(u.emp)}" title="Ism yoki yuz rasmini yangilash">📷 Yuz</button>
-      <button class="btn danger sm" type="button" data-tdel="${u.terminal_id}|${esc(u.emp)}" title="Terminaldan o'chirish">Terminaldan o'chirish</button>` : ""}</td></tr>`).join("")
+      <button class="btn danger sm" data-adm type="button" data-tdel="${u.terminal_id}|${esc(u.emp)}" title="Terminaldan o'chirish">Terminaldan o'chirish</button>` : ""}</td></tr>`).join("")
     || `<tr class="empty"><td colspan="5">${only ? "Hamma ID lar bog'langan ✓" : "Terminallardan hali ID kelmadi"}</td></tr>`;
   const pend = (ST.pending || []).filter(p => p.kind === "enroll" && !p.edit);
   if (pend.length) $("matchBody").insertAdjacentHTML("afterbegin", pend.map(p => `<tr>
@@ -1302,10 +1303,10 @@ function renderTerm(){
       </dl>
       ${c.error ? `<p class="tmnote bad">${esc(c.error)}</p>` : ""}
       <p class="tmnote">Soat har 30 daqiqada tekshiriladi va 3 soniyadan ko'p farq qilsa o'zi to'g'rilanadi (internet vaqti bilan solishtirib).</p>
-      <button class="btn ghost sm" id="tmClock" style="margin-top:10px">🕒 Hozir to'g'rilash</button> <span class="muted" id="tmClockMsg" style="font-size:12.5px">${tmKeep("tmClockMsg")}</span>
+      <button class="btn ghost sm" data-adm id="tmClock" style="margin-top:10px">🕒 Hozir to'g'rilash</button> <span class="muted" id="tmClockMsg" style="font-size:12.5px">${tmKeep("tmClockMsg")}</span>
     </div>
     <div class="card pad"><div class="tmh"><h3>🚪 Eshik</h3><span class="muted" style="font-size:12px">${DOOR_MODE[h.door] ? "hozir: " + DOOR_MODE[h.door].toLowerCase() : ""}</span></div>
-      <div class="doorbtns">
+      <div class="doorbtns" data-adm>
         <button class="btn" data-door="open">🔓 Ochish</button>
         <button class="btn ghost" data-door="close">🔒 Yopish / oddiy</button>
         <button class="btn ghost" data-door="alwaysOpen">Doim ochiq</button>
@@ -1351,9 +1352,11 @@ function paintTg(){
   $("tgTokLbl").textContent = TG.has_token ? `Bot tokeni (saqlangan: ${TG.token_hint})` : "Bot tokeni";
   $("tgTok").placeholder = TG.has_token ? "Almashtirish uchun yangi tokenni qo'ying" : "123456789:AAH...";
   $("tgBot").innerHTML = TG.bot ? `<span class="ok" style="font-weight:600">✓ Bot ulangan:</span> <a href="https://t.me/${esc(TG.bot)}" target="_blank" rel="noopener">@${esc(TG.bot)}</a>` : "";
-  $("tgChats").innerHTML = TG.chats.map((c, i) => `<li><span style="font-size:18px">💬</span><b>${esc(c.title)} <span class="tp">· ${esc(c.id)}</span></b><button class="btn danger sm" data-cdel="${i}">Olib tashlash</button></li>`).join("")
+  $("tgChats").innerHTML = TG.chats.map((c, i) => `<li><span style="font-size:18px">💬</span><b>${esc(c.title)} <span class="tp">· ${esc(c.id)}</span></b><label class="check" title="Kelish va ketish xabarlari"><input type="checkbox" data-ctur="davomat" data-ci="${i}"${c.davomat === false ? "" : " checked"}> Davomat</label>
+    <label class="check" title="Kunlik uchirilgan qarzlar hisoboti"><input type="checkbox" data-ctur="qarz" data-ci="${i}"${c.qarz === false ? "" : " checked"}> Qarz</label><button class="btn danger sm" data-cdel="${i}">Olib tashlash</button></li>`).join("")
     || `<li><span class="muted">Hali chat qo'shilmagan — xabarlar hech qayerga yuborilmaydi.</span></li>`;
   $("tgChats").querySelectorAll("[data-cdel]").forEach(b => b.onclick = () => { TG.chats.splice(+b.dataset.cdel, 1); saveTg("Chat olib tashlandi"); });
+  $("tgChats").querySelectorAll("[data-ctur]").forEach(x => x.onchange = () => { TG.chats[+x.dataset.ci][x.dataset.ctur] = x.checked; saveTg("Saqlandi"); });
   const all = !TG.terminals.length;
   $("tgTerms").innerHTML = (S ? S.terminals : []).map(t => `<label class="check"><input type="checkbox" value="${t.id}" ${all || TG.terminals.includes(t.id) ? "checked" : ""}> ${esc(t.name)}</label>`).join("") || `<span class="muted">Terminal yo'q</span>`;
   $("tgSkip").checked = TG.skip_repeat; $("tgAlerts").checked = TG.alerts !== false;

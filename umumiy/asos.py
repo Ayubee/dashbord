@@ -5,7 +5,7 @@ import re
 import sqlite3
 import sys
 import threading
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Bulut (Railway va h.k.): PORT beriladi, ma'lumotlar doimiy diskka (DATA_DIR, masalan /data volume) yoziladi
@@ -35,6 +35,7 @@ TSTATE = {}     # terminal_id -> holat
 POLLERS = {}    # terminal_id -> Poller
 LOGIN_LOCK = threading.Lock()
 TERM_LOCK = threading.Lock()
+CFG_LOCK = threading.Lock()
 
 
 # ----------------------------------------------------------------- config / vaqt
@@ -49,12 +50,34 @@ def load_config():
 
 
 def save_config(cfg):
-    with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2, ensure_ascii=False)
+    """Avval yonidagi vaqtinchalik faylga, keyin almashtiriladi: yozish yarmida uzilsa ham eski sozlama butun qoladi."""
+    with CFG_LOCK:
+        tmp = CONFIG_PATH + ".yangi"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, CONFIG_PATH)
+
+
+TOSHKENT = timezone(timedelta(hours=5))     # O'zbekistonda yozgi vaqt yo'q
 
 
 def now_local():
-    return datetime.now().astimezone()
+    """Toshkent vaqti — server yoki kompyuter qaysi mintaqaga sozlanganidan qat'i nazar."""
+    return datetime.now(TOSHKENT)
+
+
+def sana_ok(s):
+    """YYYY-MM-DD va kalendarda bor kun."""
+    try:
+        return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", s or "")) and bool(date.fromisoformat(s))
+    except ValueError:
+        return False
+
+
+def oy_ok(s):
+    return bool(re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", s or ""))
 
 
 def parse_time(s):
@@ -217,6 +240,22 @@ class DB:
             cur = self.conn.execute(sql, args)
             self.conn.commit()
             return cur.rowcount
+
+
+def baza_nusxasi(sabab, saqla=10):
+    """Xavfli amaldan oldin bazaning to'liq nusxasi: DATA/zaxira/attendance_<vaqt>_<sabab>.db (shu sababli oxirgi 10 tasi)."""
+    d = os.path.join(DATA, "zaxira")
+    os.makedirs(d, exist_ok=True)
+    f = os.path.join(d, f"attendance_{now_local().strftime('%Y-%m-%d_%H%M%S')}_{sabab}.db")
+    dst = sqlite3.connect(f)
+    try:
+        with db.lock:
+            db.conn.backup(dst)
+    finally:
+        dst.close()
+    for x in sorted(n for n in os.listdir(d) if n.endswith(f"_{sabab}.db"))[:-saqla]:
+        os.remove(os.path.join(d, x))
+    return f
 
 
 class _Baza:

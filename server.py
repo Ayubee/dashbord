@@ -51,7 +51,8 @@ from umumiy.asos import (
 )
 from umumiy.excel import xlsx_bytes, xlsx_read
 from umumiy.kirish import (
-    add_account, check_pw, FAILS, hash_pw, is_admin, session_cookie, SESSION_DAYS, TOPILMADI, validate_new,
+    add_account, boshqa_sessiyalar, check_pw, FAILS, hash_pw, is_admin, ruxsat, session_cookie, SESSION_DAYS,
+    TOPILMADI, validate_new,
 )
 from umumiy.matn import _fmt_phone
 from umumiy.salesdoc import (
@@ -2468,6 +2469,9 @@ class Handler(BaseHTTPRequestHandler):
                                        "today": now_local().strftime("%Y-%m-%d") if user else None})
             if not user:
                 return self.send(401, {"error": "Avval tizimga kiring"})
+            yoq = ruxsat(p, user)
+            if yoq:
+                return self.send(403, {"error": yoq})
             today = now_local().strftime("%Y-%m-%d")
             r = davomat_marshrut.get(self, p, qs, user)
             if r is not TOPILMADI:
@@ -2580,7 +2584,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "Davr juda uzun (ko'pi bilan 1 yil)"})
                 return self.send(200, expenses_report(d1, d2, fresh=qs.get("fresh") == "1"))
             if p == "/api/users":
-                return self.send(200, {"users": db.q("SELECT username, created, admin FROM accounts ORDER BY username"),
+                adm = is_admin(user)            # oddiy foydalanuvchi boshqa loginlarni ko'rmaydi
+                return self.send(200, {"users": db.q("SELECT username, created, admin FROM accounts WHERE ? OR username=? "
+                                                     "ORDER BY username", (adm, user)),
                                        "me": user, "me_admin": is_admin(user)})
             if p == "/api/backup.zip":
                 data = make_backup()
@@ -2647,6 +2653,9 @@ class Handler(BaseHTTPRequestHandler):
             me = self.session_user()
             if not me:
                 return self.send(401, {"error": "Avval tizimga kiring"})
+            yoq = ruxsat(p, me)
+            if yoq:
+                return self.send(403, {"error": yoq})
             if p == "/api/users/add":
                 err = validate_new(username, pw)
                 if err:
@@ -2680,6 +2689,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"error": "Yangi parol kamida 6 belgi bo'lsin"})
                 salt, h = hash_pw(pw)
                 db.x("UPDATE accounts SET salt=?, hash=? WHERE username=?", (salt, h, me))
+                boshqa_sessiyalar(me, self.token())
                 return self.send(200, {"ok": True})
             r = davomat_marshrut.post(self, p, body, me)
             if r is not TOPILMADI:
@@ -2741,8 +2751,13 @@ class Handler(BaseHTTPRequestHandler):
         # Yangi (hali foydalanuvchisi yo'q) serverga ko'chirish: birinchi zaxirani loginsiz qabul qilamiz —
         # xuddi "birinchi admin yaratish" sahifasi kabi. Foydalanuvchi bo'lgach — faqat login bilan.
         fresh = not db.q("SELECT 1 FROM accounts LIMIT 1")
-        if not fresh and not self.session_user():
-            return self.send(401, {"error": "Avval tizimga kiring"})
+        if not fresh:
+            me = self.session_user()
+            if not me:
+                return self.send(401, {"error": "Avval tizimga kiring"})
+            yoq = ruxsat("/api/backup/restore", me)
+            if yoq:
+                return self.send(403, {"error": yoq})
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:

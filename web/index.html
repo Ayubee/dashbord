@@ -126,17 +126,17 @@
     <div id="viewSettings" hidden>
       <div class="sgrid">
         <div class="card snav">
-          <button data-st="terminals" class="on">📟 Terminallar</button>
+          <button data-st="terminals" data-adm class="on">📟 Terminallar</button>
           <button data-st="staff">👥 Xodimlar</button>
           <button data-st="match">🔗 Moslash <span class="n" id="stUnl" hidden></span></button>
-          <button data-st="telegram">✈️ Telegram bot <span class="n" id="stTg" hidden>!</span></button>
-          <button data-st="billz">🛒 BILLZ</button>
-          <button data-st="salesdoc">💸 SalesDoc</button>
-          <button data-st="oyliklar">🔌 Oyliklar API <span class="n" id="stOy" hidden>!</span></button>
+          <button data-st="telegram" data-adm>✈️ Telegram bot <span class="n" id="stTg" hidden>!</span></button>
+          <button data-st="billz" data-adm>🛒 BILLZ</button>
+          <button data-st="salesdoc" data-adm>💸 SalesDoc</button>
+          <button data-st="oyliklar" data-adm>🔌 Oyliklar API <span class="n" id="stOy" hidden>!</span></button>
           <button data-st="accounts">🔑 Foydalanuvchilar</button>
-          <button data-st="general">⏰ Ish vaqti</button>
-          <button data-st="calendar">📅 Kalendar</button>
-          <button data-st="backup">💾 Zaxira</button>
+          <button data-st="general" data-adm>⏰ Ish vaqti</button>
+          <button data-st="calendar" data-adm>📅 Kalendar</button>
+          <button data-st="backup" data-adm>💾 Zaxira</button>
         </div>
         <div class="card spane">
           <!-- terminallar -->
@@ -189,7 +189,7 @@
           <div data-pane="accounts" hidden>
             <h2>Dashboard foydalanuvchilari</h2><p class="desc">Dashboardga kim login/parol bilan kira olishi.</p>
             <ul class="ulist" id="uList"></ul>
-            <form id="uAdd">
+            <form id="uAdd" data-adm>
               <div class="sec">Yangi foydalanuvchi</div>
               <div class="row2">
                 <label class="field"><span>Login</span><input id="nuUser" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Login"></label>

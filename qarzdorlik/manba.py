@@ -7,7 +7,7 @@ import time
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
-from umumiy.asos import CFG, db, fmt_time, now_local, save_config
+from umumiy.asos import CFG, db, fmt_time, now_local, sana_ok, save_config
 from umumiy.matn import _fmt_phone
 from umumiy.salesdoc import _sd_date, _sd_http, _sd_is_login, _sd_num, SalesDocError, sd_cfg, sd_get, sd_login, SD_UA
 
@@ -90,20 +90,23 @@ def sd_open_debts(max_age=0):
     hit = SD_OPEN_CACHE.get("v")
     if max_age and hit and time.time() - hit[0] < max_age:
         return hit[1]
-    out = {}
+    out, ortiq = {}, []
     for r in _sd_debt_rows(2):
-        dolg = float(r.get("dolg") or 0)
-        if dolg >= -0.005:            # manfiy — mijoz qarzi; 0 yoki musbat — qarz yo'q (ortiqcha to'lov)
+        dolg = _sd_num(r.get("dolg"))
+        if dolg > 0.005:              # musbat — ortiqcha to'lov: qarzga aralashmaydi, alohida ko'rsatiladi
+            ortiq.append({"client": " ".join(str(r.get("client") or "").split()), "currency": _sd_cur(r.get("currency")),
+                          "amount": round(dolg, 2)})
+        if dolg >= -0.005:            # manfiy — mijoz qarzi
             continue
         out[str(r["id"])] = {"client_id": str(r.get("client_id") or ""), "client": (r.get("client") or "").strip(),
                              "tel": _fmt_phone(r.get("tel")), "agent": (r.get("agent") or "").strip(),
                              "exp": (r.get("exp") or "").strip(), "currency": _sd_cur(r.get("currency")),
-                             "odate": _sd_date(r.get("date"))[:10], "summa": -float(r.get("summa") or 0), "debt": -dolg,
+                             "odate": _sd_date(r.get("date"))[:10], "summa": -_sd_num(r.get("summa")), "debt": -dolg,
                              "srok": _sd_date(r.get("date_exp"))[:10], "closed": abs(_sd_num(r.get("computation"))),
                              "firm": (r.get("firm_name") or "").strip()}
     prev = len(hit[1]) if hit else (db.q("SELECT rows FROM sd_debt_days ORDER BY date DESC LIMIT 1") or [{"rows": 0}])[0]["rows"]
     _src_full("SalesDoc", len(out), prev or 0)
-    SD_OPEN_CACHE["v"] = (time.time(), out)
+    SD_OPEN_CACHE["v"], SD_OPEN_CACHE["ortiq"] = (time.time(), out), ortiq
     return out
 
 
@@ -505,14 +508,17 @@ DQ_MATCH_DAYS = 7      # «Qo'lda» qator: shu nomli, shu valyutadagi va yuk san
 
 
 def orders_save(f, rows):
-    """f tizimidagi hamma buyurtmalar (yopilganlari ham): [(mijoz kaliti, valyuta, yuk sanasi, summa, mijoz, agent)],
-    kalit + valyuta + sana bo'yicha jamlangan."""
-    g = {}
-    for k, cur, od, sm, nm, ag in rows:
+    """f tizimidagi hamma buyurtmalar (yopilganlari ham): [(mijoz kaliti, valyuta, yuk sanasi, summa, mijoz, agent[, ID])],
+    kalit + valyuta + sana bo'yicha jamlangan. Excel kunidan keyingi yuklarda har buyurtma ID va summasi ham saqlanadi:
+    keyin kiritilgan buyurtma o'sha kunning boshqa yuklaridan aniq ajratiladi."""
+    g, xl_day = {}, dq_info().get("xl_day") or ""
+    for k, cur, od, sm, nm, ag, *oid in rows:
         if k and od:
-            x = g.setdefault((k, cur, od), [k, cur, od, 0.0, nm, ag])
+            x = g.setdefault((k, cur, od), [k, cur, od, 0.0, nm, ag, []])
             x[3] = round(x[3] + (sm or 0.0), 2)
             x[5] = x[5] or ag
+            if oid and od > xl_day:
+                x[6].append([str(oid[0]), round(sm or 0.0, 2)])
     keys = sorted(g.values())
     with db.lock:
         db.conn.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES(?,?)", (f"orders:{f}", json.dumps(keys, ensure_ascii=False)))
@@ -537,16 +543,28 @@ def orders_all(f):
         keys = json.loads(dq_info().get(f"orders:{f}") or "[]")
     except ValueError:
         keys = []
-    return {(x[0], x[1], x[2]): {"summa": x[3], "client": x[4], "agent": x[5], "tel": ""} for x in keys if len(x) >= 6}
+    return {(x[0], x[1], x[2]): {"summa": x[3], "client": x[4], "agent": x[5], "tel": "",
+                                 "ids": x[6] if len(x) > 6 else []} for x in keys if len(x) >= 6}
 
 
 def sd_orders_refresh():
     """Asosiy SalesDoc'dagi hamma buyurtmalar (og'ir so'rov — kuniga bir marta)."""
     rows = _sd_debt_rows(1, timeout=300)
+    yoqolgan_belgila({str(r["id"]) for r in rows})
     orders_save("salesdoc", [(dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10],
                               abs(_sd_num(r.get("summa"))), " ".join(str(r.get("client") or "").split()),
-                              " ".join(str(r.get("agent") or "").split())) for r in rows])
+                              " ".join(str(r.get("agent") or "").split()), r["id"]) for r in rows])
     return len(rows)
+
+
+def yoqolgan_belgila(bor):
+    """Oxirgi nusxalarda qarzi bor edi-yu, endi SalesDoc'ning hamma buyurtmalari ro'yxatida umuman yo'q yuklar (o'chirilgan
+    yoki bekor qilingan) — ular to'langan emas. Ro'yxat chala kelgan bo'lsa (yarmidan ko'pi yo'q) — belgilanmaydi."""
+    old = {str(r["oid"]) for r in db.q("SELECT DISTINCT oid FROM sd_debt_snap WHERE date>=?",
+                                       ((now_local().date() - timedelta(days=45)).isoformat(),))}
+    yoq = sorted(old - bor)
+    if old and len(yoq) <= len(old) / 2:
+        db.x("INSERT OR REPLACE INTO dq_info(k, v) VALUES('gone:salesdoc', ?)", (json.dumps(yoq),))
 
 
 def firm_agents(f):
@@ -607,12 +625,12 @@ def _firm_snap(f, day):
 SD_ORDERS_STATE = {"try_at": 0, "day": ""}
 
 
-def _orders_new_fmt(v):
+def _orders_new_fmt(v, n=6):
     try:
         x = json.loads(v or "[]")
     except ValueError:
         return False
-    return not x or len(x[0]) >= 6
+    return not x or len(x[0]) >= n
 
 
 def firm_tick():
@@ -622,7 +640,7 @@ def firm_tick():
     info = dq_info()
     st = SD_ORDERS_STATE
     if sd_cfg()["username"] and time.time() - st["try_at"] > 1800 and \
-            ("orders:salesdoc" not in info or not _orders_new_fmt(info["orders:salesdoc"])
+            ("orders:salesdoc" not in info or not _orders_new_fmt(info["orders:salesdoc"], 7)
              or (st["day"] != day and (now.hour, now.minute) >= SD_DEBT_SNAP_AT)):
         st["try_at"] = time.time()
         try:
@@ -823,7 +841,7 @@ def sd_payments(d1, d2, firm=None, max_age=120, stale=False):
 
 def _dq_date(v):
     v = str(v or "").strip()
-    return v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else ""
+    return v if sana_ok(v) else ""
 
 
 def dq_agent_of(m, agent0):

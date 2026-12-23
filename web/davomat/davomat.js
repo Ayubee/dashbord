@@ -56,7 +56,9 @@ const who = r => `<div class="who"><div class="av">${av(r.key, r.name)}</div><di
 function statusPills(r){
   let h = "";
   if (r.late_min > 0) h += `<span class="pill p-late">⏰ Kechikdi ${lateTxt(r.late_min)}</span>`;
+  if (r.no_in) h += `<span class="pill p-noout" title="Faqat «Ketdi» bosilgan. Bosib, kelgan vaqtini qo'shing">Kelishi belgilanmagan</span>`;
   if (r.inside) h += `<span class="pill p-in">● Ishda</span>`;
+  else if (r.no_out) h += `<span class="pill p-noout" title="Ketgani terminalda belgilanmagan. Bosib, ketgan vaqtini qo'shing">Ketishi belgilanmagan</span>`;
   else if (r.last_out) h += `<span class="pill p-out">Ketgan</span>`;
   else if (!r.late_min) h += `<span class="pill p-in">Keldi</span>`;
   return h;
@@ -66,8 +68,9 @@ function absPill(r, dt){
   const a = r.absence;
   if (a && a.kind === "excused") return `<span class="pill p-exc">Sababli: ${esc(a.reason)}</span>`;
   if (a && a.kind === "unexcused") return `<span class="pill p-abs">✕ Sababsiz</span>`;
-  return `<span class="pill p-abs">✕ Kelmadi</span>`;
+  return r.holat === "pending" ? `<span class="pill p-wait">Hali kelmagan</span>` : `<span class="pill p-abs">✕ Kelmadi</span>`;
 }
+const ishladi = r => r.no_out && !r.inside ? (r.worked_min ? `${hmm(r.worked_min)}<small>to'liq emas</small>` : `<span class="muted" title="Ketishi belgilanmagan — necha soat ishlagani noma'lum">—</span>`) : hmm(r.worked_min);
 const match = r => { const q = $("q").value.trim().toLowerCase(); return !q || [r.name, r.code, r.dept].some(v => String(v||"").toLowerCase().includes(q)); };
 // kartochka bosilsa — jadval filtrlanadi; qayta bosilsa — hammasi
 let dayF = "";
@@ -85,20 +88,20 @@ document.querySelectorAll("[data-df]").forEach(c => {
 function renderDay(){
   const d = data; if (!d || !d.stats) return;   // oy rejimiga o'tilgan-u, oylik javob hali kelmagan — eski jadvalga tegilmaydi
   const s = d.stats, pct = v => s.total ? Math.round(v / s.total * 100) + "%" : "0%";
-  $("sCame").textContent = `${s.came} / ${s.total}`; $("sLate").textContent = s.late; $("sAbsent").textContent = s.absent; $("sInside").textContent = s.inside;
+  $("sCame").textContent = `${s.came} / ${s.total}`; $("sLate").textContent = s.late; $("sAbsent").textContent = s.absent + s.pending; $("sInside").textContent = s.inside;
   const dt = d.day_type;
   $("dayBanner").hidden = !dt;
   if (dt) $("dayBanner").innerHTML = `<span>${dt.kind === "holiday" ? "🎉 <b>Bayram</b>" : "🌿 <b>Dam olish kuni</b>"}${dt.name ? " — " + esc(dt.name) : ""}. Kelmaganlar hisobga olinmaydi.</span>`;
-  $("absLbl").textContent = dt ? "Kelmadi (dam olish)" : s.excused ? `Kelmadi · ${s.excused} sababli` : "Kelmadi";
-  $("bCame").style.width = pct(s.came); $("bLate").style.width = pct(s.late); $("bAbsent").style.width = pct(s.absent); $("bInside").style.width = pct(s.inside);
+  $("absLbl").textContent = dt ? "Kelmadi (dam olish)" : d.date === today ? "Hali kelmagan" : s.excused ? `Kelmadi · ${s.excused} sababli` : "Kelmadi";
+  $("bCame").style.width = pct(s.came); $("bLate").style.width = pct(s.late); $("bAbsent").style.width = pct(s.absent + s.pending); $("bInside").style.width = pct(s.inside);
   document.querySelectorAll("[data-df]").forEach(c => { c.classList.toggle("on", c.dataset.df === dayF); c.setAttribute("aria-pressed", c.dataset.df === dayF); });
   const F = DAYF[dayF];
   const rows = [];
   d.rows.filter(match).filter(r => !F || F.row(r)).forEach(r => rows.push(`<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">
     <td>${who(r)}</td><td>${esc(r.dept) || '<span class="muted">—</span>'}</td>
-    <td class="num strong">${hm(r.first_in)}<small>${esc(r.first_term)}</small></td>
+    <td class="num strong">${hm(r.first_in) || "—"}<small>${esc(r.first_term)}</small></td>
     <td class="num">${r.inside ? "—" : (hm(r.last_out) || "—")}${!r.inside && r.out_next_day ? `<sup class="nd" title="Ertasi kuni chiqqan">+1</sup>` : ""}${!r.inside && r.last_out_term ? `<small>${esc(r.last_out_term)}</small>` : ""}</td>
-    <td class="num">${hmm(r.worked_min)}</td><td>${statusPills(r)}</td>
+    <td class="num">${ishladi(r)}</td><td>${statusPills(r)}</td>
     <td><div class="chips">${r.terminals.map(tpill).join("")}</div></td>
     <td class="num">${r.count}</td><td style="text-align:right">${eyeBtn}</td></tr>`));
   d.absent.filter(match).filter(() => !F || F.absent).forEach(r => rows.push(`<tr class="absent" data-key="${esc(r.key)}" data-name="${esc(r.name)}" title="Bosing — kelgan vaqtini qo'shish"><td>${who(r)}</td><td>${esc(r.dept) || "—"}</td><td>—</td><td>—</td><td>—</td>
@@ -136,7 +139,7 @@ function renderMonth(){
       const v = r.days[String(k + 1)], a = (r.abs || {})[String(k + 1)];
       tds += !v && a ? `<td class="${di.cls} ${a.kind === "excused" ? "c-exc" : "c-unx"}" data-day="${di.ds}" title="${a.kind === "excused" ? "Sababli: " + esc(a.reason) : "Sababsiz"}">${a.kind === "excused" ? "S" : "✕"}</td>`
         : !v ? `<td class="${di.cls} c-none"${di.future || di.rest ? "" : ` data-day="${di.ds}"`}${di.tip ? ` title="${esc(di.tip)}"` : ""}>${di.future || di.rest ? "" : "·"}</td>`
-        : `<td class="${di.cls} ${v.late > 0 ? "c-late" : ""}" data-day="${di.ds}" title="Keldi ${v.in}${v.out ? " · Ketdi " + v.out : ""}${v.late > 0 ? " · " + lateTxt(v.late) + " kechikdi" : ""} · ${v.terms.join(", ")}">${hmm(v.w)}</td>`;
+        : `<td class="${di.cls} ${v.late > 0 ? "c-late" : ""}" data-day="${di.ds}" title="${v.in ? "Keldi " + v.in : "Kelishi belgilanmagan"}${v.no_out ? " · Ketishi belgilanmagan" : ""}${v.out ? " · Ketdi " + v.out : ""}${v.late > 0 ? " · " + lateTxt(v.late) + " kechikdi" : ""} · ${v.terms.join(", ")}">${v.no_out && !v.w ? "✓?" : hmm(v.w)}</td>`;
     });
     tds += `<td class="tot">${r.total_days}</td><td class="tot">${hmm(r.total_min)}</td><td class="tot" style="color:var(--orange)">${r.late_days || ""}</td><td class="tot">${r.excused_days || ""}</td><td class="tot" style="color:var(--red)">${r.unexcused_days || ""}</td>`;
     return `<tr class="row" data-key="${esc(r.key)}" data-name="${esc(r.name)}">${tds}</tr>`;
@@ -155,7 +158,10 @@ async function load(){
     if (seq !== loadSeq || m !== mode) return;
     data = d; if (m === "day") renderDay(); else renderMonth();
     const n = new Date(); $("updTxt").textContent = `Yangilandi: ${String(n.getHours()).padStart(2,"0")}:${String(n.getMinutes()).padStart(2,"0")}`;
-  }catch(e){}
+    xatoQutisi("xatoBox", ""); $("tableWrap").classList.remove("eski");
+  }catch(e){ if (seq === loadSeq && e.message !== "auth"){      // tanlangan kunning ma'lumoti kelmadi: boshqa kunniki jim qolib ketmasin
+    xatoQutisi("xatoBox", `Davomatni yuklab bo'lmadi. ${e.message}`, load); $("tableWrap").classList.add("eski");
+    $("updTxt").textContent = data ? "Ekrandagi ma'lumot eskirgan" : ""; } }
 }
 function setMode(m){
   mode = m;
@@ -279,7 +285,7 @@ $("exportBtn").onclick = async () => {
     a.href = url; a.download = `davomat_${f}_${t}.xlsx`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
     closeModal($("mReport")); toast("Excel fayl yuklandi");
-  }catch(e){ if (e.message !== "auth") showErr("rErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  }catch(e){ if (e.message !== "auth") showErr("rErr", e.message); }
   finally{ btn.disabled = false; btn.textContent = old; }
 };
 

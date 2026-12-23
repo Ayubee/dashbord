@@ -7,7 +7,7 @@ from qarzdorlik.manba import (
     _ddmm, _jkey, _next_day, _sd_cur, _sd_debt_rows, dq_alias_fix, DQ_ALIAS_TARGETS, dq_ckey, dq_fkey, DQ_HOLAT,
     dq_info, DQ_SRC, orders_save, SD_OPEN_CACHE,
 )
-from umumiy.asos import db, fmt_time, now_local
+from umumiy.asos import baza_nusxasi, db, fmt_time, now_local
 from umumiy.excel import xlsx_read
 from umumiy.salesdoc import _sd_date, _sd_num
 
@@ -172,7 +172,7 @@ def dq_import(raw, xl_day, label, by, update=False):
         all_keys.add((ck, _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10]))
         sd_all.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10],
                        abs(_sd_num(r.get("summa"))), " ".join(str(r.get("client") or "").split()),
-                       " ".join(str(r.get("agent") or "").split())))
+                       " ".join(str(r.get("agent") or "").split()), r["id"]))
     orders_save("salesdoc", sd_all)
     base, meta, stat, odd = {}, {}, {}, []
     for r in rows:
@@ -205,6 +205,8 @@ def dq_import(raw, xl_day, label, by, update=False):
             elif abs(old_base[k] - round(x["amount"], 2)) > 0.005:
                 ch["amount"] += 1
         ch["removed"] = sum(1 for k in old_base if k not in base)
+    if not update:
+        baza_nusxasi("boshidan_yuklash")       # kunlik nusxalar o'chadi — oldin butun baza saqlab qo'yiladi
     with db.lock:
         c = db.conn
         sent = c.execute("SELECT sent FROM sd_debt_days WHERE date=?", (base_day,)).fetchone()

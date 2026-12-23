@@ -807,3 +807,10 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
   background:var(--modal-bg);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);color:var(--text);border:1px solid var(--line2);border-radius:16px;padding:10px 14px;box-shadow:0 10px 30px rgba(0,0,0,.18);max-width:calc(100vw - 24px);font-size:13.5px}
 .dqselbar b{font-size:15px}
 @media (max-width:760px){ .dqselbar{bottom:8px;width:auto} .dqselbar .btn{flex:1 1 auto} }
+
+/* faqat admin uchun tugma va bo'limlar */
+.oddiy [data-adm]{display:none!important}
+.banner.xato{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.p-noout{color:var(--yel);background:color-mix(in srgb,var(--yel) 14%,transparent)}
+.p-wait{color:var(--muted);background:color-mix(in srgb,var(--muted) 14%,transparent)}
+.tablewrap.eski{opacity:.45}

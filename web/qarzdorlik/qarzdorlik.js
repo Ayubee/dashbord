@@ -90,6 +90,8 @@ const dqPer = () => !dqOn ? DQ_PER[dqDays] || "Bugun" : dqDays === 1 ? `${ddmm(d
 // davr boshidan nusxa bo'lmasa — haqiqiy sanalar: «13.12 – 22.12»
 const dqPerD = () => dqDays > 1 && DQ && DQ.from > DQ.from_want ? `${ddmm(DQ.from).slice(0, 5)} – ${ddmm(dqRef()).slice(0, 5)}` : dqPer();
 const dqOwnSet = () => new Set((DQ && DQ.own) || []);
+// bazadagi yozuv (kalit) o'zgarmaydi, ekranda to'g'ri imloda ko'rsatiladi
+const HOL_N = {Unmaydigon: "Unmaydigan", Nomalum: "Noma'lum"}, holN = h => HOL_N[h] || h || "";
 const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
 const dqPc = (p, s) => s ? (p / s * 100).toFixed(1).replace(".", ",") + "%" : "—";
 let dqReT = 0;
@@ -100,11 +102,15 @@ async function loadDq(fresh){
   try{
     const d = await j("/api/dq?days=" + dqDays + (dqOn ? "&date=" + dqOn : "") + (fresh === true ? "&fresh=1" : ""));
     if (seq !== dqSeq) return;
+    xatoQutisi("dqXato", "");
     DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); if (!vdAdmin) $("dqVd").value = "";
     $("dqNot").hidden = d.connected !== false;
     const fErr = Object.values(d.firms || {}).filter(x => x.connected && x.error).map(x => `${x.name}: ${x.error} — ${x.name} qarzlari oxirgi olingan holat bo'yicha`);
     if (d.kirim && d.kirim.errors && d.kirim.errors.length) fErr.push(`Kirim summa (to'lovlar): ${d.kirim.errors.join("; ")}${d.kirim.ok ? "" : " — qarz kamayishidan hisoblandi"}`);
-    fErr.push(...(d.notes || []));
+    fErr.push(...(d.notes || []), ...(d.davr || []));
+    const ikki = v => ["uzs", "usd"].filter(x => v[x] > 0.005).map(x => mny(v[x], x)).join(" · ");
+    if (d.yoqolgan && d.yoqolgan.n) fErr.push(`SalesDoc'dan o'chirilgan yoki bekor qilingan ${d.yoqolgan.n} ta yuk «uchirildi» ichida ko'rinyapti, lekin to'lov emas: ${ikki(d.yoqolgan)}`);
+    if (d.ortiq && d.ortiq.n) fErr.push(`Ortiqcha to'lov (SalesDoc): ${d.ortiq.n} ta mijoz · ${ikki(d.ortiq)}`);
     if (d.late && d.late.n) fErr.push(`Shu sanali, lekin keyin kiritilgan yuklar (hisobga kirmagan): ${d.late.n} ta · ${["uzs", "usd"].filter(x => d.late[x] > 0.005).map(x => mny(d.late[x], x)).join(" · ")}`);
     const dup = d.clients.filter(c => c.dup); if (dup.length) fErr.push(`Takror bo'lishi mumkin: ${[...new Set(dup.map(c => c.client))].join(", ")}`);
     if (d.refreshing && !dqOn) dqReT = setTimeout(dqAgain, 9000);
@@ -114,12 +120,15 @@ async function loadDq(fresh){
     $("dqUpd").textContent = d.end_at ? `Excel: ${d.base_label}${d.upd_at ? ` (yangilangan ${fmtDT2(d.upd_at)})` : ""} → ${d.on ? `${ddmm(d.on)} kun oxiri` : `hozir ${hm(d.end_at)}`}` + (dqDays > 1 && d.from ? ` · davr: ${ddmm(d.from).slice(0, 5)} – ${d.on ? ddmm(d.on).slice(0, 5) : "bugun"}${d.from > d.from_want ? " (oldingi kunlar nusxasi yo'q)" : ""}` : "") : "";
     dqJavFill();
     fillSel("dqHol", "Hamma holatlar", [...new Set(d.clients.map(c => c.holat || "— (ko'rsatilmagan)"))].sort());
+    for (const o of $("dqHol").options) if (o.value) o.textContent = holN(o.value);
     fillSel("dqSrc", "Hamma manbalar", [...new Set(d.clients.map(c => SRC_N[c.source] || c.source))].sort());
     $("dqJavList").innerHTML = (d.javobgars || []).map(n => `<option value="${esc(n)}">`).join("");
     $("dqAgList").innerHTML = [...new Set(d.clients.flatMap(c => [c.agent, c.agent0]).filter(Boolean))].sort((a, b) => a.localeCompare(b)).map(n => `<option value="${esc(n)}">`).join("");
-    $("dqfHol").innerHTML = '<option value="">—</option>' + (d.holats || []).map(h => `<option>${esc(h)}</option>`).join("");
+    $("dqfHol").innerHTML = '<option value="">—</option>' + (d.holats || []).map(h => `<option value="${esc(h)}">${esc(holN(h))}</option>`).join("");
     renderDq();
-  }catch(e){ if (seq === dqSeq){ $("dqUpd").textContent = ""; $("dqErr").hidden = false; $("dqErr").textContent = e.message; } }
+  }catch(e){ if (seq === dqSeq && e.message !== "auth"){
+    $("dqUpd").textContent = DQ ? "Ekrandagi ma'lumot eskirgan" : "";
+    xatoQutisi("dqXato", `Qarzdorlikni yuklab bo'lmadi. ${e.message}`, () => loadDq(fresh)); } }
 }
 // yangisi fonda olinayotgan bo'lsa — tayyor bo'lgach jadval o'zi yangilanadi (oyna ochiq yoki yozilayotgan paytda emas)
 function dqAgain(){
@@ -311,7 +320,7 @@ const dqKirimOn = () => !!(DQ && DQ.kirim && DQ.kirim.ok);
 const DQ_CARDS = [
   ["all", () => "Umumiy qarzdorlik", "red", () => true],
   ["own", () => "O'zimizning do'konlar", "orange", c => dqOwnSet().has(c.ckey)],
-  ["staff", () => "Hodimlar qarzi", "orange", c => !!c.staff && !dqOwnSet().has(c.ckey)],
+  ["staff", () => "Xodimlar qarzi", "orange", c => !!c.staff && !dqOwnSet().has(c.ckey)],
   ["bad", () => "Unmaydigan", "red", c => dqPlain(c) && c.holat === "Unmaydigon"],
   ["good", () => "Unadigan", "teal", c => dqPlain(c) && c.holat === "Unadigan"],
   ["late", () => `Unadigan · ${DQ_LATE} kundan o'tgan`, "red", c => dqKAmt("late", c) > 0.005 && (dqCard !== "late" || dqVdSub !== "vl" || dqVdLate(c))],
@@ -326,7 +335,7 @@ const DQ_CARDS = [
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_LATE} kundan oshgan yuklar qoldig'i; va'dasi / «Beriladigan sana»si o'tib ketgan mijozning hamma qarzi`,
   nod: "Holati «Unadigan», yuk chiqqan sanasi kiritilmagan qarz — muddati o'tgan-o'tmagani noma'lum",
   fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `Va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — to'lov muddati bugun bo'lgan yuklar; muddati ham yo'q bo'lsa — chiqqaniga bugun ${DQ_LATE}-kun bo'lgan yuklar`,
-  bad: "Holati «Unmaydigon» (o'zimizning do'konlar va hodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va hodimlar qarzisiz)",
+  bad: "Holati «Unmaydigan» (o'zimizning do'konlar va xodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va xodimlar qarzisiz)",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Ertaga kutiladigan pul: va'dasi, to'lov muddati yoki yukning 15-kuni ertaga",
   closed: "Excel kunidan (12-dekabr) beri qarzini uchirib kelayotgan mijozlar: qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
@@ -424,7 +433,7 @@ function renderDq(){
     const sub = k === "vd" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · sanasi ${dqRefT("bugun", "")} ${vdN("today")} · muddati ${dqRefT("bugun", "")} ${vdN("d15")}` :
       k === "late" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · va'dada bermagan ${new Set(l.filter(dqVdLate).map(dqMk)).size}` :
       kir ? `${filt ? n.size + " ta mijoz" : DQ.kirim.n + " ta to'lov"} · ${Object.keys(DQ.kirim.src).join(" + ")}` :
-      cl ? `${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "hodim" : k === "own" ? "do'kon" : "mijoz"}`;
+      cl ? `${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "xodim" : k === "own" ? "do'kon" : "mijoz"}`;
     // yuk sanasi yo'q qarz — alohida kartochka emas, «Unadigan» ichida bosiladigan qator
     let nodL = "";
     if (k === "good"){
@@ -458,7 +467,7 @@ function renderDq(){
     const pc = curs.filter(x => u.some(c => c.currency === x)).map(x => { const l = u.filter(c => c.currency === x), b = l.reduce((a, c) => a + c.base, 0), t = l.reduce((a, c) => a + c.total, 0); return `<div>${t > 0.005 ? dqPc(t, b) : '<span class="muted">0%</span>'}</div>`; }).join("");
     return `<tr class="dqm${op ? " open" : ""}${pk ? " dqpick" : ""}" data-m="${esc(id)}" data-mk="${esc(keys.join("|"))}" style="cursor:pointer" title="${dqSel ? "Bosing — belgilash / belgini olish" : op ? "Bosing — yopish" : "Bosing — ichini ko'rish"}">
       <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<span class="mar">${op ? "▾" : "▸"}</span><b>${esc(u[0].client)}</b> <span class="mcn">${u.length} ta</span>${u.some(c => c.dup) ? '<div style="font-size:12px;color:var(--orange)">⚠ takror bo\'lishi mumkin</div>' : ""}</td>
-      <td>${one(c => SRC_N[c.source] || c.source).map(x => `<span class="pill">${esc(x)}</span>`).join(" ")}</td><td>${who.map(esc).join("<br>") || '<span class="muted">—</span>'}</td><td>${hl.map(esc).join("<br>") || '<span class="muted">—</span>'}</td>
+      <td>${one(c => SRC_N[c.source] || c.source).map(x => `<span class="pill">${esc(x)}</span>`).join(" ")}</td><td>${who.map(esc).join("<br>") || '<span class="muted">—</span>'}</td><td>${hl.map(h => esc(holN(h))).join("<br>") || '<span class="muted">—</span>'}</td>
       <td class="dqd">${od ? ddmm(od) : '<span class="muted">—</span>'}</td><td class="dqd">${sr ? ddmm(sr) : '<span class="muted">—</span>'}</td>
       <td class="num">${S(c => c.base)}</td><td class="num">${S(c => c.total, "teal")}</td><td class="num">${pc}</td><td class="num strong">${S(c => c.left, "red")}</td><td class="num">${S(c => c.paid, "green")}</td>
       <td class="num">${pr ? ddmm(pr) : '<span class="muted">—</span>'}</td><td style="max-width:260px;white-space:normal;font-size:12.5px">${one(c => c.comment).map(esc).join("<br>")}</td></tr>`
@@ -469,7 +478,7 @@ function renderDq(){
         <td class="dqcl">${dqSel ? `<input type="checkbox" class="dqck" tabindex="-1"${pk ? " checked" : ""}>` : ""}<b>${esc(c.client)}</b>${c.tel ? `<div class="muted" style="font-size:12px">${esc(c.tel)}</div>` : ""}${c.dup ? `<div style="font-size:12px;color:var(--orange)" title="Bitta buyurtma ikki qarz qatorida turibdi: ${esc(c.dup)}. Tekshirib, birini tuzating">⚠ takror bo'lishi mumkin</div>` : ""}${vdAdmin && vdOf(c) ? `<div>${vdBadge(vdOf(c))}</div>` : ""}</td>
         <td>${c.source === "salesdoc" ? '<span class="pill">SalesDoc</span>' : c.sync ? (c.source === "qolda" && c.sync_src ? `<span class="pill" title="Excel'da qo'lda edi — ${esc(SRC_N[c.sync_src] || c.sync_src)}'da shu mijozning buyurtmasi topildi, qoldig'i o'sha yerdan">Qo'lda → ${esc(SRC_N[c.sync_src] || c.sync_src)} ⟳</span>` : `<span class="pill" title="${esc(SRC_N[c.source] || c.source)} tizimidan avtomatik">${esc(SRC_N[c.source] || c.source)} ⟳</span>`) : `<span class="pill p-term" title="Qo'lda: uchirilgan summa mijoz oynasida yoziladi">${esc(SRC_N[c.source] || c.source)}</span>`}</td>
         <td>${showAg ? (c.agent ? esc(c.agent) : '<span class="muted">ko\'rsatilmagan</span>') : c.javobgar.startsWith("—") ? '<span class="muted">belgilanmagan</span>' : esc(c.javobgar)}</td>
-        <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(c.holat)}</span>` : '<span class="muted">—</span>'}</td>
+        <td>${c.holat ? `<span class="${c.holat === "Unmaydigon" ? "bad" : c.holat === "Nomalum" ? "muted" : ""}">${esc(holN(c.holat))}</span>` : '<span class="muted">—</span>'}</td>
         <td class="dqd">${dqOdate(c)}</td><td class="dqd">${dqSrok(c)}</td>
         <td class="num">${mny(c.base, c.currency)}${cv(c, c.base)}${c.new_base > 0.005 ? `<small class="muted" title="Excel kunidan keyin chiqqan yuklar (SalesDoc / Garnier / Linko'dan)">shundan yangi yuk ${mny(c.new_base, c.currency)}</small>` : ""}${c.old_base > 0.005 ? `<small class="muted" title="Excel'ga kirmagan eski yuklar (yil boshidan, SalesDoc / Garnier / Linko'dan)">${c.old_base >= c.base - 0.005 ? "Excel'da yo'q · eski yuk" : "shundan Excel'da yo'q eski yuk " + mny(c.old_base, c.currency)}</small>` : ""}</td>
         <td class="num">${c.total > 0.005 ? `<b style="color:var(--teal)">${mny(c.total, c.currency)}</b>${cv(c, c.total)}` : zero(c.currency)}</td>
@@ -565,7 +574,7 @@ const DQ_LD = [
   ["l", "Qoldi", "u", (c, l) => l[3], (c, l) => `<b style="color:var(--red)">${mny(l[3], c.currency)}</b>`, "", 17],
   ["jav", "Javobgar", "s", c => c.javobgar.startsWith("—") ? "" : c.javobgar, null, "who", 22],
   ["ag", "Agent", "s", c => c.agent || "", null, "who", 22],
-  ["holat", "Holati", "s", c => c.holat || "", null, "holat", 13],
+  ["holat", "Holati", "s", c => holN(c.holat), null, "holat", 13],
   ["srok", "To'lov muddati", "d", (c, l) => l[4], (c, l) => l[4] ? ddmm(l[4]) : "—", "srok", 13],
   ["promise", "Beriladigan sana", "d", c => c.promise || "", c => c.promise ? ddmm(c.promise) : "—", "promise", 14],
   ["comment", "Izoh", "s", c => c.comment || "", null, "comment", 60],
@@ -725,7 +734,7 @@ function dqGCols(ag, per, both){
     ["src", "Manba", c => esc(SRC_N[c.source] || c.source), "", "s", c => SRC_N[c.source] || c.source, 11],
     ["who", ag ? "Agent" : "Javobgar", c => esc(ag ? (c.agent || "—") : (c.javobgar.startsWith("—") ? "—" : c.javobgar)), "", "s", c => ag ? (c.agent || "") : (c.javobgar.startsWith("—") ? "" : c.javobgar), 22],
     ...(both ? [["jav", "Javobgar", null, "", "s", c => c.javobgar.startsWith("—") ? "" : c.javobgar, 22]] : []),
-    ["holat", "Holati", c => esc(c.holat || "—"), "", "s", c => c.holat || "", 13],
+    ["holat", "Holati", c => esc(holN(c.holat) || "—"), "", "s", c => holN(c.holat), 13],
     ["odate", "Yuk chiqqan", c => c.odate ? ddmm(c.odate) : "—", "", "d", c => c.odate || "", 12],
     ["srok", "To'lov muddati", c => c.srok ? ddmm(c.srok) : "—", "", "d", c => c.srok || "", 13],
     ["cur", "Valyuta", null, "", "s", c => c.currency === "usd" ? "$" : "so'm", 8],
@@ -799,7 +808,7 @@ function dqPrint(g){
 // mijoz oynasidagi «Holati»: ro'yxatda yo'q eski qiymat (hodimlardagi «Nomalum») saqlashda o'chib ketmasin
 function dqHolSet(h){
   const s = $("dqfHol"); s.querySelectorAll("[data-x]").forEach(o => o.remove());
-  if (h && ![...s.options].some(o => o.value === h)){ const o = new Option(h, h); o.dataset.x = "1"; s.add(o); }
+  if (h && ![...s.options].some(o => o.value === h)){ const o = new Option(holN(h), h); o.dataset.x = "1"; s.add(o); }
   s.value = h || "";
 }
 function dqOdate(c){
@@ -845,28 +854,34 @@ async function openDq(c){
   $("dqfAg").value = c.agent || ""; $("dqfAg0").textContent = c.agent0 && c.agent0 !== c.agent ? `SalesDoc/Excel'da: ${c.agent0} · bo'sh qoldirilsa — o'shanga qaytadi` : "";
   $("dqfJav").value = c.javobgar.startsWith("—") ? "" : c.javobgar; dqHolSet(c.holat); $("dqfProm").value = c.promise || ""; $("dqfCom").value = c.comment || "";
   showErr("dqfErr", ""); showErr("dqpErr", "");
+  for (const id of ["dqfJav", "dqfAg", "dqfHol"]){ $(id).disabled = !isAdmin; $(id).title = isAdmin ? "" : "Buni faqat admin o'zgartiradi"; }
+  $("dqNomlar").hidden = !c.nomlar; if (c.nomlar) $("dqNomlar").textContent = `Excel'da bir necha xil yozilgan nom bitta mijoz deb olingan: ${c.nomlar.join(" · ")}. Bular boshqa-boshqa mijoz bo'lsa, Excel'da nomini aniqroq yozing.`;
   renderVdBox(); dqOrders(c);
   const manual = c.source !== "salesdoc" && !c.sync;   // Garnier/Linko ulangan bo'lsa — o'sha tizimdan
   $("dqPayBox").hidden = !manual;
   if (manual){
+    dqpRid = "";
     $("dqpAmt").value = ""; $("dqpNote").value = ""; $("dqpDate").value = today; $("dqpDate").max = today;
     $("dqpAmtL").textContent = `Uchirilgan summa (${c.currency === "usd" ? "$" : "so'm"})`;
     dqPays();
   }
   openModal("mDq");
 }
+let dqpRid = "";      // shu to'lovning takrorlanmas belgisi: qayta yuborilsa ham server bitta yozadi
 async function dqPays(){
   const c = dqCur; $("dqpList").innerHTML = "";
   try{
     const h = await j(`/api/dq/history?ckey=${encodeURIComponent(c.ckey)}`);
     const ps = h.pays.filter(p => p.source === c.source && p.currency === c.currency);
-    $("dqpList").innerHTML = ps.map(p => `<li><span style="font-size:16px">✓</span><b>${mny(p.amount, p.currency)} <span class="tp">· ${ddmm(p.date)}${p.note ? " · " + esc(p.note) : ""} · ${esc(p.by || "")}</span></b><button class="btn danger sm" type="button" data-pdel="${p.id}">O'chirish</button></li>`).join("")
+    $("dqpList").innerHTML = ps.map(p => `<li><span style="font-size:16px">✓</span><b>${mny(p.amount, p.currency)} <span class="tp">· ${ddmm(p.date)}${p.note ? " · " + esc(p.note) : ""} · ${esc(p.by || "")}</span></b><button class="btn danger sm" data-adm type="button" data-pdel="${p.id}">O'chirish</button></li>`).join("")
       || `<li><span class="muted">Hali uchirilgan summa kiritilmagan.</span></li>`;
+    const del = (h.ochirilgan || []).filter(p => p.source === c.source && p.currency === c.currency);
+    if (del.length) $("dqpList").insertAdjacentHTML("beforeend", del.map(p => `<li><span class="muted" style="font-size:12.5px"><s>${mny(p.amount, p.currency)} · ${ddmm(p.date)}</s> — o'chirdi: ${esc(p.del_by || "")}, ${fmtDT2(p.del_at)}</span></li>`).join(""));
     $("dqpList").querySelectorAll("[data-pdel]").forEach(b => b.onclick = async () => {
       if (!confirm("Bu yozuvni o'chirasizmi?")) return;
       try{ await post("/api/dq/pay/del", {id: +b.dataset.pdel}); dqPays(); loadDq(); }catch(e){ showErr("dqpErr", e.message); }
     });
-  }catch(e){}
+  }catch(e){ if (e.message !== "auth") showErr("dqpErr", `To'lovlar tarixini yuklab bo'lmadi. ${e.message}`); }
 }
 $("dqForm").onsubmit = async ev => {
   ev.preventDefault(); showErr("dqfErr", "");
@@ -879,15 +894,24 @@ $("dqForm").onsubmit = async ev => {
   }catch(e){ if (e.message !== "auth") showErr("dqfErr", e.message); }
   finally{ btn.disabled = false; }
 };
-$("dqpBtn").onclick = async () => {
+async function dqPayYubor(ortiqcha){
   showErr("dqpErr", ""); const c = dqCur, btn = $("dqpBtn");
-  btn.disabled = true;
+  btn.disabled = true; dqpRid = dqpRid || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   try{
-    await post("/api/dq/pay", {ckey: c.ckey, source: c.source, currency: c.currency, amount: $("dqpAmt").value, date: $("dqpDate").value, note: $("dqpNote").value});
-    $("dqpAmt").value = ""; $("dqpNote").value = ""; toast("Uchirilgan summa kiritildi"); dqPays(); loadDq();
+    const r = await api("/api/dq/pay", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ckey: c.ckey, source: c.source,
+      currency: c.currency, amount: $("dqpAmt").value, date: $("dqpDate").value, note: $("dqpNote").value, rid: dqpRid, ortiqcha})});
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 409 && d.ortiqcha && !ortiqcha){
+      if (confirm(`${d.error}\n\nOrtiqcha to'lov qilib kiritilsinmi?`)) return await dqPayYubor(true);
+      return;
+    }
+    if (!r.ok) throw new Error(d.error || "Xato " + r.status);
+    dqpRid = ""; $("dqpAmt").value = ""; $("dqpNote").value = ""; toast("Uchirilgan summa kiritildi"); dqPays(); loadDq();
   }catch(e){ if (e.message !== "auth") showErr("dqpErr", e.message); }
   finally{ btn.disabled = false; }
-};
+}
+$("dqpBtn").onclick = () => dqPayYubor(false);
+for (const id of ["dqpAmt", "dqpDate"]) $(id).addEventListener("input", () => { dqpRid = ""; });   // boshqa to'lov — boshqa belgi
 let dqiMode = "upd";
 function dqiSetMode(m){
   dqiMode = m; $$("#dqiMode [data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === m));
@@ -970,7 +994,7 @@ $("spForm").onsubmit = async ev => {
     a.href = url; a.download = `uchirilgan_qarzlar_${f}${t !== f ? "_" + t : ""}.xlsx`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
     closeModal($("mSdPaid")); toast("Excel fayl yuklandi");
-  }catch(e){ if (e.message !== "auth") showErr("spErr", e.message === "Failed to fetch" ? "Server bilan aloqa uzildi — qayta urinib ko'ring" : e.message); }
+  }catch(e){ if (e.message !== "auth") showErr("spErr", e.message); }
   finally{ btn.disabled = false; btn.textContent = old; }
 };
 // tepadagi sana: bosilsa kun tanlanadi va qarzdorlik o'sha kun oxiri holatida ko'rinadi

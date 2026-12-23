@@ -50,12 +50,23 @@ function fillSel(id, first, vals){
 }
 
 /* ---------- API */
+const ALOQA_YOQ = "Server bilan aloqa yo'q. Internetni tekshirib, qayta urinib ko'ring.";
 async function api(url, opts={}){
-  const r = await fetch(url, {cache:"no-store", ...opts});
+  const r = await fetch(url, {cache:"no-store", ...opts}).catch(() => { throw new Error(ALOQA_YOQ); });
   if (r.status === 401 && !url.startsWith("/api/auth")){ showAuth(false); throw new Error("auth"); }
   return r;
 }
-async function j(url){ const r = await api(url); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function j(url){
+  const r = await api(url);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || ("Server xatosi " + r.status));
+  return r.json();
+}
+// yuklab bo'lmaganda: nima bo'lgani va «Qayta urinish» tugmasi (eski ma'lumot jim ko'rsatilmaydi)
+function xatoQutisi(id, matn, qayta){
+  const e = $(id); e.hidden = !matn; if (!matn){ e.innerHTML = ""; return; }
+  e.innerHTML = `<span><b>${esc(matn)}</b></span><button type="button" class="btn sm">Qayta urinish</button>`;
+  e.querySelector("button").onclick = qayta;
+}
 async function post(url, body){
   const r = await api(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body||{})});
   const d = await r.json().catch(() => ({}));
@@ -79,7 +90,8 @@ document.querySelector("nav.side").innerHTML = `
   <button class="nav" id="navLogout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/></svg><span class="tip">Chiqish</span></button>`;
 function setNav(n){ $$(".side .nav[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === n)); }
 let isAdmin = false;
-function paintAdmin(){ $("navHd").hidden = !isAdmin; }
+// data-adm — faqat admin ko'radigan tugma va bo'limlar (server ham alohida tekshiradi)
+function paintAdmin(){ $("navHd").hidden = !isAdmin; document.body.classList.toggle("oddiy", !isAdmin); }
 
 /* ---------- kirish */
 let setupMode = false, me = null, timers = [];

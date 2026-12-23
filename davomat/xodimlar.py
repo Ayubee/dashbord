@@ -67,8 +67,15 @@ def save_staff(b):
                 t, e = int(l["terminal_id"]), str(l["emp"])
             except Exception:
                 continue
-            db.x("INSERT OR REPLACE INTO links(terminal_id, emp, staff_id) VALUES(?,?,?)", (t, e, sid))
+            _bogla(t, e, sid)
     return 200, {"ok": True, "id": sid}
+
+
+def _bogla(t, e, sid):
+    """Terminal ID ni xodimga bog'laydi; shu ID ga qo'yilgan kelmaslik belgilari ham xodimga o'tadi
+    (xodimning o'sha kuni o'z belgisi bo'lsa — o'zgarmaydi)."""
+    db.x("INSERT OR REPLACE INTO links(terminal_id, emp, staff_id) VALUES(?,?,?)", (t, e, sid))
+    db.x("UPDATE OR IGNORE absences SET pkey=? WHERE pkey=?", (f"s{sid}", f"t{t}-{e}"))
 
 
 def link_user(b):
@@ -84,7 +91,7 @@ def link_user(b):
     if sid in (None, "", 0):
         db.x("DELETE FROM links WHERE terminal_id=? AND emp=?", (t, e))
     else:
-        db.x("INSERT OR REPLACE INTO links(terminal_id, emp, staff_id) VALUES(?,?,?)", (t, e, int(sid)))
+        _bogla(t, e, int(sid))
     return 200, {"ok": True}
 
 
@@ -106,5 +113,5 @@ def autolink():
             if key:
                 by_name[key] = sid
             n_new += 1
-        db.x("INSERT OR REPLACE INTO links(terminal_id, emp, staff_id) VALUES(?,?,?)", (t, e, sid))
+        _bogla(t, e, sid)
     return 200, {"ok": True, "linked": n_link, "created": n_new}

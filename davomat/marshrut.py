@@ -1,6 +1,7 @@
 """Davomat bo'limi so'rovlari (/api/...). Qarz ma'lumoti bu yerda yo'q."""
 import json
 import re
+from datetime import date
 
 from davomat.hisobot import day_summary, export_csv, export_xlsx, feed, month_summary
 from davomat.kalendar import cal_days, calendar_info, calendar_save_day, calendar_save_settings, set_absence
@@ -15,7 +16,7 @@ from davomat.terminal import (
     set_terminal_active, term_clock_now, term_overview,
 )
 from davomat.xodimlar import autolink, link_user, save_staff, staff_info, terminals_info
-from umumiy.asos import CFG, db, DEMO, fmt_time, LOGIN_LOCK, now_local, save_config
+from umumiy.asos import CFG, db, DEMO, fmt_time, LOGIN_LOCK, now_local, oy_ok, sana_ok, save_config
 from umumiy.kirish import TOPILMADI
 
 
@@ -58,7 +59,11 @@ def get(h, p, qs, user):
     if p == "/api/calendar":
         return h.send(200, calendar_info())
     if p == "/api/feed":
-        return h.send(200, feed(int(qs.get("after", 0))))
+        return h.send(200, feed(int(qs["after"]) if qs.get("after", "").isdigit() else 0))
+    if p in ("/api/day", "/api/person") and qs.get("date") and not sana_ok(qs["date"]):
+        return h.send(400, {"error": "Sana noto'g'ri"})
+    if p == "/api/month" and qs.get("month") and not oy_ok(qs["month"]):
+        return h.send(400, {"error": "Oy noto'g'ri"})
     if p == "/api/day":
         return h.send(200, day_summary(qs.get("date") or today, tid))
     if p == "/api/month":
@@ -84,7 +89,9 @@ def get(h, p, qs, user):
                          {"Content-Disposition": f'attachment; filename="davomat_{qs.get("from") or today}_{qs.get("to") or today}.xlsx"',
                           "Cache-Control": "no-store"})
     if p == "/api/export.csv":
-        d1, d2 = qs.get("from") or today, qs.get("to") or today
+        d1, d2 = qs.get("from") or today, min(qs.get("to") or today, today)
+        if not (sana_ok(d1) and sana_ok(d2)) or d2 < d1 or (date.fromisoformat(d2) - date.fromisoformat(d1)).days > 92:
+            return h.send(400, {"error": "Sanalarni to'g'ri tanlang (ko'pi bilan 93 kun)"})
         return h.send(200, export_csv(d1, d2, tid), "text/csv; charset=utf-8",
                          {"Content-Disposition": f'attachment; filename="davomat_{d1}_{d2}.csv"'})
     m = re.fullmatch(r"/photo/(\d+)", p)

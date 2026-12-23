@@ -104,7 +104,11 @@ def sd_get(path, what, xhr=False, timeout=120):
 
 
 def _sd_num(v):
+    """«1 234 567.89», «1\u00a0234,5», «1,234,567» — hammasi son. Vergul: oxirida 1–2 raqam qolsa — kasr, aks holda minglik."""
+    s = re.sub(r"\s", "", str(v or 0))
+    if "," in s and "." not in s and re.fullmatch(r"[-+]?\d+,\d{1,2}", s):
+        s = s.replace(",", ".")
     try:
-        return float(str(v or 0).replace(",", "").replace(" ", ""))
+        return float(s.replace(",", ""))
     except ValueError:
         return 0.0
