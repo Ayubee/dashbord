@@ -467,7 +467,7 @@ class Poller(threading.Thread):
                 wait = (60, 300, 900)[min(self.auth_fails, 3) - 1]
                 self.state.update(connected=False, need_login=True,
                                   error=f"{e}. {wait // 60} daqiqadan keyin qayta uriniladi. Parol o'zgargan bo'lsa — "
-                                        "Sozlamalar → Terminallar bo'limida login/parolni yangilang.")
+                                        "«Terminallar» bo'limida login/parolni yangilang.")
                 print(f"[terminal {self.tid}] 401 — {wait} s dan keyin qayta urinish ({self.auth_fails})", flush=True)
                 for _ in range(wait):
                     if self.stopped:
@@ -499,7 +499,7 @@ def start_poller(t):
         return
     if not t.get("password"):
         TSTATE[t["id"]] = {"connected": False, "need_login": True, "last_poll": None, "device": None,
-                           "error": "Parol kiritilmagan. Sozlamalar → Terminallar bo'limida kiriting."}
+                           "error": "Parol kiritilmagan. «Terminallar» bo'limida kiriting."}
         return
     p = Poller(t)
     POLLERS[t["id"]] = p
@@ -1708,7 +1708,7 @@ def expire_jobs():
         if j["terminal_id"] not in act:
             finish_job(j, False, "Terminal dashboarddan o'chirilgan")
         elif not act[j["terminal_id"]] and j["kind"] in DURABLE:
-            finish_job(j, False, "Terminal o'chirib qo'yilgan (Sozlamalar → Terminallar)")
+            finish_job(j, False, "Terminal o'chirib qo'yilgan («Terminallar» bo'limiga qarang)")
         elif j["kind"] in DURABLE and j["created"] < now - DURABLE_TTL:
             finish_job(j, False, f"{DURABLE_TTL // 86400} kun ichida bajarilmadi — terminal yoki ofis kompyuteri "
                                  f"shuncha vaqt ulanmadi. Qayta qo'shib ko'ring" +

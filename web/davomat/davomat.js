@@ -22,9 +22,9 @@ function renderTermCards(){
       <div class="k"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2.5" width="12" height="19" rx="2"/><circle cx="12" cy="9" r="2.5"/></svg><b>${esc(t.name)}</b>· ${esc(t.host)}${t.model ? " · " + esc(t.model) : ""}</div>
       <div class="big ${cls}"><span class="dot"></span>${esc(txt)}</div>
       <div class="s">o'tishlar: ${t.events_total}${t.last_event ? " · oxirgisi " + ddmm(t.last_event) + " " + hm(t.last_event) + " (" + ago(t.last_event, S.now) + ")" : ""}</div></div>`;
-  }).join("") || `<div class="card tcard" data-tid=""><div class="k">Terminal</div><div class="big warn">Hali terminal qo'shilmagan</div><div class="s">Sozlamalar → Terminallar bo'limida qo'shing</div></div>`;
+  }).join("") || `<div class="card tcard" data-tid=""><div class="k">Terminal</div><div class="big warn">Hali terminal qo'shilmagan</div><div class="s">«Terminallar» bo'limida qo'shing</div></div>`;
   box.insertAdjacentHTML("afterbegin", html);
-  box.querySelectorAll(".tcard").forEach(c => c.onclick = () => { location.href = "/sozlamalar#terminals"; });
+  box.querySelectorAll(".tcard").forEach(c => c.onclick = () => { location.href = "/terminallar#terminals"; });
 }
 
 /* ---------- oxirgi o'tish */

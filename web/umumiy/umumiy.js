@@ -1,5 +1,5 @@
 /* Umumiy qism: formatlash, API, kirish, menyu, qidiruv qatori, modal, xabar.
-   Har sahifa (davomat, qarzdorlik, sozlamalar) alohida ochiladi va o'z holatini o'zi saqlaydi.
+   Har sahifa (davomat, terminallar, qarzdorlik, sozlamalar) alohida ochiladi va o'z holatini o'zi saqlaydi.
    Sahifa skripti oxirida sahifaOch({...}) chaqiradi. */
 let SAHIFA = {nav: "", sarlavha: "Davomat"}, today = null;
 const $ = id => document.getElementById(id);
@@ -74,16 +74,30 @@ async function post(url, body){
   return d;
 }
 
-/* ---------- menyu (hamma sahifada bir xil) */
+/* ---------- menyu (hamma sahifada bir xil)
+   Ikki guruh: Pul (qarzdorlik) va Xodimlar (davomat, terminallar). Guruh bosilsa — uning birinchi bo'limi ochiladi. */
+const GURUH = {dq: "pul", davomat: "xodim", terminallar: "xodim"};
 document.querySelector("nav.side").innerHTML = `
   <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></div>
-  <a href="/davomat" class="nav" data-nav="davomat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 16v-4M12 16V8M16 16v-6"/></svg><span class="tip">Davomat</span></a>
+  <div class="guruh" role="group" aria-label="Bo'limlar guruhi">
+    <a href="/qarzdorlik" data-gr="pul" title="Pul"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="3"/><circle cx="12" cy="12" r="2.6"/><path d="M6.5 12h.01M17.5 12h.01"/></svg><span>Pul</span></a>
+    <a href="/davomat" data-gr="xodim" title="Xodimlar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.4 2.9-5.5 6.5-5.5s6.5 2.1 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.9c2.1.7 3.5 2.4 3.5 5.1"/></svg><span>Xodimlar</span></a>
+  </div>
   <a href="/qarzdorlik" class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></a>
-  <a href="/sozlamalar" class="nav" data-nav="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><i class="badge-n" id="navUnl" hidden></i><span class="tip">Sozlamalar</span></a>
+  <a href="/davomat" class="nav" data-nav="davomat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 16v-4M12 16V8M16 16v-6"/></svg><span class="tip">Davomat</span></a>
+  <a href="/terminallar" class="nav" data-nav="terminallar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.5"/><path d="M8.5 16.2c.3-1.8 1.7-2.8 3.5-2.8s3.2 1 3.5 2.8"/></svg><span class="tip">Terminallar</span></a>
   <span class="sp"></span>
+  <a href="/sozlamalar" class="nav" data-nav="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><i class="badge-n" id="navUnl" hidden></i><span class="tip">Sozlamalar</span></a>
   <button class="nav" id="navTheme"><svg id="icSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="icMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span class="tip" id="themeTip">Yorug' rejim</span></button>
   <button class="nav" id="navLogout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 16l-4-4 4-4M6 12h10"/></svg><span class="tip">Chiqish</span></button>`;
-function setNav(n){ $$(".side .nav[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === n)); }
+function setNav(n){
+  // Sozlamalar hech qaysi guruhga kirmaydi: oxirgi ochilgan guruh ko'rinib turadi
+  let g = GURUH[n];
+  try{ if (g) localStorage.setItem("davomat-guruh", g); else g = localStorage.getItem("davomat-guruh"); }catch(e){}
+  if (g !== "pul") g = "xodim";
+  $$(".side [data-gr]").forEach(b => b.classList.toggle("on", b.dataset.gr === g));
+  $$(".side .nav[data-nav]").forEach(b => { const k = b.dataset.nav; b.classList.toggle("active", k === n); b.hidden = !!GURUH[k] && GURUH[k] !== g; });
+}
 let isAdmin = false;
 // data-adm — faqat admin ko'radigan tugma va bo'limlar (server ham alohida tekshiradi)
 function paintAdmin(){ document.body.classList.toggle("oddiy", !isAdmin); }
