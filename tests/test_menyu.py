@@ -34,8 +34,8 @@ class Manzillar(unittest.TestCase):
     def test_eski_manzillar_ochiladi(self):
         for m in ("/", "/savdo", "/rasxodlar", "/oylik", "/oylik/", "/bildirishnomalar"):
             self.assertEqual(self.ol(m)[:2], (302, "/davomat"), m)
-        self.assertEqual(self.ol("/terminal")[:2], (302, "/sozlamalar#holat"))
-        for m in ("/davomat", "/qarzdorlik", "/sozlamalar", "/umumiy/qongiroq.js"):
+        self.assertEqual(self.ol("/terminal")[:2], (302, "/terminallar#holat"))
+        for m in ("/davomat", "/qarzdorlik", "/terminallar", "/sozlamalar", "/umumiy/qongiroq.js"):
             self.assertEqual(self.ol(m)[0], 200, m)
 
     def test_olib_tashlangan_sorovlar(self):

@@ -186,10 +186,11 @@ def restore_backup(raw):
 # ----------------------------------------------------------------- http
 # Har bo'lim — alohida sahifa va manzil. Davomat va Qarzdorlik bir-biriga bog'liq emas.
 SAHIFALAR = {"/davomat": "davomat/index.html", "/qarzdorlik": "qarzdorlik/index.html",
-             "/sozlamalar": "index.html"}
+             # ikkalasi bitta fayl: web/boshqa.js manzilga qarab ajratadi
+             "/sozlamalar": "index.html", "/terminallar": "index.html"}
 # olib tashlangan yoki ko'chirilgan bo'limlar — eski xatcho'plar ham ochilsin
 KOCHGAN = {**{k: "/davomat" for k in ("/", "/index.html", "/savdo", "/rasxodlar", "/oylik", "/bildirishnomalar")},
-           "/terminal": "/sozlamalar#holat"}
+           "/terminal": "/terminallar#holat"}
 WEB_FAYL = re.compile(r"/(?:(?:umumiy|davomat|qarzdorlik)/)?[a-z_]+\.(?:js|css)")
 WEB_TUR = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8"}
 

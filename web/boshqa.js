@@ -1,12 +1,18 @@
-/* Sozlamalar sahifasi (/sozlamalar): bo'limlar, shu jumladan terminal holati.
+/* Sozlamalar (/sozlamalar) va Terminallar (/terminallar) sahifalari — bitta fayl, manzilga qarab ajraladi.
    Davomat (/davomat) va Qarzdorlik (/qarzdorlik) alohida sahifalarda. */
 /* ================= SOZLAMALAR ================= */
 let curTab = "", ST = null;
+const TER = location.pathname.startsWith("/terminallar");
+document.title = $("pageTitle").textContent = TER ? "Terminallar" : "Sozlamalar";
+$("viewSettings").classList.toggle("ter", TER);
+$$(".snav button").forEach(b => b.hidden = (b.dataset.sah === "terminallar") !== TER);
 $$(".snav button").forEach(b => b.onclick = () => openTab(b.dataset.st));
-// manzildagi bo'lim (/sozlamalar#holat); admin bo'limi bo'lsa va ruxsat bo'lmasa — «Xodimlar»
+// manzildagi bo'lim (/sozlamalar#match); admin bo'limi bo'lsa va ruxsat bo'lmasa — birinchi ochiq bo'lim
 function manzilOch(){
-  const bor = t => { const b = $$(".snav button").find(b => b.dataset.st === t); return b && (isAdmin || !("adm" in b.dataset)); };
-  openTab([location.hash.slice(1), curTab, "terminals", "staff"].find(bor));
+  const t = location.hash.slice(1);
+  if (!TER && (t === "holat" || t === "terminals")) return location.replace("/terminallar#" + t);   // eski xatcho'plar
+  const bor = t => { const b = $$(".snav button").find(b => b.dataset.st === t); return b && !b.hidden && (isAdmin || !("adm" in b.dataset)); };
+  openTab([t, curTab, "holat", "staff"].find(bor));
 }
 addEventListener("hashchange", () => { if (me) manzilOch(); });
 function openTab(t){
@@ -249,7 +255,7 @@ function toJpeg(src, mirror){
 function enrollForm(u){
   enrEdit = u || null; enrStopCam(); showErr("enErr", "");
   const terms = ST.terminals.filter(t => t.active !== false);
-  if (!terms.length){ alert("Avval ishlab turgan terminal qo'shing (Sozlamalar → Terminallar)."); return; }
+  if (!terms.length){ alert("Avval ishlab turgan terminal qo'shing («Terminallar» bo'limi)."); return; }
   $("enTitle").textContent = u ? `${u.name || "ID " + u.emp} — ism / yuzni yangilash` : "Terminalga Face ID qo'shish";
   $("enTerm").innerHTML = terms.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
   $("enTerm").value = u ? u.terminal_id : terms[0].id; $("enTerm").disabled = !!u;
@@ -400,7 +406,7 @@ function tmTerms(){
 }
 async function loadTerm(){
   const id = tmTerms();
-  if (!id){ $("tmBody").innerHTML = `<div class="card pad muted">Hali terminal qo'shilmagan. «Terminallar» bo'limida qo'shing.</div>`; return; }
+  if (!id){ $("tmBody").innerHTML = `<div class="card pad muted">Hali terminal qo'shilmagan. «Terminallar ro'yxati»da qo'shing.</div>`; return; }
   try{ TM = await j(`/api/term/overview?terminal=${id}&days=${tmDays}`); $("tmErr").hidden = true; renderTerm(); }
   catch(e){ if (e.message !== "auth"){ $("tmErr").textContent = "Ma'lumot olinmadi: " + e.message; $("tmErr").hidden = false; } }
 }
@@ -729,6 +735,6 @@ async function boshla(){
   timers.push(setInterval(stat, 5000), setInterval(() => { if (curTab === "holat" && !document.hidden) loadTerm(); }, 30000));
 }
 sahifaOch({
-  nav: "settings", sarlavha: "Sozlamalar", boshla, holat: holatKeldi,
+  nav: TER ? "terminallar" : "settings", sarlavha: TER ? "Terminallar" : "Sozlamalar", boshla, holat: holatKeldi,
   navbatOzgardi: () => { pollState(); if (ST) loadStaff(); },
 });
