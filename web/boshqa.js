@@ -1,245 +1,20 @@
-/* Rasxodlar, Hodimlar oyligi, Terminal holati, Bildirishnomalar, Sozlamalar.
+/* Sozlamalar sahifasi (/sozlamalar): bo'limlar, shu jumladan terminal holati.
    Davomat (/davomat) va Qarzdorlik (/qarzdorlik) alohida sahifalarda. */
-let view = "", tid = "";
-const BOLIM = {exp: ["/rasxodlar", () => showExp()], hd: ["/oylik", () => showHd()],
-  term: ["/terminal", () => showTerm()], notif: ["/bildirishnomalar", () => showNotif()], settings: ["/sozlamalar", () => showSettings(location.hash.slice(1))]};
-// bo'lim ochildi: menyu, manzil va sarlavha
-function bolim(n){
-  setNav(n); $("viewHd").hidden = n !== "hd"; document.title = $("pageTitle").textContent;
-  if (location.pathname !== BOLIM[n][0]) history.pushState(null, "", BOLIM[n][0]);
-}
-const manzilOch = () => { const b = Object.values(BOLIM).find(x => x[0] === location.pathname); (b || BOLIM.exp)[1](); };
-addEventListener("popstate", manzilOch);
-$$(".side .nav[data-nav]").forEach(b => { const x = BOLIM[b.dataset.nav]; if (x) b.onclick = e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); if (b.dataset.nav === "settings") showSettings(); else x[1](); }; });
-function showSettings(tab){
-  view = "settings"; $("viewSettings").hidden = false; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = true;
-  $("pageTitle").textContent = "Sozlamalar"; bolim("settings");
-  const bor = t => { const b = document.querySelector(`[data-st="${t}"]`); return b && (isAdmin || !("adm" in b.dataset)); };
-  openTab(bor(tab) ? tab : bor(curTab) ? curTab : "staff");
-}
-
-/* ---------- Hodimlar oyligi: haqi, qarzi, oyligi, olgan puli — oy bo'yicha */
-let HD = null, hdCard = "", hdCur = null;
-async function showHd(){
-  if (!isAdmin) return location.replace("/davomat");
-  view = "hd"; qReset();
-  for (const id of ["viewSettings", "viewExp", "viewTerm", "viewNotif"]) $(id).hidden = true;
-  $("viewHd").hidden = false; $("searchChip").hidden = true;
-  $("pageTitle").textContent = "Hodimlar oyligi"; bolim("hd");
-  if (!$("hdMonth").value) $("hdMonth").value = (today || localToday()).slice(0, 7);
-  loadHd();
-}
-async function loadHd(){
-  $("hdInfo").textContent = "Yuklanmoqda…"; $("hdErr").hidden = true;
-  try{
-    HD = await j(`/api/hd?m=${encodeURIComponent($("hdMonth").value)}`);
-    $("hdInfo").textContent = `Oylik ${HD.days} kunga · ishlagan kun — Face ID davomatidan · olgan pul — SalesDoc rasxodlaridan`;
-    if (HD.exp_error){ $("hdErr").hidden = false; $("hdErr").textContent = "SalesDoc: " + HD.exp_error; }
-    renderHd();
-  }catch(e){ $("hdInfo").textContent = ""; if (e.message !== "auth"){ $("hdErr").hidden = false; $("hdErr").textContent = e.message; } }
-}
-const HD_CARDS = [
-  ["haqi", "Hodimlar haqi", "teal", r => r.oylik, r => true, n => `${n} ta xodim · to'liq oylik`],
-  ["qarz", "Hodimlar qarzi", "red", r => r.qarz, r => r.qarz > 0.005, n => `${n} ta hodim`],
-  ["oylik", "Hodimlar oyligi", "green", r => r.calc, r => r.calc > 0.005, n => `${n} ta · ishlagan kunlari bo'yicha`],
-  ["olgan", "Hodimlar olgan pul", "orange", r => r.avans, r => r.avans > 0.005, n => `${n} ta · shu oy`],
-];
-function renderHd(){
-  if (!HD) return;
-  const q = $("hdQ").value.trim().toLowerCase(), card = HD_CARDS.find(c => c[0] === hdCard);
-  const rows = HD.rows.filter(r => (!q || r.fio.toLowerCase().includes(q) || (r.lavozim || "").toLowerCase().includes(q)) && (!card || card[4](r)));
-  const per = MONTHS[+HD.month.slice(5, 7) - 1] + " " + HD.month.slice(0, 4);
-  const cards = `<div class="stats dqstats">${HD_CARDS.map(([k, l, col, v, f, sub]) => { const lst = HD.rows.filter(f), s = lst.reduce((a, r) => a + v(r), 0);
-    return `<div class="card stat${hdCard === k ? " cf-on" : ""}" data-hf="${k}" style="color:var(--${col});cursor:pointer" title="Bosing — jadvalni shu bo'yicha filtrlash">
-      <div class="l">${l}${k === "olgan" || k === "oylik" ? ` · ${per}` : ""}</div><div class="vv"><div class="v sm${s > 0.005 ? "" : " z"}">${short(s)}<small>so'm</small></div></div>
-      <div class="s2">${sub(lst.length)}${k === "oylik" ? ` · berish mumkin <b>${short(HD.total.berish)}</b>` : ""}</div></div>`; }).join("")}</div>`;
-  const tr = r => `<tr data-hk="${esc(r.key)}" style="cursor:pointer" title="Bosing — tafsilot va o'zgartirish">
-    <td><b>${esc(r.fio)}</b>${r.absent ? '<small class="muted">davomatda topilmadi</small>' : r.att_name && r.att_name !== r.fio ? `<small>davomatda: ${esc(r.att_name)}</small>` : ""}</td>
-    <td>${esc(r.lavozim) || '<span class="muted">—</span>'}</td>
-    <td class="num">${mny(r.oylik, "uzs")}</td>
-    <td class="num">${r.days_worked} <span class="muted">/ ${HD.days}</span></td>
-    <td class="num">${mny(r.calc, "uzs")}</td>
-    <td class="num" style="color:var(--orange)">${r.avans > 0.005 ? mny(r.avans, "uzs") : '<span class="muted">—</span>'}</td>
-    <td class="num" style="color:var(--red)">${r.qarz > 0.005 ? mny(r.qarz, "uzs") : '<span class="muted">—</span>'}</td>
-    <td class="num strong" style="color:${r.berish > 0.005 ? "var(--green)" : "var(--muted)"}">${mny(r.berish, "uzs")}${r.qarz_qoladi > 0.005 ? `<small class="bad">qarz qoladi ${mny(r.qarz_qoladi, "uzs")}</small>` : ""}</td></tr>`;
-  const um = HD.unmatched.length ? `<div class="card" style="padding:14px 18px;margin-top:14px"><div class="sec" style="margin-top:0">Xodimga bog'lanmagan ish haqi / avans xarajatlari (${HD.unmatched.length})</div>
-    <div class="muted" style="font-size:12.5px;margin-bottom:8px">SalesDoc «Расходы»da xodim ismi izohda yozilmagan yoki ro'yxatdagi F.I bilan mos kelmagan.</div>
-    ${HD.unmatched.slice(0, 50).map(e => `<div style="font-size:13px;padding:3px 0">${ddmm(e.date)} · <b>${mny(e.amount, "uzs")}</b> · ${esc(e.article)} ${e.comment ? "· " + esc(e.comment) : ""}</div>`).join("")}</div>` : "";
-  $("hdBody").innerHTML = cards + `<div class="card tablecard"><div class="tablewrap"><table><thead><tr>
-    <th>Xodim</th><th>Lavozim</th><th>Oylik (haqi)</th><th>Ishlagan kun</th><th>Hisoblangan oylik</th><th>Olgan pul</th><th>Qarz</th><th>Berish mumkin</th></tr></thead><tbody>
-    ${rows.map(tr).join("") || `<tr class="empty"><td colspan="8">${HD.rows.length ? "Topilmadi" : "Hali xodim yo'q — «Excel'dan yuklash» yoki «+ Xodim» bilan qo'shing"}</td></tr>`}
-    </tbody></table></div></div>` + um;
-  $("hdBody").querySelectorAll("[data-hf]").forEach(el => el.onclick = () => { hdCard = hdCard === el.dataset.hf || el.dataset.hf === "haqi" ? "" : el.dataset.hf; renderHd(); });
-  $("hdBody").querySelectorAll("[data-hk]").forEach(el => el.onclick = () => openHd(HD.rows.find(r => r.key === el.dataset.hk)));
-}
-function openHd(r){
-  hdCur = r || null; showErr("hdFErr", "");
-  $("hdTitle").textContent = r ? r.fio : "Yangi xodim";
-  $("hdSub").textContent = r ? [r.lavozim, r.tel].filter(Boolean).join(" · ") : "";
-  $("hdFioF").hidden = !!r; $("hdDel").hidden = !r;
-  $("hdFio").value = ""; $("hdOylik").value = r ? r.oylik : ""; $("hdQarz").value = r ? r.qarz : ""; $("hdLav").value = r ? r.lavozim : "";
-  $("hdCalc").innerHTML = r ? `<div class="banner" style="display:block;line-height:1.7">
-      Oylik ${mny(r.oylik, "uzs")} ÷ ${HD.days} kun × <b>${r.days_worked}</b> ishlagan kun = <b>${mny(r.calc, "uzs")}</b><br>
-      − olgan pul ${mny(r.avans, "uzs")} − qarz ${mny(r.qarz, "uzs")}<br>
-      <b style="font-size:16px">Berish mumkin: ${mny(r.berish, "uzs")}</b>${r.qarz_qoladi > 0.005 ? `<br><span class="bad">Qarzdan ${mny(r.qarz_qoladi, "uzs")} keyingi oyga qoladi</span>` : ""}</div>` : "";
-  $("hdAv").innerHTML = r && r.avans_list.length ? `<div class="sec">Shu oy olgan puli (SalesDoc)</div>` + r.avans_list.map(e =>
-    `<div style="font-size:13px;padding:3px 0">${ddmm(e.date)} · <b>${mny(e.amount, "uzs")}</b> · ${esc(e.article)}${e.comment ? " · " + esc(e.comment) : ""}</div>`).join("") : "";
-  openModal("mHd");
-}
-$("hdForm").onsubmit = async ev => {
-  ev.preventDefault(); showErr("hdFErr", "");
-  try{
-    await post("/api/hd/save", {key: hdCur ? hdCur.key : "", fio: $("hdFio").value, oylik: $("hdOylik").value, qarz: $("hdQarz").value, lavozim: $("hdLav").value});
-    closeModal($("mHd")); toast("Saqlandi"); loadHd();
-  }catch(e){ if (e.message !== "auth") showErr("hdFErr", e.message); }
-};
-$("hdDel").onclick = async () => {
-  if (!hdCur || !confirm(`${hdCur.fio} ro'yxatdan o'chirilsinmi?`)) return;
-  try{ await post("/api/hd/save", {key: hdCur.key, delete: true}); closeModal($("mHd")); loadHd(); }catch(e){ showErr("hdFErr", e.message); }
-};
-$("hdAdd").onclick = () => openHd(null);
-$("hdReload").onclick = loadHd;
-$("hdMonth").onchange = loadHd;
-$("hdQ").oninput = renderHd;
-$("hdImp").onclick = () => { $("hdFile").value = ""; $("hdFile").click(); };
-$("hdFile").onchange = async () => {
-  const f = $("hdFile").files[0]; if (!f) return;
-  try{
-    const b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Fayl o'qilmadi")); r.readAsDataURL(f); });
-    const d = await post("/api/hd/import", {file: b64}), c = d.changes;
-    toast(`Yuklandi: ${d.rows} xodim · yangi ${c.new}, oyligi o'zgargan ${c.oylik}, qarzi o'zgargan ${c.qarz}${c.kept ? `, qo'lda kiritilgani saqlangan ${c.kept}` : ""}`);
-    loadHd();
-  }catch(e){ if (e.message !== "auth"){ $("hdErr").hidden = false; $("hdErr").textContent = e.message; } }
-};
-/* ================= RASXODLAR (SalesDoc) ================= */
-let ED = null, exPer = "month";
-const curOf = c => { c = c || "";
-  if (/доллар|usd|\$/i.test(c)) return {k: "usd", t: "$"};
-  if (/безнал/i.test(c)) return {k: "bank", t: "so'm · bank"};
-  if (/налич/i.test(c)) return {k: "naqd", t: "so'm · naqd"};
-  if (/cli/i.test(c)) return {k: "click", t: "so'm · Click"};
-  return {k: c, t: c}; };
-function showExp(){
-  const fresh = view !== "exp";
-  view = "exp"; if (fresh) qReset(); $("viewSettings").hidden = true; $("viewExp").hidden = false; $("viewTerm").hidden = true; $("viewNotif").hidden = true; $("searchChip").hidden = false;
-  $("pageTitle").textContent = "Rasxodlar"; bolim("exp");
-  if (!$("exFrom").value) setExPer(exPer || "month", true);
-  loadExp();
-}
-function setExPer(p, quiet){
-  exPer = p; $$("#exPer button").forEach(b => b.classList.toggle("on", b.dataset.per === p));
-  let a = today, b = today;
-  if (p === "yday") a = b = addDays(today, -1);
-  if (p === "week") a = addDays(today, -6);
-  if (p === "month") a = today.slice(0, 7) + "-01";
-  if (p === "pmonth"){ b = addDays(today.slice(0, 7) + "-01", -1); a = b.slice(0, 7) + "-01"; }
-  $("exFrom").value = a; $("exTo").value = b;
-  if (!quiet) loadExp();
-}
-$$("#exPer button").forEach(b => b.onclick = () => setExPer(b.dataset.per));
-for (const id of ["exFrom", "exTo"]) $(id).onchange = () => { exPer = ""; $$("#exPer button").forEach(b => b.classList.remove("on"));
-  if ($("exTo").value < $("exFrom").value) $("exTo").value = $("exFrom").value; loadExp(); };
-$("exFund").onchange = () => { $("exArt").value = ""; renderExp(); };
-$("exArt").onchange = () => renderExp();
-$("exRefresh").onclick = () => loadExp(true);
-$("exGo").onclick = () => showSettings("salesdoc");
-let expSeq = 0, exReT = 0;
-// jim — fonda yangilash: ekrandagi raqamlar turadi, yangisi kelsa almashadi
-async function loadExp(fresh, jim){
-  clearTimeout(exReT);
-  const seq = ++expSeq;
-  if (jim !== true) $("exUpd").textContent = "Yuklanmoqda…";
-  try{
-    const d = await j(`/api/expenses?from=${$("exFrom").value}&to=${$("exTo").value}${fresh === true ? "&fresh=1" : ""}`);
-    if (seq !== expSeq) return;
-    const oldin = ED && ED.from === d.from && ED.to === d.to ? JSON.stringify(ED.rows) : null;
-    ED = d;
-    $("exNot").hidden = d.connected !== false;
-    $("exErr").hidden = !d.error; $("exErr").textContent = d.error || "";
-    $("exUpd").textContent = d.fetched ? `SalesDoc: ${hm(d.fetched)} holatiga${d.refreshing ? " · yangilanmoqda…" : ""}` : "";
-    if (d.refreshing) exReT = setTimeout(expYana, 4000);
-    if (jim !== true || oldin !== JSON.stringify(d.rows)) renderExp();
-  }catch(e){ if (seq === expSeq && e.message !== "auth" && jim !== true){ $("exUpd").textContent = ""; $("exErr").hidden = false; $("exErr").textContent = e.message; } }
-}
-function expYana(){ if (view === "exp" && !document.hidden) loadExp(false, true); }
-const EXO = {fund: "exFund", art: "exArt", re: () => renderExp(), F: "Fond", Fs: "Fondlar", fs: "fondlar", f1: "fond", A: "Statya", as: "statyalar"};
-function renderExp(d = ED, box = $("expBody"), o = EXO){
-  if (!d || d.connected === false){ box.innerHTML = ""; return; }
-  const all = d.rows || [];
-  const uniq = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y));
-  fillSel(o.fund, "Hamma " + o.fs, uniq(all.map(r => r.fund)));
-  const fund = $(o.fund).value;
-  fillSel(o.art, "Hamma " + o.as, uniq(all.filter(r => !fund || r.fund === fund).map(r => r.article)));
-  const art = $(o.art).value;
-  const rows = all.filter(r => (!fund || r.fund === fund) && (!art || r.article === art) && qm(r.fund, r.article, r.comment, r.author, r.shop, r.person));
-  const som = rows.filter(r => curOf(r.currency).k !== "usd"), usd = rows.filter(r => curOf(r.currency).k === "usd");
-  const tot = som.reduce((a, r) => a + r.amount, 0), totUsd = usd.reduce((a, r) => a + r.amount, 0);
-  const group = (list, key) => { const m = new Map(); for (const r of list){ const k = key(r); const g = m.get(k) || {name: k, total: 0, n: 0}; g.total += r.amount; g.n++; m.set(k, g); }
-    return [...m.values()].sort((a, b) => b.total - a.total); };
-  const SEP = "\u0001";
-  const funds = group(som, r => r.fund || "—");
-  const pays = group(som, r => curOf(r.currency).t);
-  const shops = rows.some(r => r.shop) ? group(som, r => r.shop || "—") : [];
-  const arts = group(som, r => (r.fund || "—") + SEP + (r.article || "—"));
-  const days = Math.round((new Date(d.to) - new Date(d.from)) / 864e5) + 1;
-  const range = d.from === d.to ? uzDate(d.from) : `${d.from.slice(8,10)}.${d.from.slice(5,7)} — ${ddmm(d.to)}`;
-  const byDay = new Map(); for (const r of som) byDay.set(r.date, (byDay.get(r.date) || 0) + r.amount);
-  const series = []; for (let i = 0; i < days && days > 1; i++){ const t = addDays(d.from, i); series.push({t, v: byDay.get(t) || 0}); }
-  const max = Math.max(1, ...series.map(p => p.v)), step = Math.ceil(series.length / 12);
-  const bars = series.map((p, i) => `<div class="b" title="${ddmm(p.t)} — ${sum(p.v)} so'm"><i style="height:${p.v / max * 100}%;background:var(--orange)"></i><small>${i % step ? "" : p.t.slice(8,10) + "." + p.t.slice(5,7)}</small></div>`).join("");
-  const flist = `<ul class="hl">${funds.map(r => `<li data-fund="${esc(r.name)}" style="cursor:pointer" title="${esc(r.name)} — ${r.n} ta yozuv"><span>${esc(r.name)}</span><b>${short(r.total)}</b><div class="tr"><i style="width:${tot ? Math.max(1, r.total / tot * 100) : 0}%;background:var(--orange)"></i></div></li>`).join("") || '<li class="muted">—</li>'}</ul>`;
-  const big = funds[0];
-  const top5 = funds.slice(0, 5), rest = funds.slice(5).reduce((a, r) => a + r.total, 0);
-  const parts = top5.map((r, i) => ({name: r.name, total: r.total, c: `var(--mix${i + 1})`, fund: r.name}))
-    .concat(rest > 0 ? [{name: `Boshqalar (${funds.length - 5} ta ${o.f1})`, total: rest, c: "var(--mix0)"}] : []);
-  const pct = v => tot ? v / tot * 100 : 0;
-  const mix = !tot ? '<div class="muted">Bu davrda rasxod yo\'q</div>' : `
-    <div class="mixbar">${parts.map(p => `<div class="mixseg" ${p.fund ? `data-fund="${esc(p.fund)}"` : ""} style="flex:${Math.max(p.total, tot * .004)} 1 0;background:${p.c}" title="${esc(p.name)} — ${sum(p.total)} so'm (${pct(p.total).toFixed(1)}%)">${pct(p.total) >= 7 ? `<span>${Math.round(pct(p.total))}%</span>` : ""}</div>`).join("")}</div>
-    <ul class="mixleg">${parts.map(p => `<li ${p.fund ? `data-fund="${esc(p.fund)}"` : ""}><i style="background:${p.c}"></i><span title="${esc(p.name)}">${esc(p.name)}</span><b>${short(p.total)}</b><small>${pct(p.total).toFixed(1)}%</small></li>`).join("")}</ul>`;
-  box.innerHTML = `
-    <div class="stats">
-      <div class="card stat" style="color:var(--orange)"><div class="l">Jami rasxod · ${esc(range)}</div><div class="v sm">${short(tot)}<small>so'm</small></div><div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--teal)"><div class="l">Yozuvlar soni</div><div class="v sm">${sum(rows.length)}</div><div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--lime)"><div class="l">${totUsd ? "Dollarda" : "Kuniga o'rtacha"}</div><div class="v sm">${totUsd ? "$" + qty(totUsd) : short(tot / days)}${totUsd ? "" : "<small>so'm</small>"}</div><div class="bar"><b style="width:100%"></b></div></div>
-      <div class="card stat" style="color:var(--red)"><div class="l">Eng katta ${o.f1}</div><div class="v sm" style="font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(big ? big.name : "")}">${big ? esc(big.name) : "—"}</div><div class="sub" style="margin-top:6px">${big ? short(big.total) + " so'm · " + Math.round(big.total / (tot || 1) * 100) + "%" : ""}</div></div>
-    </div>
-    <div class="sg2 top">
-      <div class="col">
-        ${days > 1 ? `<div class="card pad"><div class="ct">Kunlar bo'yicha rasxod<b>${sum(tot)} so'm</b></div><div class="chart">${bars}</div></div>` : ""}
-        <div class="card pad dsk-only"><div class="ct">Rasxod tarkibi — ${o.fs} ulushi<b>${sum(tot)} so'm</b></div>${mix}</div>
-        <div class="card pad dsk-only"><div class="ct">Eng katta ${o.as} (top 10)</div>${hlist(arts.slice(0, 10).map(a => ({name: a.name.split(SEP)[1] + " · " + a.name.split(SEP)[0], total: a.total})), arts[0] ? arts[0].total : 0)}</div>
-      </div>
-      <div class="col">
-        <div class="card pad"><div class="ct">${o.Fs}${fund ? ` <a class="link" id="${o.fund}All" style="margin-left:6px">hammasi</a>` : ""}</div>${flist}</div>
-        ${shops.length > 1 || (shops[0] && shops[0].name !== "—") ? `<div class="card pad"><div class="ct">Do'konlar</div>${hlist(shops, tot)}</div>` : ""}
-        <div class="card pad"><div class="ct">To'lov turi</div>${hlist(pays, tot)}</div>
-      </div>
-    </div>
-    <div class="secttl">${o.F} va ${o.as} bo'yicha</div>
-    <div class="card tablecard"><div class="tablewrap"><table class="stk-art"><thead><tr><th>${o.F}</th><th>${o.A}</th><th>Soni</th><th>Summa</th><th>Ulushi</th></tr></thead><tbody>
-      ${arts.map(a => { const [f, s2] = a.name.split(SEP); return `<tr><td>${tpill(f)}</td><td>${esc(s2)}</td><td class="num muted">${a.n}</td><td class="num strong">${sum(a.total)} so'm</td>
-        <td><div class="share"><div class="tr"><i style="width:${tot ? a.total / tot * 100 : 0}%;background:var(--orange)"></i></div><small class="muted">${tot ? Math.round(a.total / tot * 100) : 0}%</small></div></td></tr>`; }).join("")
-        || '<tr class="empty"><td colspan="5">Bu davrda rasxod yo\'q</td></tr>'}
-    </tbody></table></div></div>
-    <div class="secttl">Hamma rasxodlar <span class="muted" style="font-size:13px">(${rows.length} ta)</span></div>
-    <div class="card tablecard"><div class="tablewrap"><table class="stk-exp"><thead><tr><th>Sana</th><th>${o.F}</th><th>${o.A}</th><th>Summa</th><th>Izoh</th></tr></thead><tbody>
-      ${rows.map(r => { const c = curOf(r.currency); return `<tr><td class="num muted">${ddmm(r.date)}${r.time ? " " + esc(r.time) : ""}${r.shop ? `<small style="display:block">${esc(r.shop)}</small>` : ""}</td><td>${tpill(r.fund)}</td><td>${esc(r.article)}</td>
-        <td class="num strong">${c.k === "usd" ? "$" + qty(r.amount) : sum(r.amount)}<small>${c.k === "usd" ? "dollar" : esc(c.t)}</small></td><td style="white-space:normal;max-width:420px">${esc(r.comment)}${r.author ? `<small class="muted" style="display:block">${esc(r.author)}${r.person && r.person !== r.author ? " · " + esc(r.person) : ""}</small>` : ""}</td></tr>`; }).join("")
-        || `<tr class="empty"><td colspan="5">${all.length ? "Filtrga mos rasxod yo'q" : "Bu davrda rasxod yo'q"}</td></tr>`}
-    </tbody></table></div></div>`;
-  box.querySelectorAll("[data-fund]").forEach(li => li.onclick = () => { $(o.fund).value = li.dataset.fund; $(o.art).value = ""; o.re(); });
-  if (o === EXO) qNote(box);
-  const af = $(o.fund + "All"); if (af) af.onclick = () => { $(o.fund).value = ""; $(o.art).value = ""; o.re(); };
-}
-
 /* ================= SOZLAMALAR ================= */
-let curTab = "terminals", ST = null;
+let curTab = "", ST = null;
 $$(".snav button").forEach(b => b.onclick = () => openTab(b.dataset.st));
+// manzildagi bo'lim (/sozlamalar#holat); admin bo'limi bo'lsa va ruxsat bo'lmasa — «Xodimlar»
+function manzilOch(){
+  const bor = t => { const b = $$(".snav button").find(b => b.dataset.st === t); return b && (isAdmin || !("adm" in b.dataset)); };
+  openTab([location.hash.slice(1), curTab, "terminals", "staff"].find(bor));
+}
+addEventListener("hashchange", () => { if (me) manzilOch(); });
 function openTab(t){
   curTab = t;
   $$(".snav button").forEach(b => b.classList.toggle("on", b.dataset.st === t));
   $$("[data-pane]").forEach(p => p.hidden = p.dataset.pane !== t);
-  ({terminals: loadTerms, staff: loadStaff, match: loadStaff, telegram: loadTg, salesdoc: loadSd, oyliklar: loadOy, accounts: loadUsers, general: loadGeneral, calendar: loadCal, backup: () => {}})[t]?.();
+  if (location.hash !== "#" + t) history.replaceState(null, "", "#" + t);   // yangilansa — shu bo'lim ochiladi
+  ({terminals: loadTerms, holat: () => { tmMore = 40; loadTerm(); }, staff: loadStaff, match: loadStaff, telegram: loadTg, salesdoc: loadSd, oyliklar: loadOy, accounts: loadUsers, general: loadGeneral, calendar: loadCal, backup: () => {}})[t]?.();
 }
 
 /* --- kalendar */
@@ -378,7 +153,7 @@ async function loadStaff(){
     <td>${tpill(p.terminal)}</td><td class="num">${esc(p.emp)}</td><td>${esc(p.name)}</td>
     <td><span class="pill p-unl">⏳ terminalga yetib bormagan — navbatda</span></td>
     <td style="text-align:right"><button class="btn ghost sm" type="button" data-gonotif>Bildirishnomalar</button></td></tr>`).join(""));
-  $("matchBody").querySelectorAll("[data-gonotif]").forEach(b => b.onclick = showNotif);
+  $("matchBody").querySelectorAll("[data-gonotif]").forEach(b => b.onclick = bellOch);
   const tu = v => { const [t, e] = v.split("|"); return ST.term_users.find(u => u.terminal_id === +t && u.emp === e); };
   $("matchBody").querySelectorAll("[data-enr]").forEach(b => b.onclick = () => enrollForm(tu(b.dataset.enr)));
   $("matchBody").querySelectorAll("[data-tdel]").forEach(b => b.onclick = async () => {
@@ -583,7 +358,7 @@ async function loadUsers(){
   const d = await j("/api/users");
   $("uList").innerHTML = d.users.map(u => `<li><div class="av">${av("u" + u.username, u.username, "data:,")}</div>
     <b>${esc(u.username)}${u.username === d.me ? ' <span class="muted">(siz)</span>' : ""}${u.admin ? ' <span class="pill">admin</span>' : ""}</b>
-    ${d.me_admin ? `<button class="btn ghost sm" data-uadm="${esc(u.username)}" data-on="${u.admin ? 0 : 1}" title="Admin «Hodimlar oyligi» sahifasini ko'radi va adminlarni belgilaydi">${u.admin ? "Admin emas qilish" : "Admin qilish"}</button>` : ""}
+    ${d.me_admin ? `<button class="btn ghost sm" data-uadm="${esc(u.username)}" data-on="${u.admin ? 0 : 1}" title="Admin sozlamalarni o'zgartiradi va adminlarni belgilaydi">${u.admin ? "Admin emas qilish" : "Admin qilish"}</button>` : ""}
     ${u.username === d.me ? "" : `<button class="btn danger sm" data-udel="${esc(u.username)}">O'chirish</button>`}</li>`).join("");
   isAdmin = !!d.me_admin; paintAdmin();
   $("uList").querySelectorAll("[data-uadm]").forEach(b => b.onclick = async () => {
@@ -607,51 +382,6 @@ $("uPw").onsubmit = async ev => {
   catch(e){ showErr("pwErr", e.message); }
 };
 
-/* ---------- bildirishnomalar: navbatdagi Face ID lar va ularning natijasi */
-let NT = null;
-function showNotif(){
-  view = "notif"; $("viewSettings").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = true; $("viewNotif").hidden = false; $("searchChip").hidden = true;
-  $("pageTitle").textContent = "Bildirishnomalar"; bolim("notif");
-  loadNotif();
-}
-$("ntRefresh").onclick = () => loadNotif();
-async function loadNotif(){
-  try{ NT = await j("/api/notices"); $("ntErr").hidden = true; }
-  catch(e){ if (e.message !== "auth"){ $("ntErr").hidden = false; $("ntErr").textContent = "Yuklab bo'lmadi: " + e.message; } return; }
-  renderNotif();
-  $("ntBody").dataset.sig = `${NT.pending.length}|${NT.notices.length ? NT.notices[0].id : 0}`;
-  if (NT.unread){ try{ await post("/api/notices/seen"); }catch(e){} $("navNotif").textContent = "⏳"; $("navNotif").hidden = !NT.pending.length; }
-}
-function renderNotif(){
-  const now = S ? S.now : new Date().toISOString();
-  const KIND = p => p.kind === "delete" ? "Terminaldan o'chirish" : p.edit ? "Ism/yuzni yangilash" : "Face ID ro'yxatdan o'tkazish";
-  const pend = NT.pending.map(p => `<li>
-    <div class="av sq">${av("job" + p.id, p.name || p.emp, p.photo ? `/jobphoto/${p.id}` : "data:,")}</div>
-    <div class="nb"><div class="nt">${esc(p.name || "ID " + p.emp)} <span class="muted">· ID ${esc(p.emp)}</span></div>
-      <div class="ns">${KIND(p)} · ${esc(p.terminal)} terminali · navbatga qo'yildi ${fmtDTs(p.created)} (${ago(p.created, now)})${p.by ? " · " + esc(p.by) : ""}${p.attempts ? ` · ${p.attempts} marta urinildi` : ""}</div>
-      <div class="nr ${p.busy ? "ok" : "warn"}">${p.busy ? "● Hozir terminalga yozilmoqda…" : "⏳ " + esc(p.reason || "Navbatda — tez orada yuboriladi")}</div></div>
-    <div class="acts">${p.busy ? "" : `<button class="btn ghost sm" type="button" data-jcancel="${p.id}">Bekor qilish</button>`}</div></li>`).join("");
-  const nots = NT.notices.map(n => `<li class="${n.seen ? "" : "new"}">
-    <span class="ic ${n.ok ? "y" : "n"}">${n.ok ? "✓" : "✕"}</span>
-    ${n.photo ? `<div class="av sq">${av("job" + n.job_id, n.title, `/jobphoto/${n.job_id}`)}</div>` : ""}
-    <div class="nb"><div class="nt">${esc(n.title)}</div>
-      ${n.text ? `<div class="nr ${n.ok ? "muted" : "bad"}">${n.ok ? "" : "Sababi: "}${esc(n.text)}</div>` : ""}
-      <div class="ns">${fmtDTs(n.created)} · ${ago(n.created, now)}</div></div></li>`).join("");
-  $("ntBody").innerHTML = `
-    <div class="card pad"><div class="tmh"><h3>⏳ Navbatda</h3><span class="muted" style="font-size:12px">${NT.pending.length} ta</span></div>
-      ${pend ? `<ul class="nlist">${pend}</ul><p class="tmnote">Ofis kompyuteri yoqilib, internet va terminal ulanishi bilan o'zi yuboriladi — hech narsa bosish shart emas. 14 kun ichida yetib bormasa, bekor bo'ladi va shu yerda yoziladi.</p>`
-        : `<p class="muted" style="margin:0">Navbat bo'sh — hamma Face ID lar terminalga yetib borgan ✓</p>`}</div>
-    <div class="card pad"><div class="tmh"><h3>🔔 Bildirishnomalar</h3><span class="muted" style="font-size:12px">${NT.unread ? NT.unread + " ta yangi" : ""}</span></div>
-      ${nots ? `<ul class="nlist">${nots}</ul>` : `<p class="muted" style="margin:0">Hali bildirishnoma yo'q. Navbatdagi Face ID terminalga yozilganda yoki xato bo'lganda shu yerda chiqadi.</p>`}</div>`;
-  $("ntBody").querySelectorAll("[data-jcancel]").forEach(b => b.onclick = async () => {
-    const p = NT.pending.find(x => x.id === +b.dataset.jcancel);
-    if (!confirm(`${p.name || "ID " + p.emp} — ${KIND(p).toLowerCase()} navbatdan olib tashlansinmi?\n\nTerminalga yuborilmaydi.`)) return;
-    b.disabled = true;
-    try{ await post("/api/jobs/cancel", {id: p.id}); }catch(e){ alert(e.message); }
-    loadNotif(); pollState(); if (ST) loadStaff();
-  });
-}
-
 /* ---------- terminal holati: tanilmagan yuzlar, nosozliklar, soat, eshik */
 let TM = null, tmDays = 30, tmMore = 40, tmLog = 25, tmMsg = {};
 const tmSay = (k, h) => { tmMsg[k] = {h, at: Date.now()}; const el = $(k); if (el) el.innerHTML = h; };
@@ -661,11 +391,6 @@ const DOOR_ASK = {open:"Eshik bir martaga ochilsin (bir necha soniyadan keyin o'
   close:"Eshik yopilib, oddiy holatga qaytsinmi?",
   alwaysOpen:"Eshik DOIM OCHIQ holatga o'tsinmi? Uni qaytarmaguningizcha hamma kira oladi.",
   alwaysClose:"Eshik DOIM YOPIQ holatga o'tsinmi? Uni qaytarmaguningizcha hech kim (Face ID bilan ham) kira olmaydi."};
-function showTerm(){
-  view = "term"; $("viewSettings").hidden = true; $("viewExp").hidden = true; $("viewTerm").hidden = false; $("viewNotif").hidden = true; $("searchChip").hidden = true;
-  $("pageTitle").textContent = "Terminal holati"; bolim("term");
-  tmMore = 40; loadTerm();
-}
 function tmTerms(){
   const ts = (S ? S.terminals : []).filter(t => t.active), el = $("tmSel"), v = el.value;
   const opts = ts.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("");
@@ -675,7 +400,7 @@ function tmTerms(){
 }
 async function loadTerm(){
   const id = tmTerms();
-  if (!id){ $("tmBody").innerHTML = `<div class="card pad muted">Hali terminal qo'shilmagan — Sozlamalar → Terminallar bo'limida qo'shing.</div>`; return; }
+  if (!id){ $("tmBody").innerHTML = `<div class="card pad muted">Hali terminal qo'shilmagan. «Terminallar» bo'limida qo'shing.</div>`; return; }
   try{ TM = await j(`/api/term/overview?terminal=${id}&days=${tmDays}`); $("tmErr").hidden = true; renderTerm(); }
   catch(e){ if (e.message !== "auth"){ $("tmErr").textContent = "Ma'lumot olinmadi: " + e.message; $("tmErr").hidden = false; } }
 }
@@ -903,7 +628,7 @@ $("sdForm").onsubmit = async ev => {
   const username = $("sdUser").value.trim(), password = $("sdPass").value, host = $("sdHost").value.trim();
   if (!username) return showErr("sdErr", "Loginni kiriting");
   const b = $("sdBtn"), txt = b.textContent; b.disabled = true; b.textContent = "Tekshirilmoqda…";
-  try{ const d = await post("/api/salesdoc/save", {host, username, password}); $("sdPass").value = ""; paintSd(d); showOk("sdOk", "✓ SalesDoc ulandi — Rasxodlar bo'limini oching"); ED = null; }
+  try{ const d = await post("/api/salesdoc/save", {host, username, password}); $("sdPass").value = ""; paintSd(d); showOk("sdOk", "✓ SalesDoc ulandi"); }
   catch(e){ showErr("sdErr", e.message); b.textContent = txt; }
   finally{ b.disabled = false; }
 };
@@ -995,20 +720,15 @@ $("genForm").onsubmit = async ev => {
 };
 
 /* ---------- ishga tushirish */
-function holatKeldi(s){
-  const u = s.unlinked; $("stUnl").hidden = !u; $("stUnl").textContent = u;
-  if (view === "notif" && !document.hidden && `${s.jobs_pending || 0}|${s.notice_max || 0}` !== $("ntBody").dataset.sig) loadNotif();
-}
+function holatKeldi(s){ const u = s.unlinked; $("stUnl").hidden = !u; $("stUnl").textContent = u; }
 async function boshla(){
   await pollState();
   manzilOch();
-  const stat = () => { if (pollOk("state", ["settings", "term"].includes(view) ? 5000 : 30000)) pollState(); };
+  const stat = () => { if (pollOk("state", 5000)) pollState(); };
   document.onvisibilitychange = () => { if (!document.hidden && me) stat(); };
-  timers.push(setInterval(stat, 5000), setInterval(() => { if (view === "term" && !document.hidden) loadTerm(); }, 30000), setInterval(expYana, 120000));
+  timers.push(setInterval(stat, 5000), setInterval(() => { if (curTab === "holat" && !document.hidden) loadTerm(); }, 30000));
 }
 sahifaOch({
-  nav: "", sarlavha: "Boshqaruv", boshla, holat: holatKeldi,
-  qidir: () => { if (view === "exp") renderExp(); },
-  qidiruvMatni: () => view === "exp" ? "Fond, statya, izoh yoki muallif..." : "Qidirish...",
-  xabarBosildi: () => { if (view !== "notif") showNotif(); },
+  nav: "settings", sarlavha: "Sozlamalar", boshla, holat: holatKeldi,
+  navbatOzgardi: () => { pollState(); if (ST) loadStaff(); },
 });

@@ -380,5 +380,4 @@ sahifaOch({
   nav: "davomat", sarlavha: "Davomat", boshla, holat: holatKeldi,
   qidir: chiz,
   qidiruvMatni: () => "Xodim, tabel raqami yoki bo'lim...",
-  xabarBosildi: () => { location.href = "/bildirishnomalar"; },
 });

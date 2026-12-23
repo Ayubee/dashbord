@@ -34,6 +34,8 @@ def get(h, p, qs, user):
                                                                  "office")}
                                              for t in terminals_info()],
                                "unlinked": unlinked_count(make_ctx()), **notices_brief()})
+    if p == "/api/notices/brief":
+        return h.send(200, notices_brief())
     if p == "/api/notices":
         return h.send(200, notices_info())
     m = re.fullmatch(r"/jobphoto/(\d+)", p)

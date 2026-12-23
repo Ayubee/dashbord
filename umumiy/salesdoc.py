@@ -6,8 +6,8 @@ import threading
 from umumiy.asos import CFG
 
 
-# ----------------------------------------------------------------- SalesDoc rasxodlari (faqat o'qish)
-# SalesDoc'da API yo'q: dashboard foydalanuvchi logini bilan kirib, "Расходы" sahifasidagi jadvalni o'qiydi.
+# ----------------------------------------------------------------- SalesDoc (faqat o'qish)
+# SalesDoc'da API yo'q: dashboard foydalanuvchi logini bilan kirib, sahifadagi ma'lumotni o'qiydi.
 # Hech qanday forma yuborilmaydi (kirishdan tashqari) — SalesDoc'dagi ma'lumot o'zgarmaydi.
 SD_LOCK = threading.Lock()
 SD_SESS = {"cookies": {}, "user": None, "host": None}

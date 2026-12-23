@@ -9,11 +9,7 @@ Qo'shimcha:        --no-browser   --port=8090
 
 Faqat Python standart kutubxonasi ishlatiladi — hech narsa o'rnatish shart emas.
 """
-import base64
-import calendar
 import hashlib
-import html
-import html.parser
 import io
 import json
 import os
@@ -25,13 +21,11 @@ import tempfile
 import threading
 import time
 import webbrowser
-from datetime import date, datetime, timedelta
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from davomat import marshrut as davomat_marshrut
-from davomat.hisobot import month_summary
 from davomat.hodisalar import terminals
 from davomat.oyliklar import OyWorker
 from davomat.terminal import (
@@ -40,216 +34,22 @@ from davomat.terminal import (
 )
 from qarzdorlik import marshrut as qarzdorlik_marshrut
 from qarzdorlik.ishchi import SdDebtWorker
-from qarzdorlik.manba import dq_info, PAY_KUN
+from qarzdorlik.manba import PAY_KUN, SD_PAY_PATH
 from umumiy.asos import (
     CFG, CLOUD, CONFIG_PATH, DATA, db, DEFAULTS, DEMO, FACES, fmt_time, LOGIN_LOCK, now_local, PHOTOS, POLLERS,
-    sana_ok, save_config, sozlama_yukla, TERM_LOCK, WEB,
+    save_config, sozlama_yukla, TERM_LOCK, WEB,
 )
-from umumiy.excel import xlsx_read
 from umumiy.kirish import (
     add_account, boshqa_sessiyalar, check_pw, FAILS, hash_pw, is_admin, ruxsat, session_cookie, SESSION_DAYS,
     TOPILMADI, validate_new,
 )
 from umumiy.salesdoc import (
-    _sd_date, _sd_http, _sd_is_login, _sd_num, SalesDocError, sd_cfg, SD_LOCK, sd_login, SD_SESS,
+    _sd_http, SalesDocError, sd_cfg, SD_LOCK, sd_login, SD_SESS,
 )
 from umumiy.telegram import TgError
 
 
-# ----------------------------------------------------------------- SalesDoc rasxodlari (faqat o'qish)
-EXP_KUN = {}            # {kun: SalesDoc'dan oxirgi olingan vaqti} — rasxodlarning o'zi bazada (expenses)
-EXP_BG = {"busy": False, "at": 0, "error": ""}
-EXP_BG_LOCK = threading.Lock()
-EXP_YANGI, EXP_ESKI = 300, 6 * 3600       # oxirgi 8 kun 5 daqiqada, undan oldingilari 6 soatda bir yangilanadi
-
-
-class _SdTables(html.parser.HTMLParser):
-    """Sahifadagi hamma jadvallarni (sarlavha + qatorlar matni) yig'adi."""
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.tables, self.stack = [], []
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "table":
-            self.stack.append({"head": [], "rows": [], "row": None, "cell": None, "in_head": False})
-            return
-        if not self.stack:
-            return
-        t = self.stack[-1]
-        if tag == "thead":
-            t["in_head"] = True
-        elif tag == "tr":
-            t["row"] = {"cells": [], "id": None, "summa": None}
-        elif tag in ("td", "th") and t["row"] is not None:
-            t["cell"] = []
-        elif tag == "input" and t["row"] is not None:
-            a = dict(attrs)
-            if a.get("data-consumption-id"):
-                t["row"]["id"] = a["data-consumption-id"]
-        elif tag == "a" and t["row"] is not None:
-            a = dict(attrs)
-            if "update" in (a.get("class") or "").split() and a.get("summa"):
-                t["row"]["summa"] = a["summa"]  # aniq summa (tiyinlari bilan)
-
-    def handle_endtag(self, tag):
-        if not self.stack:
-            return
-        t = self.stack[-1]
-        if tag == "table":
-            self.tables.append(self.stack.pop())
-        elif tag == "thead":
-            t["in_head"] = False
-        elif tag in ("td", "th") and t["row"] is not None and t["cell"] is not None:
-            t["row"]["cells"].append(" ".join("".join(t["cell"]).split()))
-            t["cell"] = None
-        elif tag == "tr" and t["row"] is not None:
-            if t["in_head"]:
-                t["head"] = t["row"]["cells"]
-            else:
-                t["rows"].append(t["row"])
-            t["row"] = None
-
-    def handle_data(self, data):
-        if self.stack and self.stack[-1]["cell"] is not None:
-            self.stack[-1]["cell"].append(data)
-
-
-def sd_parse(page):
-    p = _SdTables()
-    p.feed(page)
-    cols = {"ИД": "id", "Фонд": "fund", "Статья расхода": "article", "Касса": "cashbox", "Сумма": "amount",
-            "Валюта": "currency", "Дата расхода": "date", "Дата создания": "created", "Кто добавил": "author",
-            "Комментарий": "comment"}
-    for t in p.tables:
-        if not {"Фонд", "Сумма", "Дата расхода"} <= set(t["head"]):
-            continue
-        idx = {cols[h]: i for i, h in enumerate(t["head"]) if h in cols}
-        out = []
-        for r in t["rows"]:
-            c = r["cells"]
-            g = lambda k: c[idx[k]] if k in idx and idx[k] < len(c) else ""
-            rid = r["id"] or g("id")
-            if not (rid and rid.isdigit()):
-                continue
-            out.append({"id": int(rid), "fund": g("fund"), "article": g("article"), "cashbox": g("cashbox"),
-                        "amount": _sd_num(r["summa"] or g("amount")), "currency": g("currency"), "date": _sd_date(g("date")),
-                        "created": _sd_date(g("created")), "author": g("author"), "comment": g("comment")})
-        return out
-    raise SalesDocError("SalesDoc'dagi rasxodlar jadvali topilmadi (sahifa tuzilishi o'zgargan bo'lishi mumkin).")
-
-
-def sd_fetch(d1, d2):
-    c = sd_cfg()
-    if not c["username"]:
-        raise SalesDocError("SalesDoc ulanmagan. Sozlamalar → SalesDoc bo'limida login/parolni kiriting.")
-    path = f"/finans/consumption?dateType=DATE&datestart={d1}&endstart={d2}"
-    with SD_LOCK:
-        if SD_SESS["user"] != c["username"] or SD_SESS["host"] != c["host"]:
-            SD_SESS.update(cookies={}, user=c["username"], host=c["host"])
-        for attempt in range(2):
-            if not SD_SESS["cookies"]:
-                SD_SESS["cookies"] = sd_login(c["host"], c["username"], c["password"])
-            st, loc, ck, page = _sd_http(c["host"], "GET", path, cookies=SD_SESS["cookies"], timeout=90)
-            if st == 200 and not _sd_is_login(page):
-                return sd_parse(page)
-            SD_SESS["cookies"] = {}  # sessiya eskirgan — qayta kiramiz
-        raise SalesDocError(f"SalesDoc rasxodlar sahifasini bermadi (HTTP {st}).")
-
-
-def sd_store(d1, d2, rows):
-    """Davr uchun bazadagi nusxani SalesDoc'dagisi bilan bir xil qiladi (o'chirilganlar ham o'chadi)."""
-    with db.lock:
-        c = db.conn
-        c.execute("DELETE FROM expenses WHERE date BETWEEN ? AND ?", (d1, d2))
-        c.executemany("INSERT OR REPLACE INTO expenses(id, date, fund, article, cashbox, amount, currency, comment, "
-                      "created, author, fetched) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                      [(r["id"], r["date"], r["fund"], r["article"], r["cashbox"], r["amount"], r["currency"],
-                        r["comment"], r["created"], r["author"], time.time()) for r in rows])
-        c.commit()
-
-
-def _kunlar(d1, d2):
-    a, n = date.fromisoformat(d1), (date.fromisoformat(d2) - date.fromisoformat(d1)).days
-    return [(a + timedelta(days=i)).isoformat() for i in range(n + 1)]
-
-
-def exp_yukla(d1, d2):
-    """Davr rasxodlarini SalesDoc'dan olib, bazadagi nusxani yangilaydi."""
-    boshi = time.time()
-    rows = [r for r in sd_fetch(d1, d2) if d1 <= r["date"] <= d2]
-    sd_store(d1, d2, rows)
-    EXP_KUN.update({k: boshi for k in _kunlar(d1, d2)})
-    EXP_BG["error"] = ""
-
-
-def exp_eski(kunlar):
-    """Hali olinmagan yoki yangilash vaqti kelgan kunlar."""
-    chegara, t = (now_local().date() - timedelta(days=7)).isoformat(), time.time()
-    return [k for k in kunlar if t - EXP_KUN.get(k, 0) > (EXP_YANGI if k >= chegara else EXP_ESKI)]
-
-
-def exp_fonda(d1, d2):
-    """Rasxodlarni fonda yangilaydi (bir vaqtda bittasi, xatodan keyin kamida 1 daqiqa kutib)."""
-    with EXP_BG_LOCK:
-        if EXP_BG["busy"] or time.time() - EXP_BG["at"] < 60:
-            return
-        EXP_BG.update(busy=True, at=time.time())
-
-    def run():
-        try:
-            exp_yukla(d1, d2)
-        except Exception as e:
-            EXP_BG["error"] = str(e)
-        finally:
-            EXP_BG["busy"] = False
-    threading.Thread(target=run, daemon=True).start()
-
-
-class RasxodIshchi(threading.Thread):
-    """O'tgan oy boshidan bugungacha bo'lgan rasxodlarni doim tayyor tutadi — sahifa SalesDoc javobini kutmaydi."""
-    daemon = True
-
-    def run(self):
-        time.sleep(5)
-        while True:
-            try:
-                if sd_public()["connected"]:
-                    bugun = now_local().date()
-                    eski = exp_eski(_kunlar((bugun.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat(), bugun.isoformat()))
-                    if eski:
-                        exp_fonda(eski[0], eski[-1])
-            except Exception as e:
-                print(f"[rasxodlar] {e}", flush=True)
-            time.sleep(60)
-
-
-def expenses_report(d1, d2, fresh=False):
-    """Davr rasxodlari. Bazada bor bo'lsa — darhol o'sha (eskirgan bo'lsa yangisi fonda olinadi, `refreshing`);
-    hali olinmagan kunlar yoki «Yangilash» bosilganda — SalesDoc javobi kutiladi."""
-    kunlar, err = _kunlar(d1, d2), None
-    yoq = [k for k in kunlar if k not in EXP_KUN]
-    if fresh or yoq:
-        try:
-            exp_yukla(*((d1, d2) if fresh else (yoq[0], yoq[-1])))
-        except SalesDocError as e:
-            err = str(e)
-    else:
-        eski = exp_eski(kunlar)
-        if eski:
-            err = EXP_BG["error"] or None
-            exp_fonda(eski[0], eski[-1])
-    rows = db.q("SELECT id, date, fund, article, cashbox, amount, currency, comment, created, author "
-                "FROM expenses WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC", (d1, d2))
-    at = EXP_KUN.get(min(d2, max(d1, now_local().date().isoformat())))
-    if at is None:
-        at = db.q("SELECT MAX(fetched) AS f FROM expenses WHERE date BETWEEN ? AND ?", (d1, d2))[0]["f"]
-    if err and rows:
-        err += " Oxirgi saqlangan ma'lumot ko'rsatilmoqda."
-    return {"connected": True, "from": d1, "to": d2, "rows": rows, "error": err, "refreshing": EXP_BG["busy"],
-            "fetched": fmt_time(datetime.fromtimestamp(at)) if at else None}
-
-
+# ----------------------------------------------------------------- SalesDoc ulanishi (Qarzdorlik uchun, faqat o'qish)
 def sd_public():
     c = sd_cfg()
     return {"connected": bool(c["username"] and c["password"]), "host": c["host"], "username": c["username"],
@@ -261,7 +61,6 @@ def sd_save(b):
         CFG["salesdoc"] = {}
         save_config(CFG)
         SD_SESS.update(cookies={}, user=None, host=None)
-        EXP_KUN.clear()
         PAY_KUN.clear()
         return 200, {"ok": True, **sd_public()}
     host = str(b.get("host") or "rafiq.salesdoc.io").strip().lower()
@@ -280,215 +79,21 @@ def sd_save(b):
     if len(pw) > 256:
         return 400, {"error": "Parol juda uzun"}
     cookies = sd_login(host, user, pw)
-    st, _, _, page = _sd_http(host, "GET", "/finans/consumption?dateType=DATE", cookies=cookies, timeout=90)
-    if st != 200 or _sd_is_login(page):
-        raise SalesDocError("SalesDoc'ga kirildi, lekin rasxodlar sahifasi ochilmadi — bu foydalanuvchida "
-                            "«Расходы» bo'limiga ruxsat bormi?")
-    sd_parse(page)
+    bugun = now_local().strftime("%Y-%m-%d")
+    st, _, _, page = _sd_http(host, "GET", SD_PAY_PATH.format(d1=bugun, d2=bugun), cookies=cookies, timeout=90, xhr=True)
+    try:
+        ochildi = st == 200 and isinstance(json.loads(page), dict)
+    except ValueError:
+        ochildi = False
+    if not ochildi:
+        raise SalesDocError("SalesDoc'ga kirildi, lekin mijozlar to'lovlari ochilmadi — bu foydalanuvchida "
+                            "«Оплаты клиентов» bo'limiga ruxsat bormi?")
     CFG["salesdoc"] = {"host": host, "username": user, "password": pw, "connected_at": fmt_time(now_local())}
     save_config(CFG)
     with SD_LOCK:
         SD_SESS.update(cookies=cookies, user=user, host=host)
-    EXP_KUN.clear()
     PAY_KUN.clear()
     return 200, {"ok": True, **sd_public()}
-
-
-# ----------------------------------------------------------------- Hodimlar oyligi
-# Xodim oylik/avans so'rab kelganda: hozir qancha berish mumkin. Oylik va qarz — Excel'dan (yoki dashboard'da qo'lda),
-# ishlagan kun — Face ID davomatidan, olgan avansi — SalesDoc «Расходы»dagi ish haqi / avans / oylik xarajatlaridan
-# (xodim ismi izohda yoki moddada). Berish mumkin = oylik ÷ kunlar × ishlagan kun − olgan avans − qarz.
-# Excel qayta yuklanganda dashboard'da qo'lda o'zgartirilgan oylik/qarz o'chmaydi (Excel'da o'sha qiymat o'zgarmagan bo'lsa).
-STAFF_FUND_RE = re.compile(r"oyli[kgq]|xodim|hodim|zarplat|ish\s*haq|avans", re.I)     # ish haqi / avans rasxodlari
-HD_DAYS = 30            # oylik necha kunga beriladi (Excel'dagi «Oylik necha kunga beriladi» bilan almashadi)
-HD_COLS = {"fio": ("f.i", "f.i.o", "fio", "фио", "familiya ism", "xodim", "hodim", "ф.и.о", "ф.и", "сотрудник"),
-           "fam": ("familiya", "фамилия"), "ism": ("ism", "имя"),
-           "lavozim": ("lavozim", "должность"),
-           "oylik": ("oylik", "oylik (so'm)", "haqi", "ish haqi", "oklad", "оклад", "зарплата", "ойлик"),
-           "qarz": ("qarz", "qarzi", "qarz (so'm)", "долг", "карз", "қарз"),
-           "tel": ("telefon", "телефон", "tel")}
-
-
-STAFF_TITLES = {"apa", "opa", "aka", "amaki", "xola", "hola", "ota", "ona", "ustoz", "brat", "uka"}
-
-
-def _nm_key(s):
-    """Ismni solishtirish uchun: kichik harf, x/h va q/k farqisiz, faqat harflar."""
-    s = (s or "").lower().replace("ʼ", "").replace("’", "").replace("'", "").replace("`", "")
-    s = s.replace("x", "h").replace("q", "k").replace("yu", "u").replace("ya", "a")
-    return re.sub(r"[^a-zа-я]", "", s)
-
-
-def _hd_tokens(s):
-    return {t for t in (_nm_key(w) for w in re.split(r"[\s,.;/()-]+", s or "")) if len(t) >= 3}
-
-
-def _hd_same(a, b):
-    """Ikki ism bitta odammi: qisqarog'idagi hamma so'zlar (kamida 2 ta, yoki ism bitta so'z bo'lsa — o'sha) ikkinchisida bor."""
-    ta, tb = _hd_tokens(a), _hd_tokens(b)
-    if not ta or not tb:
-        return False
-    x, y = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
-    return x <= y and (len(x) >= 2 or len(y) == 1)
-
-
-def _hd_num(v):
-    try:
-        return round(abs(float(str(v).replace(" ", "").replace("\xa0", "").replace(",", "."))), 2)
-    except ValueError:
-        return None
-
-
-def hd_parse_excel(raw):
-    """Excel'dan xodimlar: F.I (yoki Familiya + Ism), lavozim, oylik, qarz, telefon. Bir yoki bir necha varaqdan."""
-    sheets = xlsx_read(raw)
-    out, days, used = {}, None, []
-    for nm, rows in sheets.items():
-        for r in rows[:6]:
-            for c, v in r.items():
-                if re.search(r"necha kunga", v or "", re.I):
-                    for v2 in r.values():
-                        n = _hd_num(v2)
-                        if n and 20 <= n <= 31:
-                            days = int(n)
-        for i, r in enumerate(rows[:12]):
-            low = {c: " ".join((v or "").lower().split()) for c, v in r.items()}
-            m = {f: next((c for c, v in low.items() if v in keys), None) for f, keys in HD_COLS.items()}
-            if not ((m["fio"] or (m["fam"] and m["ism"])) and (m["oylik"] or m["qarz"])):
-                continue
-            used.append(nm)
-            for r2 in rows[i + 1:]:
-                g = lambda f: (r2.get(m[f], "") if m[f] else "").strip()
-                fio = g("fio") or " ".join(x for x in (g("fam"), g("ism")) if x)
-                fio = " ".join(fio.split())
-                if not fio or not _hd_tokens(fio):
-                    continue
-                k = _nm_key(fio)
-                x = out.setdefault(k, {"fio": fio, "lavozim": "", "oylik": None, "qarz": None, "tel": ""})
-                x["lavozim"] = x["lavozim"] or g("lavozim")
-                x["tel"] = x["tel"] or g("tel")
-                for f in ("oylik", "qarz"):
-                    v = _hd_num(g(f)) if g(f) else None
-                    if v is not None:
-                        x[f] = v
-            break
-    if not out:
-        raise ValueError("Excel'da «F.I» (yoki «Familiya» va «Ism») hamda «Oylik» yoki «Qarz» ustunlari bor varaq topilmadi")
-    return out, days, used
-
-
-def hd_import(raw, by):
-    rows, days, used = hd_parse_excel(raw)
-    old = {r["key"]: r for r in db.q("SELECT * FROM hd_staff")}
-    now, ch = fmt_time(now_local()), {"new": 0, "oylik": 0, "qarz": 0, "kept": 0}
-    with db.lock:
-        c = db.conn
-        for k, x in rows.items():
-            o = old.get(k)
-            if not o:
-                ch["new"] += 1
-                c.execute("INSERT INTO hd_staff(key, fio, lavozim, oylik, qarz, tel, xl_oylik, xl_qarz, updated, by) "
-                          "VALUES(?,?,?,?,?,?,?,?,?,?)", (k, x["fio"], x["lavozim"], x["oylik"] or 0, x["qarz"] or 0, x["tel"],
-                                                          x["oylik"], x["qarz"], now, by))
-                continue
-            new = {}
-            for f in ("oylik", "qarz"):
-                v, cur, prev = x[f], o[f] or 0, o["xl_" + f]
-                if v is None or abs(v - cur) < 0.005:
-                    new[f] = cur
-                elif prev is None or abs(v - (prev or 0)) > 0.005 or abs(cur - (prev or 0)) < 0.005:
-                    new[f] = v                    # Excel'da o'zgargan (yoki dashboard'da o'zgartirilmagan) — Excel'niki
-                    ch[f] += 1
-                else:
-                    new[f] = cur                  # dashboard'da qo'lda o'zgartirilgan, Excel'da esa o'zgarmagan — qoladi
-                    ch["kept"] += 1
-            c.execute("UPDATE hd_staff SET fio=?, lavozim=?, oylik=?, qarz=?, tel=?, xl_oylik=?, xl_qarz=?, updated=?, by=? WHERE key=?",
-                      (x["fio"], x["lavozim"] or o["lavozim"] or "", new["oylik"], new["qarz"], x["tel"] or o["tel"] or "",
-                       x["oylik"] if x["oylik"] is not None else o["xl_oylik"], x["qarz"] if x["qarz"] is not None else o["xl_qarz"],
-                       now, by, k))
-        if days:
-            c.execute("INSERT OR REPLACE INTO dq_info(k, v) VALUES('hd_days', ?)", (str(days),))
-        c.commit()
-    return {"ok": True, "rows": len(rows), "sheets": used, "days": days or hd_days(), "changes": ch}
-
-
-def hd_days():
-    try:
-        return int(dq_info().get("hd_days") or HD_DAYS)
-    except ValueError:
-        return HD_DAYS
-
-
-def hd_save(b, by):
-    k = str(b.get("key") or "")
-    if b.get("delete"):
-        db.x("DELETE FROM hd_staff WHERE key=?", (k,))
-        return 200, {"ok": True}
-    fio = " ".join(str(b.get("fio") or "").split())[:120]
-    if not k:
-        if not _hd_tokens(fio):
-            return 400, {"error": "Xodimning familiya va ismini yozing"}
-        k = _nm_key(fio)
-    vals = {}
-    for f in ("oylik", "qarz"):
-        v = _hd_num(b.get(f)) if str(b.get(f) or "").strip() else 0.0
-        if v is None:
-            return 400, {"error": "Summa noto'g'ri"}
-        vals[f] = v
-    o = db.q("SELECT * FROM hd_staff WHERE key=?", (k,))
-    now = fmt_time(now_local())
-    if o:
-        db.x("UPDATE hd_staff SET oylik=?, qarz=?, lavozim=?, updated=?, by=? WHERE key=?",
-             (vals["oylik"], vals["qarz"], str(b.get("lavozim") or o[0]["lavozim"] or "")[:80], now, by, k))
-    else:
-        db.x("INSERT INTO hd_staff(key, fio, lavozim, oylik, qarz, tel, updated, by) VALUES(?,?,?,?,?,?,?,?)",
-             (k, fio, str(b.get("lavozim") or "")[:80], vals["oylik"], vals["qarz"], "", now, by))
-    return 200, {"ok": True}
-
-
-def hd_report(m):
-    """Oy bo'yicha: har xodim — oylik, ishlagan kun, hisoblangan, olgan avans, qarz, berish mumkin."""
-    if not re.fullmatch(r"\d{4}-\d{2}", m or ""):
-        m = now_local().strftime("%Y-%m")
-    y, mo = map(int, m.split("-"))
-    d1, d2 = f"{m}-01", f"{m}-{calendar.monthrange(y, mo)[1]:02d}"
-    days = hd_days()
-    staff = db.q("SELECT * FROM hd_staff ORDER BY fio")
-    att = month_summary(m)["rows"]
-    exp_err = None
-    if sd_cfg()["username"]:
-        try:
-            ex = expenses_report(d1, min(d2, now_local().strftime("%Y-%m-%d")))
-            exp_rows, exp_err = ex["rows"], ex.get("error")
-        except Exception as e:      # SalesDoc javob bermasa ham panel ochilsin
-            exp_rows, exp_err = [], str(e)
-    else:
-        exp_rows = []
-    exp_rows = db.q("SELECT id, date, fund, article, amount, currency, comment FROM expenses WHERE date BETWEEN ? AND ? "
-                    "ORDER BY date, id", (d1, d2)) if not exp_rows else exp_rows
-    staff_exp = [e for e in exp_rows if STAFF_FUND_RE.search(f"{e.get('fund') or ''} {e.get('article') or ''}")
-                 and (e.get("currency") or "").lower() not in ("usd", "доллар", "$")]
-    used, out = set(), []
-    for st in staff:
-        a = next((r for r in att if _hd_same(st["fio"], r["name"] or "")), None)
-        mine = [e for e in staff_exp if _hd_same(st["fio"], f"{e.get('comment') or ''} {e.get('article') or ''}")
-                or any(_hd_same(st["fio"], x) for x in re.split(r"[;,\n]", e.get("comment") or "") if x.strip())]
-        used |= {e["id"] for e in mine}
-        wd = a["total_days"] if a else 0
-        calc = round((st["oylik"] or 0) / days * wd, 2)
-        avans = round(sum(float(e["amount"] or 0) for e in mine), 2)
-        qarz = round(st["qarz"] or 0, 2)
-        out.append({"key": st["key"], "fio": st["fio"], "lavozim": st["lavozim"] or "", "tel": st["tel"] or "",
-                    "oylik": st["oylik"] or 0, "days_worked": wd, "att_name": a["name"] if a else "", "absent": a is None,
-                    "calc": calc, "avans": avans, "qarz": qarz, "berish": round(max(calc - avans - qarz, 0), 2),
-                    "qarz_qoladi": round(max(qarz - max(calc - avans, 0), 0), 2),
-                    "avans_list": [{"date": e["date"], "amount": e["amount"], "article": e.get("article") or "",
-                                    "comment": e.get("comment") or ""} for e in mine]})
-    unmatched = [{"date": e["date"], "amount": e["amount"], "article": e.get("article") or "", "comment": e.get("comment") or ""}
-                 for e in staff_exp if e["id"] not in used]
-    tot = {f: round(sum(r[f] for r in out), 2) for f in ("oylik", "calc", "avans", "qarz", "berish")}
-    return {"month": m, "days": days, "rows": out, "total": tot, "unmatched": unmatched, "exp_error": exp_err,
-            "sd": bool(sd_cfg()["username"]), "today": now_local().strftime("%Y-%m-%d")}
 
 
 # ----------------------------------------------------------------- zaxira (boshqa kompyuter/serverga ko'chirish)
@@ -572,7 +177,6 @@ def restore_backup(raw):
         sozlama_yukla()
         db.ochish(os.path.join(DATA, "attendance.db"))
         SD_SESS.update(cookies={}, user=None, host=None)
-        EXP_KUN.clear()
         PAY_KUN.clear()
         for t in terminals(with_password=True):
             start_poller(t)
@@ -582,7 +186,10 @@ def restore_backup(raw):
 # ----------------------------------------------------------------- http
 # Har bo'lim — alohida sahifa va manzil. Davomat va Qarzdorlik bir-biriga bog'liq emas.
 SAHIFALAR = {"/davomat": "davomat/index.html", "/qarzdorlik": "qarzdorlik/index.html",
-             **{k: "index.html" for k in ("/rasxodlar", "/oylik", "/terminal", "/bildirishnomalar", "/sozlamalar")}}
+             "/sozlamalar": "index.html"}
+# olib tashlangan yoki ko'chirilgan bo'limlar — eski xatcho'plar ham ochilsin
+KOCHGAN = {**{k: "/davomat" for k in ("/", "/index.html", "/savdo", "/rasxodlar", "/oylik", "/bildirishnomalar")},
+           "/terminal": "/sozlamalar#holat"}
 WEB_FAYL = re.compile(r"/(?:(?:umumiy|davomat|qarzdorlik)/)?[a-z_]+\.(?:js|css)")
 WEB_TUR = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8"}
 
@@ -642,10 +249,9 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in parse_qs(u.query).items()}
         tid = int(qs["terminal"]) if qs.get("terminal", "").isdigit() else None
         try:
-            if p in ("/", "/index.html"):
-                return self.send(302, b"", "text/plain", {"Location": "/davomat"})
-            if p.rstrip("/") == "/savdo":           # olib tashlangan bo'lim — eski xatcho'plar ochilsin
-                return self.send(302, b"", "text/plain", {"Location": "/davomat"})
+            yangi = KOCHGAN.get(p.rstrip("/") or "/")
+            if yangi:
+                return self.send(302, b"", "text/plain", {"Location": yangi})
             if p.rstrip("/") in SAHIFALAR or WEB_FAYL.fullmatch(p):
                 return self.web_fayl(SAHIFALAR.get(p.rstrip("/")) or p[1:])
             user = self.session_user()
@@ -668,23 +274,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, {"error": "Savdo (BILLZ) bo'limi olib tashlangan"})
             if p == "/api/salesdoc":
                 return self.send(200, sd_public())
-            if p == "/api/hd":
-                if not is_admin(user):
-                    return self.send(403, {"error": "Hodimlar oyligini faqat admin ko'radi"})
-                return self.send(200, hd_report(qs.get("m") or ""))
             r = qarzdorlik_marshrut.get(self, p, qs, user)
             if r is not TOPILMADI:
                 return r
-            if p == "/api/expenses":
-                if not sd_public()["connected"]:
-                    return self.send(200, {"connected": False})
-                d1 = qs.get("from") or today
-                d2 = qs.get("to") or d1
-                if not (sana_ok(d1) and sana_ok(d2)) or d2 < d1:
-                    return self.send(400, {"error": "Sana noto'g'ri"})
-                if (datetime.strptime(d2, "%Y-%m-%d") - datetime.strptime(d1, "%Y-%m-%d")).days > 400:
-                    return self.send(400, {"error": "Davr juda uzun (ko'pi bilan 1 yil)"})
-                return self.send(200, expenses_report(d1, d2, fresh=qs.get("fresh") == "1"))
             if p == "/api/users":
                 adm = is_admin(user)            # oddiy foydalanuvchi boshqa loginlarni ko'rmaydi
                 return self.send(200, {"users": db.q("SELECT username, created, admin FROM accounts WHERE ? OR username=? "
@@ -796,21 +388,6 @@ class Handler(BaseHTTPRequestHandler):
             r = davomat_marshrut.post(self, p, body, me)
             if r is not TOPILMADI:
                 return r
-            if p in ("/api/hd/import", "/api/hd/save"):
-                if not is_admin(me):
-                    return self.send(403, {"error": "Hodimlar oyligini faqat admin o'zgartiradi"})
-                if p == "/api/hd/save":
-                    return self.send(*hd_save(body, me))
-                try:
-                    raw = base64.b64decode(str(body.get("file") or ""), validate=False)
-                except Exception:
-                    return self.send(400, {"error": "Fayl o'qilmadi"})
-                if not raw or len(raw) > 20 * 1024 * 1024:
-                    return self.send(400, {"error": "Excel faylni tanlang (20 MB gacha)"})
-                try:
-                    return self.send(200, hd_import(raw, me))
-                except ValueError as e:
-                    return self.send(400, {"error": str(e)})
             r = qarzdorlik_marshrut.post(self, p, body, me)
             if r is not TOPILMADI:
                 return r
@@ -877,7 +454,6 @@ def main():
     Forwarder().start()
     CloudSync().start()
     OyWorker().start()
-    RasxodIshchi().start()
     SdDebtWorker().start()   # SalesDoc qarzlari: kunlik nusxa va Telegram hisoboti
     if not CLOUD and not DEMO:
         LocalJobs().start()   # terminal ulanmaganda navbatga tushgan Face ID larni keyin yozadi

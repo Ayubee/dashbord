@@ -1,5 +1,5 @@
 /* Umumiy qism: formatlash, API, kirish, menyu, qidiruv qatori, modal, xabar.
-   Har sahifa (davomat, qarzdorlik, boshqa bo'limlar) alohida ochiladi va o'z holatini o'zi saqlaydi.
+   Har sahifa (davomat, qarzdorlik, sozlamalar) alohida ochiladi va o'z holatini o'zi saqlaydi.
    Sahifa skripti oxirida sahifaOch({...}) chaqiradi. */
 let SAHIFA = {nav: "", sarlavha: "Davomat"}, today = null;
 const $ = id => document.getElementById(id);
@@ -27,6 +27,8 @@ const tpill = n => n ? `<span class="pill p-term">${esc(n)}</span>` : "";
 function showErr(id, msg){ const e = $(id); e.textContent = msg; e.style.display = msg ? "block" : "none"; }
 function showOk(id, msg){ const e = $(id); e.textContent = msg; e.style.display = "block"; setTimeout(() => e.style.display = "none", 3500); }
 const uzDate = d => { const x = new Date(d + "T12:00:00"); return `${DAYS[x.getDay()]}, ${x.getDate()}-${MONTHS[x.getMonth()]} ${x.getFullYear()}`; };
+// yuqoridagi sana tugmasi: telefonda hafta kuni ko'rinmaydi (qidiruv va qo'ng'iroqcha bilan bir qatorga sig'sin)
+const sanaHtml = d => uzDate(d).replace(/^(\S+ )/, '<span class="hk">$1</span>');
 const addDays = (d, n) => { const x = new Date(d + "T12:00:00"); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}-${String(x.getDate()).padStart(2,"0")}`; };
 const addMonths = (m, n) => { let [y, mo] = m.split("-").map(Number); mo += n; while (mo > 12){ mo -= 12; y++; } while (mo < 1){ mo += 12; y--; } return `${y}-${String(mo).padStart(2,"0")}`; };
 
@@ -34,14 +36,12 @@ const addMonths = (m, n) => { let [y, mo] = m.split("-").map(Number); mo += n; w
 const sum = n => Math.round(n || 0).toLocaleString("ru-RU").replace(/[ ,]/g, " ");
 const short = n => { n = n || 0; const a = Math.abs(n);
   return a >= 1e9 ? (n/1e9).toFixed(2).replace(/\.?0+$/, "") + " mlrd" : a >= 1e6 ? (n/1e6).toFixed(1).replace(/\.0$/, "") + " mln" : sum(n); };
-const qty = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU").replace(/[  ]/g, " ");
 const usd = n => (Math.round((n || 0) * 100) / 100).toLocaleString("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2}).replace(/[  ]/g, " ");
 const mny = (n, c) => c === "usd" ? usd(n) + " $" : sum(n) + " so'm";
 const ddmm = d => d ? d.slice(8,10) + "." + d.slice(5,7) + "." + d.slice(0,4) : "";
 const iso = x => `${x.getFullYear()}-${String(x.getMonth()+1).padStart(2,"0")}-${String(x.getDate()).padStart(2,"0")}`;
 const localToday = () => iso(new Date());          // telefon/kompyuterning mahalliy sanasi (UTC emas)
 const qm = (...v) => { const q = $("q").value.trim().toLowerCase(); return !q || v.some(x => String(x || "").toLowerCase().includes(q)); };
-const hlist = (rows, total) => `<ul class="hl">${rows.map(r => `<li><span title="${esc(r.name)}">${esc(r.name)}</span><b>${short(r.total)}</b><div class="tr"><i style="width:${total ? Math.max(1, r.total / total * 100) : 0}%"></i></div></li>`).join("") || '<li class="muted">—</li>'}</ul>`;
 function fillSel(id, first, vals){
   const el = $(id), v = el.value;
   const html = `<option value="">${first}</option>` + vals.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
@@ -79,10 +79,6 @@ document.querySelector("nav.side").innerHTML = `
   <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></div>
   <a href="/davomat" class="nav" data-nav="davomat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 16v-4M12 16V8M16 16v-6"/></svg><span class="tip">Davomat</span></a>
   <a href="/qarzdorlik" class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></a>
-  <a href="/oylik" class="nav" data-nav="hd" id="navHd" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.7-3 2.9-4.8 5.5-4.8s4.8 1.8 5.5 4.8"/><rect x="14.5" y="9.5" width="7" height="6" rx="1.5"/><path d="M18 11.3v2.4"/></svg><span class="tip">Hodimlar oyligi</span></a>
-  <a href="/rasxodlar" class="nav" data-nav="exp"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4"/><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M16 13.5h.01"/><path d="M4 9.5h16"/></svg><span class="tip">Rasxodlar (SalesDoc)</span></a>
-  <a href="/terminal" class="nav" data-nav="term"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.6"/><path d="M8.5 15.5c.9-1.3 2.1-2 3.5-2s2.6.7 3.5 2"/><path d="M10.5 18.5h3"/></svg><i class="badge-n" id="navTerm" hidden></i><span class="tip">Terminal holati</span></a>
-  <a href="/bildirishnomalar" class="nav" data-nav="notif"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><i class="badge-n" id="navNotif" hidden></i><span class="tip">Bildirishnomalar</span></a>
   <a href="/sozlamalar" class="nav" data-nav="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><i class="badge-n" id="navUnl" hidden></i><span class="tip">Sozlamalar</span></a>
   <span class="sp"></span>
   <button class="nav" id="navTheme"><svg id="icSun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="icMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg><span class="tip" id="themeTip">Yorug' rejim</span></button>
@@ -90,7 +86,7 @@ document.querySelector("nav.side").innerHTML = `
 function setNav(n){ $$(".side .nav[data-nav]").forEach(b => b.classList.toggle("active", b.dataset.nav === n)); }
 let isAdmin = false;
 // data-adm — faqat admin ko'radigan tugma va bo'limlar (server ham alohida tekshiradi)
-function paintAdmin(){ $("navHd").hidden = !isAdmin; document.body.classList.toggle("oddiy", !isAdmin); }
+function paintAdmin(){ document.body.classList.toggle("oddiy", !isAdmin); }
 
 /* ---------- kirish */
 let setupMode = false, me = null, timers = [];
@@ -150,7 +146,7 @@ const qPh = () => SAHIFA.qidiruvMatni ? SAHIFA.qidiruvMatni() : "Qidirish...";
 $("q").oninput = () => { if ($("q").value && isAutofilled($("q"))) return dropAutofill(); $("qClr").hidden = !$("q").value; reQ(); };
 $("qClr").onclick = () => { $("q").value = ""; $("qClr").hidden = true; qTyped = false; reQ(); };
 $("qForm").onsubmit = e => { e.preventDefault(); $("q").blur(); };   // Enter / telefondagi "Qidirish" tugmasi sahifani qayta yuklamasin
-// Har bo'lim (davomat, qarzdorlik, rasxodlar) o'z qidiruvi bilan, bo'sh ochiladi:
+// Har bo'lim (davomat, qarzdorlik) o'z qidiruvi bilan, bo'sh ochiladi:
 // bir bo'limda yozilgan so'z boshqasiga o'tib, "hech narsa topilmadi" qilib qo'ymasin.
 function qReset(){ const q = $("q"); q.value = ""; $("qClr").hidden = true; qTyped = false; q.placeholder = qPh(); }
 // qidiruv har doim bo'sh ochiladi: brauzer saqlangan loginni (telefon, ssilka...) yozib qo'ysa — tozalanadi.
@@ -174,13 +170,6 @@ const isAutofilled = el => { for (const s of [":autofill", ":-webkit-autofill"])
 const dropAutofill = () => { const q = $("q"); if (q.value && isAutofilled(q)){ q.value = ""; $("qClr").hidden = true; qTyped = false; reQ(); } };
 $("q").addEventListener("animationstart", e => { if (e.animationName === "qAuto") setTimeout(dropAutofill, 0); });
 $("q").addEventListener("change", dropAutofill);
-function qNote(box){
-  const q = $("q").value.trim(); if (!q) return;
-  const n = document.createElement("div"); n.className = "banner"; n.style.marginBottom = "12px";
-  n.innerHTML = `<span>Qidiruv bo'yicha filtrlangan: «<b>${esc(q)}</b>» — <a class="link">tozalash</a></span>`;
-  n.querySelector("a").onclick = () => $("qClr").onclick();
-  box.prepend(n);
-}
 
 /* ---------- qidiruv qatori pastga surilganda qotib turadi */
 const topBar = document.querySelector(".top");
@@ -216,10 +205,10 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") $$(".modal.o
 /* ---------- xabar */
 let toastT = null;
 function toast(msg, ms){
-  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  const t = $("toast"); t.textContent = msg; t.hidden = false; delete t.dataset.bell;
   clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms || 6000);
 }
-$("toast").onclick = () => { $("toast").hidden = true; if (SAHIFA.xabarBosildi) SAHIFA.xabarBosildi(); };
+$("toast").onclick = () => { $("toast").hidden = true; };
 
 /* ---------- ishga tushirish */
 const holatOl = async () => (await fetch("/api/auth/status", {cache: "no-store"})).json();

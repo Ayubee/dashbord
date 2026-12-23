@@ -1862,7 +1862,7 @@ def notices_info():
     for n in nots:
         n["created"] = fmt_time(datetime.fromtimestamp(n["created"]))
         n["photo"] = bool(n.pop("ph"))
-    return {"pending": pend, "notices": nots,
+    return {"now": fmt_time(now_local()), "pending": pend, "notices": nots,
             "unread": db.q("SELECT COUNT(*) n FROM notices WHERE seen=0")[0]["n"]}
 
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Boshqaruv</title>
+<title>Sozlamalar</title>
 <script src="/umumiy/mavzu.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -32,76 +32,19 @@
 
   <div class="frame glass">
     <div class="top">
-      <h1 id="pageTitle"></h1>
+      <h1 id="pageTitle">Sozlamalar</h1>
       <!-- qidiruv alohida formada: parol maydonlari bilan bir "forma"da bo'lsa, brauzer uni login maydoni deb o'ylab saqlangan loginlarni yozadi -->
-      <form id="qForm" role="search" autocomplete="off" action="#" onsubmit="return false"><label class="chip search" id="searchChip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" name="flt" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-label="Qidirish" placeholder="Qidirish..."><button type="button" class="qclr" id="qClr" title="Qidiruvni tozalash" hidden>×</button></label></form>
+      <form id="qForm" role="search" autocomplete="off" action="#" onsubmit="return false"><label class="chip search" id="searchChip" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" name="flt" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-label="Qidirish" placeholder="Qidirish..."><button type="button" class="qclr" id="qClr" title="Qidiruvni tozalash" hidden>×</button></label></form>
       <span class="chip" id="todayTxt"></span>
       <div class="avatar" id="meAv"></div>
     </div>
 
-    <!-- ===== RASXODLAR (SalesDoc) ===== -->
-    <div id="viewExp" hidden>
-      <div class="banner warn" id="exNot" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
-        <span>SalesDoc hali ulanmagan. <a id="exGo">Sozlamalar → SalesDoc</a> bo'limida SalesDoc login va parolini kiriting.</span></div>
-      <div class="toolbar">
-        <div class="seg" id="exPer"><button data-per="today">Bugun</button><button data-per="yday">Kecha</button><button data-per="week">7 kun</button><button data-per="month" class="on">Shu oy</button><button data-per="pmonth">O'tgan oy</button></div>
-        <input class="dinput" type="date" id="exFrom"><span class="muted">—</span><input class="dinput" type="date" id="exTo">
-        <select class="sel" id="exFund" title="Fond bo'yicha"><option value="">Hamma fondlar</option></select>
-        <select class="sel" id="exArt" title="Statya bo'yicha"><option value="">Hamma statyalar</option></select>
-        <span class="sp"></span>
-        <span class="muted" id="exUpd"></span>
-        <button class="link" id="exRefresh">↻ Yangilash</button>
-      </div>
-      <div class="banner warn" id="exErr" hidden></div>
-      <div id="expBody"></div>
-    </div>
-
-
-    <!-- ===== HODIMLAR OYLIGI (faqat admin) ===== -->
-    <div id="viewHd" hidden>
-      <div class="toolbar">
-        <input type="month" id="hdMonth" class="inp" style="width:auto;padding:8px 12px">
-        <input id="hdQ" class="inp" placeholder="Xodimni qidirish…" style="width:220px;padding:8px 12px" autocomplete="off">
-        <span class="sp"></span>
-        <span class="muted" id="hdInfo" style="font-size:12.5px"></span>
-        <button class="link" id="hdReload" type="button">↻ Yangilash</button>
-        <button class="btn ghost sm" id="hdAdd" type="button">+ Xodim</button>
-        <button class="btn sm" id="hdImp" type="button">Excel'dan yuklash</button>
-        <input type="file" id="hdFile" accept=".xlsx" hidden>
-      </div>
-      <div class="banner warn" id="hdErr" hidden></div>
-      <div id="hdBody"></div>
-    </div>
-
-    <!-- ===== TERMINAL HOLATI ===== -->
-    <div id="viewTerm" hidden>
-      <div class="toolbar">
-        <select class="sel" id="tmSel" title="Terminal"></select>
-        <div class="seg" id="tmDays"><button data-d="1">Bugun</button><button data-d="7">7 kun</button><button data-d="30" class="on">30 kun</button></div>
-        <span class="sp"></span>
-        <span class="muted" id="tmUpd"></span>
-        <button class="link" id="tmRefresh">↻ Yangilash</button>
-      </div>
-      <div class="banner warn" id="tmErr" hidden></div>
-      <div id="tmBody"></div>
-    </div>
-
-    <!-- ===== BILDIRISHNOMALAR ===== -->
-    <div id="viewNotif" hidden>
-      <div class="toolbar">
-        <span class="muted">Terminalga yetib bormagan Face ID lar navbatda turadi va hammasi joyiga tushgach o'zi yoziladi</span>
-        <span class="sp"></span>
-        <button class="link" id="ntRefresh">↻ Yangilash</button>
-      </div>
-      <div class="banner warn" id="ntErr" hidden></div>
-      <div class="ncol" id="ntBody"></div>
-    </div>
-
     <!-- ===== SOZLAMALAR ===== -->
-    <div id="viewSettings" hidden>
+    <div id="viewSettings">
       <div class="sgrid">
         <div class="card snav">
           <button data-st="terminals" data-adm class="on">📟 Terminallar</button>
+          <button data-st="holat">📡 Terminal holati</button>
           <button data-st="staff">👥 Xodimlar</button>
           <button data-st="match">🔗 Moslash <span class="n" id="stUnl" hidden></span></button>
           <button data-st="telegram" data-adm>✈️ Telegram bot <span class="n" id="stTg" hidden>!</span></button>
@@ -118,6 +61,19 @@
             <div class="phead"><div><h2>Terminallar</h2><p class="desc">Face ID terminallarini qo'shing va nom bering (masalan SKLAD, OFIS). Dashboardda har bir o'tish qaysi terminaldan bo'lgani shu nom bilan chiqadi.</p></div>
               <button class="btn" id="addTerm">+ Terminal qo'shish</button></div>
             <div class="tlist" id="termList"></div>
+          </div>
+          <!-- terminal holati -->
+          <div data-pane="holat" hidden>
+            <h2>Terminal holati</h2><p class="desc">Aloqa, tanilmagan yuzlar, nosozliklar, soat va eshik.</p>
+            <div class="toolbar">
+              <select class="sel" id="tmSel" title="Terminal"></select>
+              <div class="seg" id="tmDays"><button data-d="1">Bugun</button><button data-d="7">7 kun</button><button data-d="30" class="on">30 kun</button></div>
+              <span class="sp"></span>
+              <span class="muted" id="tmUpd"></span>
+              <button class="link" id="tmRefresh">↻ Yangilash</button>
+            </div>
+            <div class="banner warn" id="tmErr" hidden></div>
+            <div id="tmBody"></div>
           </div>
           <!-- xodimlar -->
           <div data-pane="staff" hidden>
@@ -243,13 +199,13 @@
           </div>
           <!-- salesdoc -->
           <div data-pane="salesdoc" hidden>
-            <h2>SalesDoc ulanishi</h2><p class="desc">SalesDoc'dagi <b>Расходы</b> (rasxodlar) — fond, statya, summa va izoh — dashboardning <b>Rasxodlar</b> bo'limida ko'rsatiladi. Dashboard SalesDoc'dan faqat <b>o'qiydi</b>: u yerda hech narsani o'zgartirmaydi va o'chirmaydi.</p>
+            <h2>SalesDoc ulanishi</h2><p class="desc">Qarzdorlik sahifasi mijozlar qarzi va to'lovlarini shu yerdan oladi. Dashboard SalesDoc'dan faqat <b>o'qiydi</b>: u yerda hech narsani o'zgartirmaydi va o'chirmaydi.</p>
             <div id="sdOn" hidden>
               <ul class="ulist"><li><span style="font-size:18px">💸</span><b><span class="ok" style="font-weight:600">✓ SalesDoc ulangan</span> <span class="tp" id="sdInfo"></span></b>
                 <button class="btn danger sm" id="sdOff" type="button">Uzish</button></li></ul>
             </div>
             <form id="sdForm" style="max-width:560px" autocomplete="off">
-              <p class="muted" style="margin:0 0 12px;font-size:13px">SalesDoc saytiga qaysi login va parol bilan kirsangiz, shuni yozing. Rasxodlarni ko'rish ruxsati bo'lgan foydalanuvchi kerak. Parol faqat shu dashboard serverida saqlanadi.</p>
+              <p class="muted" style="margin:0 0 12px;font-size:13px">SalesDoc saytiga qaysi login va parol bilan kirsangiz, shuni yozing. Mijozlar qarzi va to'lovlarini ko'rish ruxsati bo'lgan foydalanuvchi kerak. Parol faqat shu dashboard serverida saqlanadi.</p>
               <label class="field"><span>SalesDoc manzili</span><input id="sdHost" value="rafiq.salesdoc.io" autocapitalize="off" spellcheck="false" placeholder="rafiq.salesdoc.io"></label>
               <div class="row2">
                 <label class="field"><span>Login</span><input id="sdUser" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="SalesDoc logini"></label>
@@ -399,24 +355,8 @@
 </form></div>
 
 
-<div class="modal" id="mHd"><form class="mbox sm" id="hdForm" autocomplete="off">
-  <div class="mhead"><div><h3 id="hdTitle"></h3><div class="muted" id="hdSub" style="font-size:13px"></div></div><button class="x" type="button" data-close>×</button></div>
-  <div id="hdCalc"></div>
-  <label class="field" id="hdFioF"><span>Familiya Ism</span><input id="hdFio" maxlength="120" placeholder="Masalan: Karimov Aziz"></label>
-  <div class="row2">
-    <label class="field"><span>Oylik (so'm)</span><input id="hdOylik" inputmode="decimal"></label>
-    <label class="field"><span>Qarz (so'm)</span><input id="hdQarz" inputmode="decimal"></label>
-  </div>
-  <label class="field"><span>Lavozim</span><input id="hdLav" maxlength="80"></label>
-  <button class="btn full" type="submit" id="hdBtn">Saqlash</button>
-  <button class="btn danger full" type="button" id="hdDel" style="margin-top:8px">Ro'yxatdan o'chirish</button>
-  <div class="ferr" id="hdFErr"></div>
-  <div id="hdAv"></div>
-</form></div>
-
-
-
 <script src="/umumiy/umumiy.js"></script>
+<script src="/umumiy/qongiroq.js"></script>
 <script src="/davomat/holat.js"></script>
 <script src="/boshqa.js"></script>
 </body>

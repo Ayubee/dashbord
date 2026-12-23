@@ -1063,7 +1063,7 @@ $("spForm").onsubmit = async ev => {
 function dateChip(){
   const el = $("todayTxt");
   el.classList.add("pick"); el.classList.toggle("past", !!dqOn);
-  el.textContent = dqOn ? `📅 ${uzDate(dqOn)} holati` : (today ? uzDate(today) : "");
+  el.innerHTML = dqOn ? `<span>📅 ${sanaHtml(dqOn)}<span class="hk"> holati</span></span>` : today ? `<span>${sanaHtml(today)}</span>` : "";
   el.title = "Bosing — qaysi kundagi qarzdorlik va o'sha kuni qancha uchganini ko'rish";
   $("dqOnClr").hidden = !dqOn;
 }
@@ -1081,6 +1081,7 @@ function dqHeadPin(){
 /* ---------- ishga tushirish */
 async function boshla(){
   dateChip(); loadDq();
+  bellSora(); timers.push(setInterval(() => { if (pollOk("bell", 30000)) bellSora(); }, 30000));
   timers.push(setInterval(dqAgain, 300000));      // sahifa ochiq tursa, raqamlar 5 daqiqada o'zi yangilanadi
   // yarim tunda «bugun» yangilansin, sessiya tugasa kirish oynasi chiqsin
   timers.push(setInterval(async () => {
