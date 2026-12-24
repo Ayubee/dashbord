@@ -349,7 +349,8 @@ const DQ_CARDS = [
   ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqExpKind(c); return !!k && (dqCard !== "vd" || !dqVdSub || k === dqVdSub); }],
   // bugun — «Kirim summa», boshqa davr yoki sana tanlansa — «Kirim summa · 7 kunda» kabi
   ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPerD()}`, "green", c => dqKirimOn() ? c.kirim > 0.005 : c.paid > 0.005],
-  ["closed", () => "Qarzini uchirayotganlar", "green", c => c.total > 0.005],
+  // tanlangan davrda (bugun / 7 / 15 kun / 1 oy) qarzini uchirganlar
+  ["closed", () => "Qarzini uchirayotganlar", "green", c => c.paid > 0.005],
   ["tom", () => dqOn ? `${ddmm(addDays(dqOn, 1)).slice(0, 5)} da kutilayotgan` : "Ertaga kutilayotgan", "yel", c => dqKAmt("tom", c) > 0.005],
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_LATE} kundan oshgan yuklar qoldig'i; va'dasi / «Beriladigan sana»si o'tib ketgan mijozning hamma qarzi`,
@@ -358,7 +359,7 @@ const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_
   bad: "Holati «Unmaydigan» (o'zimizning do'konlar va xodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va xodimlar qarzisiz)",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Ertaga kutiladigan pul: va'dasi, to'lov muddati yoki yukning 15-kuni ertaga",
-  closed: "Excel kunidan (12-dekabr) beri qarzini uchirib kelayotgan mijozlar: qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
+  closed: "Tanlangan davrda qarzini uchirgan mijozlar: davr boshida (yangi yuklari bilan) qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
 function dqRows(withCard = true){
   if (!DQ) return [];
@@ -445,7 +446,7 @@ function renderDq(){
   const card = ([k, label, col, f]) => {
     const l = k === "all" ? all : all.filter(f), pd = k === "paid", s = {uzs: 0, usd: 0}, n = new Set();
     const cl = k === "closed", edi = {uzs: 0, usd: 0}, kir = pd && dqKirimOn();
-    l.forEach(c => { const v = kir ? c.kirim : pd ? c.paid : dqKAmt(k, c); if (v > 0.005 || cl){ s[c.currency] += v; n.add(dqMk(c)); if (cl) edi[c.currency] += c.base; } });
+    l.forEach(c => { const v = kir ? c.kirim : pd ? c.paid : dqKAmt(k, c); if (v > 0.005 || cl){ s[c.currency] += v; n.add(dqMk(c)); if (cl) edi[c.currency] += c.start; } });
     const filt = DQ_FID.some(id => $(id).value) || dqSumOn() || $("q").value.trim();
     if (kir && !filt){ s.uzs = DQ.kirim.uzs; s.usd = DQ.kirim.usd; }
     if ((k === "own" || k === "staff") && !l.length) return "";
@@ -456,7 +457,7 @@ function renderDq(){
     const sub = k === "vd" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · sanasi ${dqRefT("bugun", "")} ${vdN("today")} · muddati ${dqRefT("bugun", "")} ${vdN("d15")}` :
       k === "late" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · va'dada bermagan ${new Set(l.filter(dqVdLate).map(dqMk)).size}` :
       kir ? `${filt ? n.size + " ta mijoz" : DQ.kirim.n + " ta to'lov"} · ${Object.keys(DQ.kirim.src).join(" + ")}` :
-      cl ? `${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · uchirildi ${curs.map(x => `${fmt(T[x].total, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "xodim" : k === "own" ? "do'kon" : "mijoz"}`;
+      cl ? `${dqPerD()}: ${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · ${dqPerD().toLowerCase()} uchirildi ${curs.map(x => `${fmt(T[x].paid, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "xodim" : k === "own" ? "do'kon" : "mijoz"}`;
     // yuk sanasi yo'q qarz — alohida kartochka emas, «Unadigan» ichida bosiladigan qator
     let nodL = "";
     if (k === "good"){
