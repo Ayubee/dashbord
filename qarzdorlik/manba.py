@@ -380,7 +380,7 @@ def lk_login(server, username, password):
     return str(tok)
 
 
-def _lk_get(f, path, timeout=90):
+def _lk_get(f, path, timeout=90, nima="buyurtmalar ro'yxatini"):
     c = firm_cfg(f)
     st = 0
     with FIRM_LOCKS[f]:
@@ -397,7 +397,7 @@ def _lk_get(f, path, timeout=90):
                 c["token"] = ""
                 continue
             break
-    raise SalesDocError(f"Linko buyurtmalar ro'yxatini bermadi (HTTP {st}).")
+    raise SalesDocError(f"Linko {nima} bermadi (HTTP {st}).")
 
 
 def firm_rows(f, all_orders=False):

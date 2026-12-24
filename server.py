@@ -32,6 +32,8 @@ from davomat.terminal import (
     CloudSync, demo_setup, DemoGen, Forwarder, LocalJobs, start_poller, stop_poller, tg_find_chats, tg_public,
     tg_save, tg_test, TgWorker,
 )
+from mijozlar import marshrut as mijozlar_marshrut
+from mijozlar.manba import MijozIshchi
 from qarzdorlik import marshrut as qarzdorlik_marshrut
 from qarzdorlik.ishchi import SdDebtWorker
 from qarzdorlik.manba import PAY_KUN, SD_PAY_PATH
@@ -186,12 +188,13 @@ def restore_backup(raw):
 # ----------------------------------------------------------------- http
 # Har bo'lim — alohida sahifa va manzil. Davomat va Qarzdorlik bir-biriga bog'liq emas.
 SAHIFALAR = {"/davomat": "davomat/index.html", "/qarzdorlik": "qarzdorlik/index.html",
+             "/mijozlar": "mijozlar/index.html",
              # ikkalasi bitta fayl: web/boshqa.js manzilga qarab ajratadi
              "/sozlamalar": "index.html", "/terminallar": "index.html"}
 # olib tashlangan yoki ko'chirilgan bo'limlar — eski xatcho'plar ham ochilsin
 KOCHGAN = {**{k: "/davomat" for k in ("/", "/index.html", "/savdo", "/rasxodlar", "/oylik", "/bildirishnomalar")},
            "/terminal": "/terminallar#holat"}
-WEB_FAYL = re.compile(r"/(?:(?:umumiy|davomat|qarzdorlik)/)?[a-z_]+\.(?:js|css)")
+WEB_FAYL = re.compile(r"/(?:(?:umumiy|davomat|qarzdorlik|mijozlar)/)?[a-z_]+\.(?:js|css)")
 WEB_TUR = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8"}
 
 
@@ -276,6 +279,9 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/salesdoc":
                 return self.send(200, sd_public())
             r = qarzdorlik_marshrut.get(self, p, qs, user)
+            if r is not TOPILMADI:
+                return r
+            r = mijozlar_marshrut.get(self, p, qs, user)
             if r is not TOPILMADI:
                 return r
             if p == "/api/users":
@@ -456,6 +462,7 @@ def main():
     CloudSync().start()
     OyWorker().start()
     SdDebtWorker().start()   # SalesDoc qarzlari: kunlik nusxa va Telegram hisoboti
+    MijozIshchi().start()    # mijozlar telefoni va manzili: soatda bir
     if not CLOUD and not DEMO:
         LocalJobs().start()   # terminal ulanmaganda navbatga tushgan Face ID larni keyin yozadi
     if DEMO:

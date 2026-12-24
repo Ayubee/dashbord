@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mijozlar</title>
+<script src="/umumiy/mavzu.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="/umumiy/uslub.css" rel="stylesheet">
+</head>
+<body>
+<div class="toast" id="toast" hidden></div>
+
+<!-- ================= KIRISH ================= -->
+<div class="auth" id="auth" hidden>
+  <form class="glass" id="authForm" autocomplete="on">
+    <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></div>
+    <h1 id="authTitle">Davomat</h1>
+    <p id="authSub">Davom etish uchun tizimga kiring</p>
+    <label class="field"><span>Login</span><input id="aUser" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="Loginingizni kiriting"></label>
+    <label class="field"><span>Parol</span><input id="aPass" name="password" type="password" autocomplete="current-password" placeholder="Parolingiz"></label>
+    <label class="field" id="aPass2Wrap" hidden><span>Parolni takrorlang</span><input id="aPass2" type="password" autocomplete="new-password" placeholder="Parolni qayta kiriting"></label>
+    <button class="btn full" id="aBtn" type="submit">Kirish</button>
+    <div class="ferr" id="aErr"></div>
+  </form>
+</div>
+
+<!-- ================= ILOVA ================= -->
+<div class="shell" id="app" hidden>
+  <nav class="side"></nav>
+
+  <div class="frame glass">
+    <div class="top">
+      <h1 id="pageTitle">Mijozlar</h1>
+      <!-- qidiruv alohida formada: parol maydonlari bilan bir "forma"da bo'lsa, brauzer uni login maydoni deb o'ylab saqlangan loginlarni yozadi -->
+      <form id="qForm" role="search" autocomplete="off" action="#" onsubmit="return false"><label class="chip search" id="searchChip"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" name="flt" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" data-lpignore="true" data-1p-ignore data-bwignore data-form-type="other" aria-label="Qidirish" placeholder="Qidirish..."><button type="button" class="qclr" id="qClr" title="Qidiruvni tozalash" hidden>×</button></label></form>
+      <span class="chip" id="todayTxt"></span>
+      <div class="avatar" id="meAv"></div>
+    </div>
+
+    <!-- ===== MIJOZLAR (SalesDoc, Garnier, Linko) ===== -->
+    <div id="viewMj">
+      <div class="toolbar">
+        <div class="seg" id="mjSrc" role="group" aria-label="Qaysi tizim"></div>
+        <select class="sel" id="mjHud" title="Hudud bo'yicha" aria-label="Hudud"><option value="">Hamma hududlar</option></select>
+        <select class="sel" id="mjBor" title="Ma'lumoti to'liqmi" aria-label="Ma'lumoti"><option value="">Telefon va manzil: hammasi</option><option value="tel">Telefoni yo'q</option><option value="manzil">Manzili yo'q</option></select>
+        <span class="sp"></span>
+        <span class="tbend"><span class="muted" id="mjUpd"></span><button class="link" id="mjRefresh" type="button">↻ Yangilash</button></span>
+      </div>
+      <div class="banner warn xato" id="mjXato" hidden></div>
+      <div class="banner warn" id="mjErr" hidden></div>
+      <div class="card tablecard"><div class="tablewrap" id="mjBody"></div></div>
+    </div>
+  </div>
+</div>
+
+<script src="/umumiy/umumiy.js"></script>
+<script src="/umumiy/qongiroq.js"></script>
+<script src="/mijozlar/mijozlar.js"></script>
+</body>
+</html>

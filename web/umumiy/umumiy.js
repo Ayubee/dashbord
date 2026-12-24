@@ -1,5 +1,5 @@
 /* Umumiy qism: formatlash, API, kirish, menyu, qidiruv qatori, modal, xabar.
-   Har sahifa (davomat, terminallar, qarzdorlik, sozlamalar) alohida ochiladi va o'z holatini o'zi saqlaydi.
+   Har sahifa (davomat, terminallar, qarzdorlik, mijozlar, sozlamalar) alohida ochiladi va o'z holatini o'zi saqlaydi.
    Sahifa skripti oxirida sahifaOch({...}) chaqiradi. */
 let SAHIFA = {nav: "", sarlavha: "Davomat"}, today = null;
 const $ = id => document.getElementById(id);
@@ -75,8 +75,8 @@ async function post(url, body){
 }
 
 /* ---------- menyu (hamma sahifada bir xil)
-   Ikki guruh: Pul (qarzdorlik) va Xodimlar (davomat, terminallar). Guruh bosilsa — uning birinchi bo'limi ochiladi. */
-const GURUH = {dq: "pul", davomat: "xodim", terminallar: "xodim"};
+   Ikki guruh: Pul (qarzdorlik, mijozlar) va Xodimlar (davomat, terminallar). Guruh bosilsa — uning birinchi bo'limi ochiladi. */
+const GURUH = {dq: "pul", mijozlar: "pul", davomat: "xodim", terminallar: "xodim"};
 document.querySelector("nav.side").innerHTML = `
   <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg></div>
   <div class="guruh" role="group" aria-label="Bo'limlar guruhi">
@@ -84,6 +84,7 @@ document.querySelector("nav.side").innerHTML = `
     <a href="/davomat" data-gr="xodim" title="Xodimlar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.4 2.9-5.5 6.5-5.5s6.5 2.1 6.5 5.5"/><path d="M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.9c2.1.7 3.5 2.4 3.5 5.1"/></svg><span>Xodimlar</span></a>
   </div>
   <a href="/qarzdorlik" class="nav" data-nav="dq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.8 5 3.4 5 1.6 5 3.6-2.2 3-5 3-5-1.1-5-3"/></svg><span class="tip">Qarzdorlik</span></a>
+  <a href="/mijozlar" class="nav" data-nav="mijozlar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="15" height="18" rx="3"/><circle cx="11.5" cy="10" r="2.3"/><path d="M7.8 16.5c.3-1.8 1.8-2.8 3.7-2.8s3.4 1 3.7 2.8M19 7h2M19 12h2M19 17h2"/></svg><span class="tip">Mijozlar</span></a>
   <a href="/davomat" class="nav" data-nav="davomat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 16v-4M12 16V8M16 16v-6"/></svg><span class="tip">Davomat</span></a>
   <a href="/terminallar" class="nav" data-nav="terminallar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2.5" width="13" height="19" rx="3"/><circle cx="12" cy="9" r="2.5"/><path d="M8.5 16.2c.3-1.8 1.7-2.8 3.5-2.8s3.2 1 3.5 2.8"/></svg><span class="tip">Terminallar</span></a>
   <span class="sp"></span>
