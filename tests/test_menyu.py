@@ -35,8 +35,12 @@ class Manzillar(unittest.TestCase):
         for m in ("/", "/savdo", "/rasxodlar", "/oylik", "/oylik/", "/bildirishnomalar"):
             self.assertEqual(self.ol(m)[:2], (302, "/davomat"), m)
         self.assertEqual(self.ol("/terminal")[:2], (302, "/terminallar#holat"))
-        for m in ("/davomat", "/qarzdorlik", "/terminallar", "/sozlamalar", "/umumiy/qongiroq.js"):
+        for m in ("/davomat", "/qarzdorlik", "/mijozlar", "/mijozlar/mijozlar.js", "/terminallar", "/sozlamalar", "/umumiy/qongiroq.js"):
             self.assertEqual(self.ol(m)[0], 200, m)
+
+    def test_mijozlar_faqat_kirganlarga(self):
+        self.assertEqual(self.ol("/api/mijozlar", kirgan=False)[0], 401)
+        self.assertEqual(json.loads(self.ol("/api/mijozlar")[2])["rows"], [])
 
     def test_olib_tashlangan_sorovlar(self):
         for m in ("/api/expenses", "/api/hd"):

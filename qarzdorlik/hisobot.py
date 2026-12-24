@@ -4,7 +4,7 @@ import json
 import re
 from datetime import date, timedelta
 
-from qarzdorlik.hisob import boshlangich_nusxa, kech_kalitlar, kechsiz_summa, qolda_hisob, TIYIN, uchirildi
+from qarzdorlik.hisob import boshlangich_nusxa, kech_kalitlar, kechsiz_summa, nom_boshi, qolda_hisob, TIYIN, uchirildi
 from qarzdorlik.manba import (
     _add_days, _ddmm, _dq_date, _dq_load_index, _dq_loads, _firm_by_client, _firm_snap, _jkey, _sd_by_okey,
     _sd_snap, dq_agent_of, dq_alias_fix, DQ_ALIAS_TARGETS, DQ_BG, dq_ckey, dq_eff_jav, dq_fkey, DQ_HOLAT, dq_info,
@@ -140,7 +140,9 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
             fbase[fk] = fbase.get(fk, 0.0) + c["base"]
     # «Qo'lda» qatorlar: Excel yuklanganda SalesDoc buyurtmasi bilan sanasi mos kelmagan bo'lishi mumkin. Shu nomli, shu
     # valyutadagi, yuk sanasi ±7 kun ichidagi buyurtma SalesDoc / Garnier / Linko'da topilsa — o'sha buyurtma qoldig'i
-    # bo'yicha kuzatiladi. Xodimlar, o'zimizning do'konlar va dashboard'da uchirilgan summa kiritilganlarga tegilmaydi.
+    # bo'yicha kuzatiladi. Bunday buyurtma yo'q (vozvrat, o'chirilgan, sanasi o'zgargan), lekin mijozning o'zi tizimda bor
+    # bo'lsa — uning o'sha yerdagi ochiq qarzi bo'yicha. Boshqa qatorda sanalgan yuk bu yerda ikkinchi marta sanalmaydi.
+    # Xodimlar, o'zimizning do'konlar va dashboard'da uchirilgan summa kiritilganlarga tegilmaydi.
     qsys = []
     sd_idx = orders_index("salesdoc") if sd_cfg()["username"] else {}
     if sd_idx:
@@ -154,6 +156,13 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
         if c["source"] != "qolda" or c["staff"] or c["ckey"] in own or pays.get(k):
             continue
         fk = dq_fkey(c["client"])
+        bor_tizim = []        # [(tizim, mijozning o'sha yerdagi kaliti)]
+        for sysn, idx, e_map, s_map in qsys:
+            fk1 = fk if any((fk, x) in idx for x in ("uzs", "usd")) else None
+            if not fk1 and any(c["odates_all"]):       # nomi o'zgargan: shu valyutada, aynan shu kuni yuk olgan va nomining boshi bir xil mijoz
+                fk1 = nom_boshi(fk, {k1 for (k1, cu), ods in idx.items() if cu == c["currency"] and set(ods) & set(c["odates_all"]) - {""}})
+            if fk1:
+                bor_tizim.append((sysn, fk1, e_map, s_map))
         for sysn, idx, e_map, s_map in qsys:
             cand = set()
             for od in c["odates_all"]:
@@ -162,9 +171,13 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
                 lo, hi = _add_days(od, -DQ_MATCH_DAYS), min(_add_days(od, DQ_MATCH_DAYS), xl_day)
                 cand |= {(fk, c["currency"], x) for x in idx.get((fk, c["currency"]), []) if lo <= x <= hi}
             if cand:
-                qmatch[k] = (sysn, cand, e_map, s_map)
+                qmatch[k] = (sysn, cand, e_map, s_map, bor_tizim)
                 c["sync"], c["sync_src"] = True, sysn
                 break
+        if k not in qmatch and bor_tizim:
+            sysn, _, e_map, s_map = bor_tizim[0]
+            qmatch[k] = (sysn, None, e_map, s_map, bor_tizim)
+            c["sync"], c["sync_src"] = True, sysn
     fagents = {f: firm_agents(f) for f in fsync}
     # Excel'dan keyingi yangi yuklar (yuk sanasi Excel kunidan keyin): boshlang'ich qarz — buyurtma summasi,
     # qoldi — o'sha tizimdagi hozirgi qoldiq. Davr ichida chiqqan yuk davr boshida to'liq summa bilan hisoblanadi.
@@ -346,10 +359,13 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
                 nkeys.setdefault(k, []).append((sysn, fk, cur, od))
                 n["od"].append(od)
     lidx = _dq_load_index(e_rows, {f: (v[3], firm_open_meta(f) if d2 >= today else {}) for f, v in fsync.items()})
-    for k, c in clients.items():
+    sanaldi, yuk_bor = {}, set()       # tizim + mijoz + valyuta: qatorlarda sanalgan (davr boshi, qoldi); ko'rsatilgan yuk ID lari
+    for k, c in sorted(clients.items(), key=lambda x: x[0] in qmatch):       # «Qo'lda» — boshqa qatorlardan keyin
         lkeys, lpart = [(x, 1.0) for x in nkeys.get(k, [])], 1.0
         if k in qmatch:
-            lkeys += [((qmatch[k][0], *x), 1.0) for x in qmatch[k][1]]
+            sysn, cand = qmatch[k][:2]
+            lkeys += [((sysn, *x), 1.0) for x in cand] if cand else \
+                [((t, *x), 1.0) for t, fk1, e_map, _ in qmatch[k][4] for x in e_map if x[:2] == (fk1, c["currency"])]
         elif c["source"] == "salesdoc" and not c.get("only_new"):
             lkeys += [(("salesdoc#", c["ckey"], c["currency"], x), 1.0) for x in set(c["odates_all"])]
         elif c["sync"] and not c.get("only_new"):
@@ -361,10 +377,10 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
             # Excel'da yo'q yuk: mijoz boshqa valyutada Excel'da bo'lsa — o'sha yerdagi holati
             c["holat"] = c["holat"] or xl_hol.get(dq_fkey(c["client"])) or ""
         elif k in qmatch:                         # «Qo'lda» — topilgan buyurtmalar qoldig'i bo'yicha
-            sysn, cand, e_map, s_map = qmatch[k]
-            c["left"] = min(sum(e_map.get(x, 0.0) for x in cand), c["base"])
+            sysn, cand, e_map, s_map, bor_tizim = qmatch[k]
+            c["left"] = _qolda_qoldi(c, cand, e_map, bor_tizim, 2, sanaldi)
             c["start"] = c["base"] if s_map is None else c["left"] if s_map == "left" else \
-                min(sum(s_map.get(x, 0.0) for x in cand), c["base"])
+                _qolda_qoldi(c, cand, s_map, bor_tizim, 3, sanaldi)
             c["start"] = max(c["start"], c["left"])
             fa = (fagents.get(sysn) or {}).get(dq_fkey(c["client"])) if sysn in FIRMS else ""
             if fa:
@@ -425,7 +441,18 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
         c["odate"], c["odate_last"] = (od[0], od[-1]) if od else ("", "")
         for f in ("base", "start", "left", "paid", "total"):
             c[f] = round(c[f], 2)
-        c["loads"] = _dq_loads(c, lkeys, lidx, xrows.get(k, []))
+        idx1 = lidx
+        if k in qmatch:         # boshqa qatorda ko'ringan yuk bu yerda takrorlanmaydi
+            idx1 = {x: [y for y in lidx.get(x, []) if (x[0], y[0]) not in yuk_bor] for x, _ in lkeys}
+            tz = {t: fk1 for t, fk1, _, _ in qmatch[k][4]}
+        else:
+            tz = {c["source"]: dq_fkey(c["client"])}
+        c["loads"] = _dq_loads(c, lkeys, idx1, xrows.get(k, []))
+        yuk_bor |= {(c["sync_src"] or c["source"], x[0]) for x in c["loads"] if x[0]}
+        for t, fk1 in tz.items():
+            x = sanaldi.setdefault((t, fk1, c["currency"]), [0.0, 0.0])
+            x[0] += c["start"]
+            x[1] += c["left"]
     seen = {}                # bitta buyurtma ikki qarz qatorida (masalan, «Qo'lda» va SalesDoc) — takror bo'lishi mumkin
     for c in clients.values():
         for x in c["loads"]:
@@ -461,6 +488,18 @@ def sd_paid_report(d1, d2, live_age=0, view=False):
     return {"from": d1, "to": d2, "base_day": base_day, "base_label": info.get("label") or "", "start_at": start_at,
             "end_at": end_at, "notes": notes, "davr": davr, "late": late, "yoqolgan": yoq, "summary": summ, "clients": lst, "javobgar": group("javobgar"), "holat": group("holat"),
             "source": group("source", lambda x: DQ_SRC.get(x, x))}, None
+
+
+def _qolda_qoldi(c, cand, m, bor_tizim, i, sanaldi):
+    """«Qo'lda» qatorning tizimdagi qoldig'i: mos buyurtmalar (cand) qarzi, lekin mijozning o'sha tizimdagi jami ochiq
+    qarzidan boshqa qatorlarda sanalmagan qismidan oshmaydi. i — bor_tizim ichidagi ro'yxat: 2 — davr oxiri, 3 — davr boshi."""
+    qoldi = c["base"] if cand is None else min(sum(m.get(x, 0.0) for x in cand), c["base"])
+    boshqa = 0.0
+    for b in bor_tizim:
+        t, fk1, e = b[0], b[1], b[i] if isinstance(b[i], dict) else b[2]
+        jami = sum(v for x, v in e.items() if x[:2] == (fk1, c["currency"]))
+        boshqa += max(jami - sanaldi.get((t, fk1, c["currency"]), (0.0, 0.0))[1 if i == 2 or e is b[2] else 0], 0.0)
+    return min(qoldi, boshqa) if bor_tizim else qoldi
 
 
 def _yoqolgan(info, d1, d2, e_rows):

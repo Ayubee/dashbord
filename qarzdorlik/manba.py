@@ -7,6 +7,7 @@ import time
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 
+from qarzdorlik.hisob import balans_boyicha
 from umumiy.asos import CFG, db, fmt_time, now_local, sana_ok, save_config
 from umumiy.matn import _fmt_phone
 from umumiy.salesdoc import _sd_date, _sd_http, _sd_is_login, _sd_num, SalesDocError, sd_cfg, sd_get, sd_login, SD_UA
@@ -25,6 +26,8 @@ from umumiy.salesdoc import _sd_date, _sd_http, _sd_is_login, _sd_num, SalesDocE
 # SalesDoc'dagi ma'lumot o'zgarmaydi (faqat o'qiladi).
 SD_DEBT_PATH = ("/clients/computation/AjaxIndex?type=debt&length=-1&status={st}&page=index&noFormatting=y"
                 "&search[value]=&search[regex]=false&datestart=&endstart=&datestart_srok=&endstart_srok=")
+# «Балансы клиентов»: mijozning haqiqiy balansi, vozvrat va yukka bog'lanmagan to'lovlar bilan (faqat balansi 0 bo'lmaganlar)
+SD_BALANS_PATH = "/clients/transactions/JsonData?access=Y"
 SD_DEBT_SNAP_AT = (0, 5)          # har kuni 00:05 dan keyin kun boshi nusxasi
 SD_DEBT_KEEP_DAYS = 400
 SD_DEBT_STATE = {"try_at": 0, "send_try": 0, "error": None}
@@ -85,6 +88,33 @@ def _sd_debt_rows(status, timeout=240):
     return [r for r in data if isinstance(r, dict) and r.get("id")]
 
 
+def _sd_balans(raw):
+    """{(mijoz ID, valyuta): qarzi} — «Балансы клиентов» javobidan. 0 — ID, 12-ustundan boshlab har valyuta balansi."""
+    try:
+        j = json.loads(raw)
+        cur = [_sd_cur(n) for n in j["currencyNames"]]
+        out = {}
+        for r in j["data"]:
+            for i, c in enumerate(cur):
+                k = (str(r[0]), c)
+                out[k] = out.get(k, 0.0) - _sd_num(r[12 + i])
+        return out
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        raise SalesDocError("SalesDoc mijozlar balansi tushunarsiz ko'rinishda keldi.")
+
+
+def _balans_bilan(nom, ol, yuklar):
+    """{yuk ID: qolgan qarzi} — balansga qarab kamayganlari. Balans olinmasa qarz yuklar bo'yicha qoladi (bo'sh natija)."""
+    try:
+        d = balans_boyicha(yuklar, _sd_balans(ol(SD_BALANS_PATH, "mijozlar balansini")))
+        if d is None:
+            raise SalesDocError("mijozlar balansi chala keldi")
+        return d
+    except SalesDocError as e:
+        print(f"[qarzdorlik] {nom}: {e} — qarz yuklar bo'yicha qoldi", flush=True)
+        return {}
+
+
 def sd_open_debts(max_age=0):
     """SalesDoc'dagi yopilmagan buyurtmalar (qarzlar) — hozirgi holat. {buyurtma_id: {...}}"""
     hit = SD_OPEN_CACHE.get("v")
@@ -106,6 +136,10 @@ def sd_open_debts(max_age=0):
                              "firm": (r.get("firm_name") or "").strip()}
     prev = len(hit[1]) if hit else (db.q("SELECT rows FROM sd_debt_days ORDER BY date DESC LIMIT 1") or [{"rows": 0}])[0]["rows"]
     _src_full("SalesDoc", len(out), prev or 0)
+    for k, d in _balans_bilan("SalesDoc", lambda p, w: sd_get(p, w, xhr=True), [
+            (k, r["client_id"], r["currency"], r["odate"], r["debt"]) for k, r in out.items()]).items():
+        out[k]["debt"] = d
+    out = {k: r for k, r in out.items() if r["debt"] > 0.005}
     SD_OPEN_CACHE["v"], SD_OPEN_CACHE["ortiq"] = (time.time(), out), ortiq
     return out
 
@@ -380,7 +414,7 @@ def lk_login(server, username, password):
     return str(tok)
 
 
-def _lk_get(f, path, timeout=90):
+def _lk_get(f, path, timeout=90, nima="buyurtmalar ro'yxatini"):
     c = firm_cfg(f)
     st = 0
     with FIRM_LOCKS[f]:
@@ -397,7 +431,7 @@ def _lk_get(f, path, timeout=90):
                 c["token"] = ""
                 continue
             break
-    raise SalesDocError(f"Linko buyurtmalar ro'yxatini bermadi (HTTP {st}).")
+    raise SalesDocError(f"Linko {nima} bermadi (HTTP {st}).")
 
 
 def firm_rows(f, all_orders=False):
@@ -412,11 +446,13 @@ def firm_rows(f, all_orders=False):
             data = None
         if not isinstance(data, list):
             raise SalesDocError(f"{FIRMS[f]['name']} SalesDoc qarzlar ro'yxati tushunarsiz ko'rinishda keldi.")
+        data = [r for r in data if isinstance(r, dict) and r.get("id")]
+        kam = _balans_bilan(FIRMS[f]["name"], lambda p, w: _firm_sd_get(f, p, w), [
+            (str(r["id"]), str(r.get("client_id") or ""), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10],
+             -_sd_num(r.get("dolg"))) for r in data])
         for r in data:
-            if not (isinstance(r, dict) and r.get("id")):
-                continue
             dolg = _sd_num(r.get("dolg"))
-            debt = -dolg if dolg < -0.005 else 0.0
+            debt = kam.get(str(r["id"]), -dolg if dolg < -0.005 else 0.0)
             if debt > 0.005 or all_orders:
                 out.append((dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10], debt,
                             " ".join(str(r.get("agent") or "").split()), abs(_sd_num(r.get("summa"))),

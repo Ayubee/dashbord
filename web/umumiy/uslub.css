@@ -822,3 +822,18 @@ td .cv{display:block;font-size:11.5px;color:var(--muted);font-weight:500;margin-
   .dqstats.dqcols{display:flex;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin-right:-6px;padding:2px}
   .dqstats.dqcols>.stat{flex:0 0 185px;scroll-snap-align:start}
 }
+/* ---------- Mijozlar */
+#mjSrc small{font-size:11.5px;opacity:.7;font-weight:400;margin-left:3px}
+.mjt td{white-space:normal;overflow-wrap:anywhere} .mjt td.num,.mjt td.mjs{white-space:nowrap}
+.mjt td.mjn{min-width:170px} .mjt td.mjm{min-width:200px;max-width:420px} .mjt td.mja{max-width:240px}
+.mjtel{color:var(--teal);font-weight:600;text-decoration:none} .mjtel:hover{text-decoration:underline}
+@media (max-width:760px){
+  #mjSrc button{line-height:1.2} #mjSrc small{display:block;margin:0}
+  .toolbar #mjHud,.toolbar #mjBor{flex:1 1 140px;min-width:0}
+  .mjt,.mjt tbody{display:block} .mjt thead{display:none}
+  .mjt tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;margin-bottom:8px;padding:12px 14px;border-radius:18px;background:var(--row)}
+  .mjt tr>td,.mjt tr>td:first-child,.mjt tr>td:last-child{display:block;position:static;padding:0;background:none;border-radius:0;min-width:0;max-width:none}
+  .mjt td[data-l]::before{content:attr(data-l);display:block;font-size:11px;color:var(--muted)}
+  .mjt td.mjn{grid-column:1} .mjt td.mjs{grid-column:2;grid-row:1;text-align:right} .mjt td.mjm{grid-column:1/-1}
+  .mjt tr.empty{display:block} .mjt tr.empty>td{padding:22px 8px}
+}

@@ -16,6 +16,7 @@ COPY server.py ./
 COPY umumiy ./umumiy
 COPY davomat ./davomat
 COPY qarzdorlik ./qarzdorlik
+COPY mijozlar ./mijozlar
 COPY web ./web
 
 CMD ["python", "server.py", "--no-browser"]
