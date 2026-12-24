@@ -398,6 +398,9 @@ class Handler(BaseHTTPRequestHandler):
             r = qarzdorlik_marshrut.post(self, p, body, me)
             if r is not TOPILMADI:
                 return r
+            r = mijozlar_marshrut.post(self, p, body, me)
+            if r is not TOPILMADI:
+                return r
             if p == "/api/salesdoc/save":
                 try:
                     return self.send(*sd_save(body))

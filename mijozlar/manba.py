@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from qarzdorlik.manba import _firm_sd_get, _lk_get, firm_cfg, firm_on, SD_BALANS_PATH
 from umumiy.asos import fmt_time, now_local
+from umumiy.excel import xlsx_bytes
 from umumiy.matn import _fmt_phone
 from umumiy.salesdoc import SalesDocError, sd_cfg, sd_get
 
@@ -135,6 +136,22 @@ def royxat(yangi=False):
                       "olindi": k["olindi"] if k else None, "xato": x[2] if x and x[0] == _kalit(t) else None})
     rows.sort(key=lambda r: (r["nom"].lower(), r["manba"]))
     return {"rows": rows, "tizimlar": holat}
+
+
+def excel(tanlangan):
+    """Sahifada ko'rinib turgan mijozlar — Excel. tanlangan = [[tizim, mijoz ID]] ekrandagi tartibda; ma'lumotning o'zi
+    server xotirasidagi ro'yxatdan olinadi."""
+    if not isinstance(tanlangan, list) or len(tanlangan) > 100000:
+        return None
+    bor = {(r["manba"], r["id"]): r for r in royxat()["rows"]}
+    rows = [bor[k] for k in (tuple(x) for x in tanlangan if isinstance(x, list) and len(x) == 2 and all(isinstance(v, str) for v in x)) if k in bor]
+    if not rows:
+        return None
+    ustun = [("№", "n", 6), ("Mijoz", "s", 36), ("Yuridik nomi", "s", 28), ("Telefon", "s", 20), ("Manzil", "s", 50),
+             ("Mo'ljal", "s", 28), ("Hudud", "s", 18), ("Agent", "s", 40), ("Manba", "s", 11)]
+    return xlsx_bytes([("Mijozlar", ustun, [
+        [i, r["nom"], r["yur"] if r["yur"] != r["nom"] else "", r["tel"], r["manzil"], r["moljal"], r["hudud"], r["agent"],
+         TIZIMLAR[r["manba"]]] for i, r in enumerate(rows, 1)])])
 
 
 class MijozIshchi(threading.Thread):

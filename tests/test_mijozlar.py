@@ -6,6 +6,7 @@ from unittest import mock
 
 from tests import yordam  # noqa: F401
 from mijozlar import manba
+from umumiy.excel import xlsx_read
 from umumiy.asos import CFG
 from umumiy.salesdoc import SalesDocError
 
@@ -102,6 +103,17 @@ class Mijozlar(unittest.TestCase):
         self.soxta(javob(qator(2, "Vali")))
         with mock.patch.dict(CFG, {"salesdoc": {"username": "boshqa", "password": "p"}}):
             self.assertEqual([r["nom"] for r in manba.royxat()["rows"]], ["Vali"])
+
+
+    def test_excel(self):
+        self.soxta(javob(qator(1, "Ali"), qator(2, "Vali", "", "")))
+        manba.royxat()
+        raw = manba.excel([["salesdoc", "a_2"], ["salesdoc", "a_1"], ["salesdoc", "yo'q"], "xato", [1, 2]])
+        v = xlsx_read(raw)["Mijozlar"]
+        self.assertEqual([r.get("B") for r in v], ["Mijoz", "Vali", "Ali"])            # ekrandagi tartibda
+        self.assertEqual((v[2]["D"], v[2]["E"], v[2]["I"]), ("+998 90 123 45 67", "Navoiy 5", "SalesDoc"))
+        for yomon in (None, [], "x", [["salesdoc", "99"]]):
+            self.assertIsNone(manba.excel(yomon))
 
 
 if __name__ == "__main__":
