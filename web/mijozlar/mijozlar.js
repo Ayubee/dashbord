@@ -1,6 +1,6 @@
 /* Mijozlar: SalesDoc, Garnier va Linko'dagi mijozlarning telefoni va manzili (faqat ko'rish) */
 const MJ_BET = 300;             // birinchi ochilganda shuncha qator chiziladi, qolgani tugma bilan
-let mj = null, mjSrc = "", mjKop = MJ_BET;
+let mj = null, mjSrc = "", mjKop = MJ_BET, mjRows = [];
 const raqam = s => String(s || "").replace(/\D/g, "");
 const saralash = new Intl.Collator("uz", {numeric: true, sensitivity: "base"}).compare;
 
@@ -24,6 +24,7 @@ function mjChiz(){
   fillSel("mjHud", "Hamma hududlar", [...new Set(src.map(r => r.hudud).filter(Boolean))].sort(saralash));
   const hud = $("mjHud").value, yoq = $("mjBor").value;
   const rows = src.filter(r => (!hud || r.hudud === hud) && (!yoq || (yoq === "tel" ? !r.tel : !r.manzil && !r.moljal)) && mjTop(r));
+  mjRows = rows; $("mjXl").disabled = !rows.length;
   const qator = r => `<tr>
     <td class="mjn"><b>${esc(r.nom || "Nomsiz")}</b>${r.yur && r.yur !== r.nom ? `<small>${esc(r.yur)}</small>` : ""}</td>
     <td class="num" data-l="Telefon">${mjTel(r.tel)}</td>
@@ -58,6 +59,19 @@ const mjQayta = () => { mjKop = MJ_BET; mjChiz(); };
 $("mjSrc").onclick = e => { const b = e.target.closest("[data-src]"); if (b){ mjSrc = b.dataset.src; mjQayta(); } };
 $("mjHud").onchange = $("mjBor").onchange = mjQayta;
 $("mjRefresh").onclick = () => mjYukla(true);
+// Excel — ekrandagi filtr va qidiruvdan o'tgan hamma mijozlar (faqat chizilgan 300 tasi emas), shu tartibda
+$("mjXl").onclick = async () => {
+  const btn = $("mjXl"); btn.disabled = true;
+  try{
+    const r = await api("/api/mijozlar.xlsx", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({mijozlar: mjRows.map(x => [x.manba, x.id])})});
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Xato " + r.status);
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement("a");
+    a.href = url; a.download = `mijozlar_${ddmm(today)}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }catch(e){ if (e.message !== "auth") toast(e.message); }
+  finally{ btn.disabled = !mjRows.length; }
+};
 
 async function boshla(){
   $("todayTxt").innerHTML = today ? sanaHtml(today) : "";
