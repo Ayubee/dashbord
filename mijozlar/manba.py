@@ -9,13 +9,13 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from qarzdorlik.manba import _firm_sd_get, _lk_get, firm_cfg, firm_on
+from qarzdorlik.manba import _firm_sd_get, _lk_get, firm_cfg, firm_on, SD_BALANS_PATH
 from umumiy.asos import fmt_time, now_local
 from umumiy.matn import _fmt_phone
 from umumiy.salesdoc import SalesDocError, sd_cfg, sd_get
 
 TIZIMLAR = {"salesdoc": "SalesDoc", "garnier": "Garnier", "linko": "Linko"}
-SD_YOL = "/clients/transactions/JsonData?access=Y"
+SD_YOL = SD_BALANS_PATH
 LK_YOL = "market/market/?show_balance=false&from_desktop=true&page_size=500"
 YANGI = 3600            # soatda bir yangilanadi
 QAYTA = 60              # xatodan keyin (va «Yangilash» bosilganda) shuncha soniyadan tez-tez so'ralmaydi

@@ -20,10 +20,41 @@ def kech_kalitlar(oldin, keyin):
     return set(keyin) - set(oldin)
 
 
+def balans_boyicha(yuklar, balans):
+    """Vozvrat yoki to'lov yukka bog'lanmay mijoz balansiga tushgan bo'lsa, yuk «ochiq» turaveradi, lekin qarz yo'q.
+    yuklar — [(yuk, mijoz ID, valyuta, sana, qarz)]; balans — {(mijoz ID, valyuta): haqiqiy qarzi} (ro'yxatda yo'q — 0).
+    Natija: {yuk: qolgan qarzi} — faqat o'zgarganlari; ortiqchasi eng eski yukdan ayiriladi. Balanslar ro'yxati chala
+    ko'rinsa (juda ko'p qarzdor unda yo'q) — ishonilmaydi: None."""
+    g = {}
+    for y in yuklar:
+        if y[4] > TIYIN:
+            g.setdefault((y[1], y[2]), []).append(y)
+    if g and max(balans.values(), default=0.0) <= TIYIN or \
+            sum(1 for k in g if balans.get(k, 0.0) <= TIYIN) > max(3, len(g) * 0.05):
+        return None
+    out = {}
+    for k, ys in g.items():
+        ortiq = sum(y[4] for y in ys) - max(balans.get(k, 0.0), 0.0)
+        for y in sorted(ys, key=lambda y: (y[3], str(y[0]))):
+            if ortiq < 0.02:
+                break
+            t = min(y[4], ortiq)
+            out[y[0]] = round(y[4] - t, 2)
+            ortiq -= t
+    return out
+
+
 def boshlangich_nusxa(d1, d2, kunlar):
     """Davr boshi uchun nusxa: d1 kunining o'zi, bo'lmasa — davr ichidagi eng birinchisi, u ham bo'lmasa — None."""
     k = [x for x in kunlar if d1 <= x <= d2]
     return min(k) if k else None
+
+
+def nom_boshi(kalit, kalitlar):
+    """Tizimda nomi qisqartirilgan yoki uzaytirilgan mijoz: bir nomning boshi ikkinchisi bilan bir xil (kamida 8 belgi).
+    Faqat bitta mos kelsa qaytadi, aks holda — None."""
+    mos = {k for k in kalitlar if min(len(k), len(kalit)) >= 8 and (k.startswith(kalit) or kalit.startswith(k))}
+    return mos.pop() if len(mos) == 1 else None
 
 
 def qolda_hisob(boshlangich, tolovlar, d1, d2):

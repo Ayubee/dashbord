@@ -20,8 +20,8 @@ def javob(*rows):
     return json.dumps({"data": list(rows), "currency": [], "currencyNames": []})
 
 
-LK = {"id": 7, "name": "baraka", "phone": "+998701099939", "address": "Qo'qon sh.", "guide": "5-dom",
-      "border": {"id": 1, "title": "Beshariq"}, "responsible_agent": {"first_name": "Yahyo", "second_name": "R"}}
+LK = {"id": 7, "name": "mijoz l", "phone": "+998901112233", "address": "Qo'qon sh.", "guide": "5-dom",
+      "border": {"id": 1, "title": "Beshariq"}, "responsible_agent": {"first_name": "Agent", "second_name": "R"}}
 
 
 class Mijozlar(unittest.TestCase):
@@ -30,7 +30,7 @@ class Mijozlar(unittest.TestCase):
         manba.XATO.clear()
         p = mock.patch.dict(CFG, {"salesdoc": {"username": "u", "password": "p"},
                                   "salesdoc_garnier": {"username": "g", "password": "p"},
-                                  "linko": {"host": "babystill", "username": "l", "password": "p", "token": "t"}})
+                                  "linko": {"host": "sinov", "username": "l", "password": "p", "token": "t"}})
         p.start()
         self.addCleanup(p.stop)
 
@@ -51,19 +51,19 @@ class Mijozlar(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_uchala_tizim_bitta_royxatda(self):
-        self.soxta(javob(qator(1, "Sherzod Marg\\'ilon")), javob(qator(2, "Marvarid", "", "", 2)), {"results": [LK], "next": None})
+        self.soxta(javob(qator(1, "Mijoz Marg\\'ilon")), javob(qator(2, "Mijoz G", "", "", 2)), {"results": [LK], "next": None})
         d = manba.royxat()
         r = {x["manba"]: x for x in d["rows"]}
         self.assertEqual((r["salesdoc"]["nom"], r["salesdoc"]["tel"], r["salesdoc"]["manzil"], r["salesdoc"]["hudud"]),
-                         ("Sherzod Marg'ilon", "+998 90 123 45 67", "Navoiy 5", "Qo'qon"))
+                         ("Mijoz Marg'ilon", "+998 90 123 45 67", "Navoiy 5", "Qo'qon"))
         self.assertEqual((r["salesdoc"]["agent"], r["garnier"]["agent"]), ("Ali Agent, Vali Agent",) * 2)
         self.assertEqual((r["garnier"]["tel"], r["garnier"]["manzil"]), ("", ""))      # yo'q ma'lumot to'qilmaydi
         self.assertEqual((r["linko"]["tel"], r["linko"]["moljal"], r["linko"]["hudud"], r["linko"]["agent"]),
-                         ("+998 70 109 99 39", "5-dom", "Beshariq", "Yahyo R"))
+                         ("+998 90 111 22 33", "5-dom", "Beshariq", "Agent R"))
         self.assertEqual([t["soni"] for t in d["tizimlar"]], [1, 1, 1])
 
     def test_linko_hamma_betlari_oqiladi(self):
-        self.soxta(lk=[{"results": [LK], "next": "https://babystill.linko.uz/ru/api/v1/market/market/?page=2&page_size=500"},
+        self.soxta(lk=[{"results": [LK], "next": "https://sinov.linko.uz/ru/api/v1/market/market/?page=2&page_size=500"},
                        {"results": [LK, LK], "next": None}])
         self.assertEqual(len(manba.royxat()["rows"]), 3)
         self.assertEqual(self.sorov[1], "market/market/?page=2&page_size=500")
