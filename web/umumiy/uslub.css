@@ -587,8 +587,7 @@ td small,.sub{display:block;font-size:11.5px;color:var(--muted);font-weight:400}
 }
 @keyframes sheet{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
 
-/* ---- Qarzdorlik: davr, o'zimizning magazinlar, hodimlar, buyurtmalar */
-#dqDays{flex-wrap:wrap}
+/* ---- Qarzdorlik: o'zimizning magazinlar, hodimlar, buyurtmalar */
 .btn.on{background:var(--yel-bg);border-color:var(--yel-ln);color:var(--text)}
 .dqd small{display:block;font-size:11.5px;color:var(--muted)}
 .ordt{width:100%;border-collapse:collapse;font-size:12.5px;margin:6px 0 4px}

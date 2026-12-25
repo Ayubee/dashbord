@@ -1,7 +1,7 @@
 /* Qarzdorlik sahifasi: mijozlar qarzi, uchirilgan pullar, to'lov va'dasi, Excel. Davomat ma'lumoti bu yerda ishlatilmaydi. */
 /* ---------- QARZDORLIK sahifasi */
 var dqOn = "";   // tanlangan o'tgan kun (bo'sh — bugun, jonli)
-let DQ = null, dqSeq = 0, dqCur = null, dqDays = 1, dqCard = "", dqVdSub = "", dqBy = "jav", dqFlat = false;
+let DQ = null, dqSeq = 0, dqCur = null, dqCard = "", dqVdSub = "", dqBy = "jav", dqFlat = false;
 const dqGOpen = new Set();   // ochilgan agent/javobgar guruhlari
 let dqSel = null;            // belgilash rejimi: Map(ckey → mijoz nomi); null — rejim o'chiq
 const dqOpen = c => c.left > 0.005;
@@ -100,11 +100,8 @@ function dqJavFill(){
   $$("#dqBy [data-by]").forEach(b => b.classList.toggle("on", b.dataset.by === dqBy)); $("dqByS").checked = ag;
 }
 $("dqByS").onchange = () => { dqBy = $("dqByS").checked ? "agent" : "jav"; $("dqJav").value = ""; dqGOpen.clear(); dqJavFill(); renderDq(); };
-const DQ_PER = {1: "Bugun", 7: "7 kunda", 15: "15 kunda", 30: "1 oyda"};
-// davr nomi: o'tgan kun tanlangan bo'lsa — «14.12 kuni», «14.12 gacha 7 kunda»
-const dqPer = () => !dqOn ? DQ_PER[dqDays] || "Bugun" : dqDays === 1 ? `${ddmm(dqOn).slice(0, 5)} kuni` : `${ddmm(dqOn).slice(0, 5)} gacha ${DQ_PER[dqDays]}`;
-// davr boshidan nusxa bo'lmasa — haqiqiy sanalar: «13.12 – 22.12»
-const dqPerD = () => dqDays > 1 && DQ && DQ.from > DQ.from_want ? `${ddmm(DQ.from).slice(0, 5)} – ${ddmm(dqRef()).slice(0, 5)}` : dqPer();
+// uchirilgan qarz va kirim qaysi kunniki: bugun yoki tepadagi kalendarda tanlangan kun — «14.12 kuni»
+const dqPer = () => dqOn ? `${ddmm(dqOn).slice(0, 5)} kuni` : "Bugun";
 const dqOwnSet = () => new Set((DQ && DQ.own) || []);
 // bazadagi yozuv (kalit) o'zgarmaydi, ekranda to'g'ri imloda ko'rsatiladi
 const HOL_N = {Unmaydigon: "Unmaydigan", Nomalum: "Noma'lum"}, holN = h => HOL_N[h] || h || "";
@@ -117,7 +114,7 @@ async function loadDq(fresh){
   $("dqUpd").textContent = "Yuklanmoqda…";
   if (!DQ) $("dqBody").innerHTML = `<div class="skel" role="status" aria-label="Yuklanmoqda">${"<i></i>".repeat(7)}</div>`;
   try{
-    const d = await j("/api/dq?days=" + dqDays + (dqOn ? "&date=" + dqOn : "") + (fresh === true ? "&fresh=1" : ""));
+    const d = await j("/api/dq?days=1" + (dqOn ? "&date=" + dqOn : "") + (fresh === true ? "&fresh=1" : ""));
     if (seq !== dqSeq) return;
     xatoQutisi("dqXato", "");
     DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); if (!vdAdmin) $("dqVd").value = "";
@@ -136,7 +133,7 @@ async function loadDq(fresh){
     $("dqErr").innerHTML = `<summary><b>${eslat.length} ta eslatma</b><span>${esc(eslat[0] || "")}</span></summary><ul>${eslat.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
     if (d.empty && d.connected !== false) $("dqErr").innerHTML = "<summary><b>Boshlang'ich holat yo'q</b></summary> <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
     if (d.base_day) $("dqOnIn").min = d.base_day;
-    $("dqUpd").textContent = d.end_at ? `Excel: ${d.base_label}${d.upd_at ? ` (yangilangan ${fmtDT2(d.upd_at)})` : ""} → ${d.on ? `${ddmm(d.on)} kun oxiri` : `hozir ${hm(d.end_at)}`}` + (dqDays > 1 && d.from ? ` · davr: ${ddmm(d.from).slice(0, 5)} – ${d.on ? ddmm(d.on).slice(0, 5) : "bugun"}${d.from > d.from_want ? " (oldingi kunlar nusxasi yo'q)" : ""}` : "") : "";
+    $("dqUpd").textContent = d.end_at ? `Excel: ${d.base_label}${d.upd_at ? ` (yangilangan ${fmtDT2(d.upd_at)})` : ""} → ${d.on ? `${ddmm(d.on)} kun oxiri` : `hozir ${hm(d.end_at)}`}` : "";
     dqJavFill();
     fillSel("dqHol", "Hamma holatlar", [...new Set(d.clients.map(c => c.holat || "— (ko'rsatilmagan)"))].sort());
     for (const o of $("dqHol").options) if (o.value) o.textContent = holN(o.value);
@@ -347,9 +344,9 @@ const DQ_CARDS = [
   ["nod", () => "Unadigan · sanasi yo'q", "orange", c => dqKAmt("nod", c) > 0.005],
   ["fresh", () => `Unadigan · ${DQ_LATE} kun o'tmagan`, "teal", c => dqKAmt("fresh", c) > 0.005],
   ["vd", () => "Kutilayotgan summa", "yel", c => { const k = dqExpKind(c); return !!k && (dqCard !== "vd" || !dqVdSub || k === dqVdSub); }],
-  // bugun — «Kirim summa», boshqa davr yoki sana tanlansa — «Kirim summa · 7 kunda» kabi
-  ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPerD()}`, "green", c => dqKirimOn() ? c.kirim > 0.005 : c.paid > 0.005],
-  // tanlangan davrda (bugun / 7 / 15 kun / 1 oy) qarzini uchirganlar
+  // bugun — «Kirim summa», o'tgan sana tanlansa — «Kirim summa · 14.12 kuni»
+  ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPer()}`, "green", c => dqKirimOn() ? c.kirim > 0.005 : c.paid > 0.005],
+  // bugun yoki tepada tanlangan kuni qarzini uchirganlar
   ["closed", () => "Qarzini uchirayotganlar", "green", c => c.paid > 0.005],
   ["tom", () => dqOn ? `${ddmm(addDays(dqOn, 1)).slice(0, 5)} da kutilayotgan` : "Ertaga kutilayotgan", "yel", c => dqKAmt("tom", c) > 0.005],
 ];
@@ -358,8 +355,8 @@ const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_
   fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `Va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — to'lov muddati bugun bo'lgan yuklar; muddati ham yo'q bo'lsa — chiqqaniga bugun ${DQ_LATE}-kun bo'lgan yuklar`,
   bad: "Holati «Unmaydigan» (o'zimizning do'konlar va xodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va xodimlar qarzisiz)",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
-  paid: "Tanlangan davrda SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Ertaga kutiladigan pul: va'dasi, to'lov muddati yoki yukning 15-kuni ertaga",
-  closed: "Tanlangan davrda qarzini uchirgan mijozlar: davr boshida (yangi yuklari bilan) qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
+  paid: "Bugun (yoki tepada tanlangan kuni) SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Ertaga kutiladigan pul: va'dasi, to'lov muddati yoki yukning 15-kuni ertaga",
+  closed: "Bugun (yoki tepada tanlangan kuni) qarzini uchirgan mijozlar: kun boshida (yangi yuklari bilan) qancha edi va qancha qoldi. Qarzi to'liq yopilganlar ham shu yerda"};
 function dqCardOk(c){ const k = DQ_CARDS.find(x => x[0] === dqCard); return !k || k[3](c); }
 function dqRows(withCard = true){
   if (!DQ) return [];
@@ -457,7 +454,7 @@ function renderDq(){
     const sub = k === "vd" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · sanasi ${dqRefT("bugun", "")} ${vdN("today")} · muddati ${dqRefT("bugun", "")} ${vdN("d15")}` :
       k === "late" && !(dqCard === k && dqVdSub) ? `${n.size} ta mijoz · va'dada bermagan ${new Set(l.filter(dqVdLate).map(dqMk)).size}` :
       kir ? `${filt ? n.size + " ta mijoz" : DQ.kirim.n + " ta to'lov"} · ${Object.keys(DQ.kirim.src).join(" + ")}` :
-      cl ? `${dqPerD()}: ${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · ${dqPerD().toLowerCase()} uchirildi ${curs.map(x => `${fmt(T[x].paid, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "xodim" : k === "own" ? "do'kon" : "mijoz"}`;
+      cl ? `${dqPer()}: ${n.size} ta mijoz · edi ${curs.map(x => `${fmt(edi[x], x)} ${un(x)}`).join(" · ")} · yopilgan ${dqUnits(l).filter(([, u]) => u.every(c => !dqOpen(c))).length}` : k === "all" ? `${n.size} ta mijoz · ${dqPer().toLowerCase()} uchirildi ${curs.map(x => `${fmt(T[x].paid, x)} ${un(x)}`).join(" · ")}` : `${n.size} ta ${k === "staff" ? "xodim" : k === "own" ? "do'kon" : "mijoz"}`;
     // yuk sanasi yo'q qarz — alohida kartochka emas, «Unadigan» ichida bosiladigan qator
     let nodL = "";
     if (k === "good"){
@@ -714,8 +711,6 @@ $("dqbForm").onsubmit = async ev => {
   finally{ btn.disabled = false; }
 };
 $("dqClr").onclick = () => { dqTozala(); dqCard = ""; dqVdSub = ""; qReset(); renderDq(); };
-$$("#dqDays [data-days]").forEach(b => b.onclick = () => {
-  dqDays = +b.dataset.days; $$("#dqDays [data-days]").forEach(x => x.classList.toggle("on", x === b)); loadDq(); });
 // yuk chiqqan sana (SalesDoc «Дата отгрузки») va to'lov muddati («Срок оплаты»)
 // bitta javobgar/agent mijozlari — chop etish / PDF (brauzerning «PDF sifatida saqlash»i).
 // Jadvaldagi joriy filtr, saralash va yashirilgan ustunlar hisobga olinadi.

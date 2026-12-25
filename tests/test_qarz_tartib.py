@@ -15,13 +15,15 @@ class Tartib(unittest.TestCase):
         self.assertEqual(k, ["all", "own", "staff", "bad", "good", "late", "fresh", "vd", "paid", "closed", "tom"])
         self.assertIn('const cards = `<div class="stats dqstats dqcols">', s)      # ustida boshqa kartalar qatori yo'q
 
-    def test_davr_tugmalari_kartalarga_ulangan(self):
-        """1 / 7 / 15 kunlik bosilganda «uchirayotganlar» va «Umumiy»dagi uchirilgan summa ham davr bo'yicha bo'lsin."""
+    def test_uchirilgan_summa_tanlangan_kunniki(self):
+        """«Uchirayotganlar» va «Umumiy»dagi summa bugungi yoki kalendarda tanlangan kunniki bo'lsin;
+        1 / 7 / 15 kunlik tugmalari foydalanuvchi xohishi bilan yo'q."""
         with open(JS, encoding="utf-8") as f:
             s = f.read()
         self.assertIn('["closed", () => "Qarzini uchirayotganlar", "green", c => c.paid > 0.005]', s)
         self.assertIn("fmt(T[x].paid, x)", s)
         self.assertNotIn("fmt(T[x].total, x)", s)
+        self.assertNotIn("dqDays", s)
 
 
 if __name__ == "__main__":
