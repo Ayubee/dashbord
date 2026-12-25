@@ -32,13 +32,6 @@ class Tartib(unittest.TestCase):
         self.assertIn("eslatmaQoy(l, dqOn)", s)
         self.assertNotIn("ta eslatma", s)
 
-    def test_kutilayotganda_15_kundan_otganlar(self):
-        """Foydalanuvchi qoidasi (25.12.2026): 15 kundan o'tgan unadigan qarz «Kutilayotgan summa»ga ham o'tadi."""
-        with open(JS, encoding="utf-8") as f:
-            s = f.read()
-        self.assertIn("p.today + p.d15 + p.old", s)
-        self.assertIn('k === "vd" ? dqVdAmt(c)', s)
-
 
 if __name__ == "__main__":
     unittest.main()
