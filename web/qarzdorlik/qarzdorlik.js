@@ -429,7 +429,7 @@ function dqHead(ag, per){
     return `<th class="dqsort${num ? " num" : ""}${on ? " on" : ""}" data-sk="${k}" title="${tip ? esc(tip) + "\n" : ""}Bosing — saralash">${t}<span class="sa">${on ? (dqSortD === 1 ? "▲" : "▼") : "⇅"}</span></th>`; }).join("");
 }
 // «Kutilayotgan tushum» — keyingi 7 / 30 kun, hozirgi ochiq yuklar bo'yicha (taxminiy)
-let dqFcN = 7;
+let dqFcN = 7, dqFcOch = false;   // jadval yopiq turadi, tugma bosilsa ochiladi
 function dqForecast(all, curs){
   const T = {uzs: 0, usd: 0}, rows = [];
   for (let i = 1; i <= dqFcN; i++){
@@ -494,7 +494,7 @@ function renderDq(){
   const VSUB = {vd: ["Kutilayotgan summa", [["", "Hammasi"], ["today", "📅 Sanasi " + dqRefT("bugun", "")], ["d15", `⏰ Yuk muddati ${dqRefT("bugun", "")}`], ["old", `⚠️ ${DQ_LATE} kundan o'tgan`]]],
     late: [`${DQ_LATE} kundan o'tgan`, [["", "Hammasi"], ["old", `⏰ Yuk chiqqaniga ${DQ_LATE} kundan oshgan`], ["vl", "⚠️ Aytgan kunida bermaganlar"]]]}[dqCard];
   const vdSeg = !VSUB ? "" : `<div class="dqsub"><span class="muted">${VSUB[0]}:</span><div class="seg" id="dqVdSub">${VSUB[1]
-    .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>` + (dqCard === "vd" ? dqForecast(all, curs) : "");
+    .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div>${dqCard === "vd" ? `<button type="button" class="btn ghost sm" id="dqFcBtn" aria-expanded="${dqFcOch}">${dqFcOch ? "▾" : "▸"} Kunma-kun tushum</button>` : ""}</div>` + (dqCard === "vd" && dqFcOch ? dqForecast(all, curs) : "");
   // agent/javobgar bo'yicha guruhlar (ro'yxatdan tanlanmagan, qidiruv yo'q) — bosilsa mijozlari ochiladi
   const canGroup = !$("dqJav").value && !$("q").value.trim() && dqCard !== "closed", grouped = canGroup && !dqFlat;
   const showAg = grouped ? dqBy === "jav" : $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
@@ -597,6 +597,7 @@ function renderDq(){
     if (g.l.every(c => dqSel.has(c.ckey))) g.l.forEach(c => dqSel.delete(c.ckey)); else g.l.forEach(c => dqSel.set(c.ckey, c.client));
     renderDq(); });
   dqSelBar(rows);
+  if ($("dqFcBtn")) $("dqFcBtn").onclick = () => { dqFcOch = !dqFcOch; renderDq(); };
   box.querySelectorAll("[data-vs]").forEach(b => b.onclick = () => { dqVdSub = b.dataset.vs; renderDq(); });
   box.querySelectorAll("[data-cf]").forEach(el => el.onclick = e => { e.stopPropagation(); const k = el.dataset.cf; dqCard = k === "all" || dqCard === k ? "" : k; dqVdSub = ""; renderDq(); });
 }
