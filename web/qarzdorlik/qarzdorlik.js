@@ -337,11 +337,10 @@ function dqExp(c, day){
   return amt > 0.005 ? {amt, kind: "d15", f} : {amt: 0, kind: ""};
 }
 // «Kutilayotgan summa» kartasi = bugun kutiladigani (today — sanasi bugun, d15 — yuk muddati bugun) + old — «Unadigan ·
-// 15 kundan o'tgan» (va'dasi o'tib ketganlar bilan), istisnosiz: va'dasi kelgusi kunga bo'lsa ham. Bo'laklar takrorlanmaydi
+// 15 kundan o'tgan» (va'dasi o'tib ketganlar bilan). Bo'laklar takrorlanmaydi. Va'dasi kelgusi kunga bo'lgan mijoz — o'sha kuni
 function dqVdP(c){
   const v = vdOf(c), e = dqExp(c, dqRef()), p = {today: 0, d15: 0, old: 0, f: () => true};
-  // va'da bugun — hamma qarzi; aytgan kunida bermagan — hamma qarzi; kelgusi kunga — 15 kundan o'tgan yuklari
-  if (v) return e.amt ? {...p, today: e.amt} : {...p, old: dqSplit(c).late, f: vdKind(v) === "future" ? ldLate : p.f};
+  if (v) return {...p, today: e.amt, old: vdKind(v) === "late" ? dqSplit(c).late : 0};
   const f = e.f || (() => false), eski = c.holat === "Unadigan" && dqPlain(c) && dqOpen(c);
   const L = c.loads && c.loads.length ? c.loads : [["", c.odate, c.left, c.left, c.srok]], fo = l => eski && ldLate(l) && !f(l);
   p.d15 = e.amt; p.old = Math.min(L.filter(fo).reduce((a, l) => a + l[3], 0), c.left - p.d15);
@@ -371,7 +370,7 @@ const DQ_CARDS = [
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_LATE} kundan oshgan yuklar qoldig'i; va'dasi / «Beriladigan sana»si o'tib ketgan mijozning hamma qarzi`,
   nod: "Holati «Unadigan», yuk chiqqan sanasi kiritilmagan qarz — muddati o'tgan-o'tmagani noma'lum",
-  fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `«Unadigan · ${DQ_LATE} kundan o'tgan» qarzlarning hammasi va bugun kutiladiganlar: va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — to'lov muddati bugun bo'lgan yuklar; muddati ham yo'q bo'lsa — chiqqaniga bugun ${DQ_LATE}-kun bo'lgan yuklar`,
+  fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `«Unadigan · ${DQ_LATE} kundan o'tgan» qarzlar (va'dasi kelgusi kunga bo'lganlarsiz) va bugun kutiladiganlar: va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — to'lov muddati bugun bo'lgan yuklar; muddati ham yo'q bo'lsa — chiqqaniga bugun ${DQ_LATE}-kun bo'lgan yuklar`,
   bad: "Holati «Unmaydigan» (o'zimizning do'konlar va xodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va xodimlar qarzisiz)",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Bugun (yoki tepada tanlangan kuni) SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Ertaga kutiladigan pul: va'dasi, to'lov muddati yoki yukning 15-kuni ertaga",
@@ -429,7 +428,7 @@ function dqHead(ag, per){
     return `<th class="dqsort${num ? " num" : ""}${on ? " on" : ""}" data-sk="${k}" title="${tip ? esc(tip) + "\n" : ""}Bosing — saralash">${t}<span class="sa">${on ? (dqSortD === 1 ? "▲" : "▼") : "⇅"}</span></th>`; }).join("");
 }
 // «Kutilayotgan tushum» — keyingi 7 / 30 kun, hozirgi ochiq yuklar bo'yicha (taxminiy)
-let dqFcN = 7, dqFcOch = false;   // jadval yopiq turadi, tugma bosilsa ochiladi
+let dqFcN = 7;
 function dqForecast(all, curs){
   const T = {uzs: 0, usd: 0}, rows = [];
   for (let i = 1; i <= dqFcN; i++){
@@ -494,7 +493,7 @@ function renderDq(){
   const VSUB = {vd: ["Kutilayotgan summa", [["", "Hammasi"], ["today", "📅 Sanasi " + dqRefT("bugun", "")], ["d15", `⏰ Yuk muddati ${dqRefT("bugun", "")}`], ["old", `⚠️ ${DQ_LATE} kundan o'tgan`]]],
     late: [`${DQ_LATE} kundan o'tgan`, [["", "Hammasi"], ["old", `⏰ Yuk chiqqaniga ${DQ_LATE} kundan oshgan`], ["vl", "⚠️ Aytgan kunida bermaganlar"]]]}[dqCard];
   const vdSeg = !VSUB ? "" : `<div class="dqsub"><span class="muted">${VSUB[0]}:</span><div class="seg" id="dqVdSub">${VSUB[1]
-    .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div>${dqCard === "vd" ? `<button type="button" class="btn ghost sm" id="dqFcBtn" aria-expanded="${dqFcOch}">${dqFcOch ? "▾" : "▸"} Kunma-kun tushum</button>` : ""}</div>` + (dqCard === "vd" && dqFcOch ? dqForecast(all, curs) : "");
+    .map(([v, t]) => `<button type="button" data-vs="${v}" class="${dqVdSub === v ? "on" : ""}">${t}</button>`).join("")}</div></div>` + (dqCard === "vd" ? dqForecast(all, curs) : "");
   // agent/javobgar bo'yicha guruhlar (ro'yxatdan tanlanmagan, qidiruv yo'q) — bosilsa mijozlari ochiladi
   const canGroup = !$("dqJav").value && !$("q").value.trim() && dqCard !== "closed", grouped = canGroup && !dqFlat;
   const showAg = grouped ? dqBy === "jav" : $("dqJav").value ? dqBy === "jav" : dqBy === "agent";
@@ -597,7 +596,6 @@ function renderDq(){
     if (g.l.every(c => dqSel.has(c.ckey))) g.l.forEach(c => dqSel.delete(c.ckey)); else g.l.forEach(c => dqSel.set(c.ckey, c.client));
     renderDq(); });
   dqSelBar(rows);
-  if ($("dqFcBtn")) $("dqFcBtn").onclick = () => { dqFcOch = !dqFcOch; renderDq(); };
   box.querySelectorAll("[data-vs]").forEach(b => b.onclick = () => { dqVdSub = b.dataset.vs; renderDq(); });
   box.querySelectorAll("[data-cf]").forEach(el => el.onclick = e => { e.stopPropagation(); const k = el.dataset.cf; dqCard = k === "all" || dqCard === k ? "" : k; dqVdSub = ""; renderDq(); });
 }
