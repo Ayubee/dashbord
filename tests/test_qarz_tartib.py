@@ -33,11 +33,13 @@ class Tartib(unittest.TestCase):
         self.assertNotIn("ta eslatma", s)
 
     def test_kutilayotganda_15_kundan_otganlar(self):
-        """Foydalanuvchi qoidasi (25.12.2026): 15 kundan o'tgan unadigan qarz «Kutilayotgan summa»ga ham o'tadi."""
+        """Foydalanuvchi qoidasi (25.12.2026): 15 kundan o'tgan unadigan qarz va aytgan kunida bermaganlar
+        «Kutilayotgan summa»ga istisnosiz o'tadi (va'dasi kelgusi kunga bo'lsa ham)."""
         with open(JS, encoding="utf-8") as f:
             s = f.read()
         self.assertIn("p.today + p.d15 + p.old", s)
         self.assertIn('k === "vd" ? dqVdAmt(c)', s)
+        self.assertIn("{...p, old: dqSplit(c).late, f:", s)
 
 
 if __name__ == "__main__":

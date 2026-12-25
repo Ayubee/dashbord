@@ -337,10 +337,11 @@ function dqExp(c, day){
   return amt > 0.005 ? {amt, kind: "d15", f} : {amt: 0, kind: ""};
 }
 // «Kutilayotgan summa» kartasi = bugun kutiladigani (today — sanasi bugun, d15 — yuk muddati bugun) + old — «Unadigan ·
-// 15 kundan o'tgan» (va'dasi o'tib ketganlar bilan). Bo'laklar takrorlanmaydi. Va'dasi kelgusi kunga bo'lgan mijoz — o'sha kuni
+// 15 kundan o'tgan» (va'dasi o'tib ketganlar bilan), istisnosiz: va'dasi kelgusi kunga bo'lsa ham. Bo'laklar takrorlanmaydi
 function dqVdP(c){
   const v = vdOf(c), e = dqExp(c, dqRef()), p = {today: 0, d15: 0, old: 0, f: () => true};
-  if (v) return {...p, today: e.amt, old: vdKind(v) === "late" ? dqSplit(c).late : 0};
+  // va'da bugun — hamma qarzi; aytgan kunida bermagan — hamma qarzi; kelgusi kunga — 15 kundan o'tgan yuklari
+  if (v) return e.amt ? {...p, today: e.amt} : {...p, old: dqSplit(c).late, f: vdKind(v) === "future" ? ldLate : p.f};
   const f = e.f || (() => false), eski = c.holat === "Unadigan" && dqPlain(c) && dqOpen(c);
   const L = c.loads && c.loads.length ? c.loads : [["", c.odate, c.left, c.left, c.srok]], fo = l => eski && ldLate(l) && !f(l);
   p.d15 = e.amt; p.old = Math.min(L.filter(fo).reduce((a, l) => a + l[3], 0), c.left - p.d15);
@@ -370,7 +371,7 @@ const DQ_CARDS = [
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_LATE} kundan oshgan yuklar qoldig'i; va'dasi / «Beriladigan sana»si o'tib ketgan mijozning hamma qarzi`,
   nod: "Holati «Unadigan», yuk chiqqan sanasi kiritilmagan qarz — muddati o'tgan-o'tmagani noma'lum",
-  fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `«Unadigan · ${DQ_LATE} kundan o'tgan» qarzlar (va'dasi kelgusi kunga bo'lganlarsiz) va bugun kutiladiganlar: va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — to'lov muddati bugun bo'lgan yuklar; muddati ham yo'q bo'lsa — chiqqaniga bugun ${DQ_LATE}-kun bo'lgan yuklar`,
+  fresh: `Holati «Unadigan»: ${DQ_LATE} kundan oshmagan yuklar qoldig'i (va'dasi o'tmagan mijozlar)`, vd: `«Unadigan · ${DQ_LATE} kundan o'tgan» qarzlarning hammasi va bugun kutiladiganlar: va'da yoki «Beriladigan sana» bugun; va'dasi yo'q bo'lsa — to'lov muddati bugun bo'lgan yuklar; muddati ham yo'q bo'lsa — chiqqaniga bugun ${DQ_LATE}-kun bo'lgan yuklar`,
   bad: "Holati «Unmaydigan» (o'zimizning do'konlar va xodimlar qarzisiz)", good: "Holati «Unadigan» yoki holati belgilanmagan (o'zimizning do'konlar va xodimlar qarzisiz)",
   own: "O'zimizning do'konlar — alohida", staff: "Nomida «иш хаки» (ish haqi) bor yoki javobgari «Hodimlar» bo'lgan mijozlar",
   paid: "Bugun (yoki tepada tanlangan kuni) SalesDoc va Garnier «Оплаты клиентов»ga tushgan to'lovlar", tom: "Ertaga kutiladigan pul: va'dasi, to'lov muddati yoki yukning 15-kuni ertaga",
