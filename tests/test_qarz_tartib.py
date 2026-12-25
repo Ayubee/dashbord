@@ -25,6 +25,13 @@ class Tartib(unittest.TestCase):
         self.assertNotIn("fmt(T[x].total, x)", s)
         self.assertNotIn("dqDays", s)
 
+    def test_eslatmalar_qongiroqchada(self):
+        """Eslatmalar sahifadagi sariq tasmada emas, qo'ng'iroqchada: foydalanuvchi shunday so'ragan."""
+        with open(JS, encoding="utf-8") as f:
+            s = f.read()
+        self.assertIn("eslatmaQoy(l, dqOn)", s)
+        self.assertNotIn("ta eslatma", s)
+
 
 if __name__ == "__main__":
     unittest.main()

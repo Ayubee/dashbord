@@ -108,6 +108,20 @@ const HOL_N = {Unmaydigon: "Unmaydigan", Nomalum: "Noma'lum"}, holN = h => HOL_N
 const SRC_N = {salesdoc: "SalesDoc", qolda: "Qo'lda", garnier: "Garnier", linko: "Linko"};
 const dqPc = (p, s) => s ? (p / s * 100).toFixed(1).replace(".", ",") + "%" : "—";
 let dqReT = 0;
+// eslatmalar qo'ng'iroqchaga: k — nima haqidaligi (o'zgarsa, eslatma yana «o'qilmagan» bo'ladi), t — sarlavha, m — matn
+function dqEslatma(d){
+  const l = [], kun = dqRef(), ikki = v => ["uzs", "usd"].filter(x => v[x] > 0.005).map(x => mny(v[x], x)).join(" · ");
+  const qosh = (k, t, m) => l.push({k: k + "|" + kun, t, m});
+  Object.values(d.firms || {}).filter(x => x.connected && x.error).forEach(x => qosh("firma" + x.name, `${x.name}: yangi ma'lumot olinmadi`, `${x.error} — ${x.name} qarzlari oxirgi olingan holat bo'yicha`));
+  if (d.kirim && d.kirim.errors && d.kirim.errors.length) qosh("kirim" + d.kirim.errors.join(), "Kirim summa (to'lovlar)", `${d.kirim.errors.join("; ")}${d.kirim.ok ? "" : " — qarz kamayishidan hisoblandi"}`);
+  [...(d.notes || []), ...(d.davr || [])].forEach(x => qosh(x.replace(/\d{1,2}:\d{2}/g, ""), "Qarzdorlik ma'lumoti", x));
+  if (d.yoqolgan && d.yoqolgan.n) qosh("yoqolgan" + d.yoqolgan.n, "O'chirilgan yuklar", `SalesDoc'dan o'chirilgan yoki bekor qilingan ${d.yoqolgan.n} ta yuk «uchirildi» ichida ko'rinyapti, lekin to'lov emas: ${ikki(d.yoqolgan)}`);
+  if (d.ortiq && d.ortiq.n) l.push({k: "ortiq" + d.ortiq.n, t: "Ortiqcha to'lov (SalesDoc)", m: `${d.ortiq.n} ta mijoz · ${ikki(d.ortiq)}`});
+  if (d.late && d.late.n) qosh("late" + d.late.n, "Keyin kiritilgan yuklar", `Shu sanali, lekin keyin kiritilgan yuklar (hisobga kirmagan): ${d.late.n} ta · ${ikki(d.late)}`);
+  const dup = [...new Set((d.clients || []).filter(c => c.dup).map(c => c.client))];
+  if (dup.length) l.push({k: "takror" + dup.join(), t: "Takror bo'lishi mumkin", m: dup.join(", ")});
+  eslatmaQoy(l, dqOn);
+}
 async function loadDq(fresh){
   clearTimeout(dqReT);
   const seq = ++dqSeq;
@@ -119,19 +133,12 @@ async function loadDq(fresh){
     xatoQutisi("dqXato", "");
     DQ = d; vdAdmin = !!d.admin; $("dqKursBox").hidden = !vdAdmin; vdIndex(); if (!vdAdmin) $("dqVd").value = "";
     $("dqNot").hidden = d.connected !== false;
-    const fErr = Object.values(d.firms || {}).filter(x => x.connected && x.error).map(x => `${x.name}: ${x.error} — ${x.name} qarzlari oxirgi olingan holat bo'yicha`);
-    if (d.kirim && d.kirim.errors && d.kirim.errors.length) fErr.push(`Kirim summa (to'lovlar): ${d.kirim.errors.join("; ")}${d.kirim.ok ? "" : " — qarz kamayishidan hisoblandi"}`);
-    fErr.push(...(d.notes || []), ...(d.davr || []));
-    const ikki = v => ["uzs", "usd"].filter(x => v[x] > 0.005).map(x => mny(v[x], x)).join(" · ");
-    if (d.yoqolgan && d.yoqolgan.n) fErr.push(`SalesDoc'dan o'chirilgan yoki bekor qilingan ${d.yoqolgan.n} ta yuk «uchirildi» ichida ko'rinyapti, lekin to'lov emas: ${ikki(d.yoqolgan)}`);
-    if (d.ortiq && d.ortiq.n) fErr.push(`Ortiqcha to'lov (SalesDoc): ${d.ortiq.n} ta mijoz · ${ikki(d.ortiq)}`);
-    if (d.late && d.late.n) fErr.push(`Shu sanali, lekin keyin kiritilgan yuklar (hisobga kirmagan): ${d.late.n} ta · ${["uzs", "usd"].filter(x => d.late[x] > 0.005).map(x => mny(d.late[x], x)).join(" · ")}`);
-    const dup = d.clients.filter(c => c.dup); if (dup.length) fErr.push(`Takror bo'lishi mumkin: ${[...new Set(dup.map(c => c.client))].join(", ")}`);
+    dqEslatma(d);
     if (d.refreshing && !dqOn) dqReT = setTimeout(dqAgain, 9000);
-    const eslat = [d.error || "", ...fErr].filter(Boolean);
-    $("dqErr").hidden = !eslat.length; $("dqErr").open = !!d.error;
-    $("dqErr").innerHTML = `<summary><b>${eslat.length} ta eslatma</b><span>${esc(eslat[0] || "")}</span></summary><ul>${eslat.map(x => `<li>${esc(x)}</li>`).join("")}</ul>`;
-    if (d.empty && d.connected !== false) $("dqErr").innerHTML = "<summary><b>Boshlang'ich holat yo'q</b></summary> <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi).";
+    // sahifani ko'rsatib bo'lmaydigan holatlargina shu yerda qoladi, boshqa eslatmalar — qo'ng'iroqchada
+    const bosh = d.empty && d.connected !== false;
+    $("dqErr").hidden = !d.error && !bosh;
+    $("dqErr").innerHTML = bosh ? "<b>Boshlang'ich holat yo'q.</b> <b>Excel'dan yuklash</b> tugmasi bilan qarzdorlik Excel'ini yuklang (faqat sales varag'i olinadi)." : esc(d.error || "");
     if (d.base_day) $("dqOnIn").min = d.base_day;
     $("dqUpd").textContent = d.end_at ? `Excel: ${d.base_label}${d.upd_at ? ` (yangilangan ${fmtDT2(d.upd_at)})` : ""} → ${d.on ? `${ddmm(d.on)} kun oxiri` : `hozir ${hm(d.end_at)}`}` : "";
     dqJavFill();
