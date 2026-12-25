@@ -32,6 +32,15 @@ class Tartib(unittest.TestCase):
         self.assertIn("eslatmaQoy(l, dqOn)", s)
         self.assertNotIn("ta eslatma", s)
 
+    def test_kutilayotganda_kelmagan_qism_otadi(self):
+        """Foydalanuvchi qoidasi (25.12.2026): kutilgan summaning kelmagan qismi ertasi kunnikiga qo'shiladi."""
+        with open(JS, encoding="utf-8") as f:
+            s = f.read()
+        self.assertIn("p.today + p.d15 + p.old", s)
+        self.assertIn('k === "vd" ? dqVdAmt(c)', s)
+        self.assertIn("old: dqVdLate(c) ? c.left : 0", s)
+        self.assertIn("l[4] < dqRef()", s)
+
 
 if __name__ == "__main__":
     unittest.main()
