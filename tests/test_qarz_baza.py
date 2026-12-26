@@ -47,6 +47,42 @@ class Qarz(unittest.TestCase):
         r = [c for c in rep["clients"] if c["ckey"] == "rafiq"]
         self.assertEqual([(c["base"], c["left"], c["total"]) for c in r], [(1400.0, 1400.0, 0.0)])
 
+    def hisob(self, yuk):
+        rows = {str(i): {"oid": str(i), "client": cl, "currency": "uzs", "odate": od, "summa": sm, "debt": q, "agent": ag, "tel": "", "srok": ""}
+                for i, (cl, od, sm, q, ag) in enumerate(yuk)}
+        with mock.patch.object(hisobot, "sd_cfg", lambda: {"username": "x"}), \
+                mock.patch.object(hisobot, "sd_open_debts", lambda *a: rows):
+            rep, err = hisobot.sd_paid_report("2026-12-13", "2026-12-23")
+        self.assertIsNone(err)
+        return {(c["ckey"], c["source"]): c for c in rep["clients"]}
+
+    def excel(self, ck, cl, od, a, ag="", src="salesdoc"):
+        self.db.x("INSERT INTO dq_base(ckey, source, currency, odate, client, agent, tel, amount) VALUES(?,?,'uzs',?,?,?,'',?)", (ck, src, od, cl, ag, a))
+
+    def test_exceldan_keyin_kiritilgan_yuk_tushib_qolmaydi(self):
+        # Excel kuni (12.12) kechqurun kiritilgan yuk Excel'da yo'q, lekin SalesDoc'da qarz
+        self.excel("vali", "Vali", "2026-12-05", 100)
+        r = self.hisob([("Vali", "2026-12-05", 100.0, 60.0, "A"), ("Vali", "2026-12-12", 450.0, 450.0, "A")])[("vali", "salesdoc")]
+        self.assertEqual((r["left"], r["base"], r["total"], r["old_base"]), (510.0, 550.0, 40.0, 450.0))
+        self.assertEqual(sum(x[3] for x in r["loads"]), 510.0)
+
+    def test_qolda_qatori_bor_mijoz_ikki_marta_sanalmaydi(self):
+        self.excel("vali", "Vali", "2026-12-05", 100)
+        self.excel("vali", "Vali", "", 450, src="qolda")
+        r = self.hisob([("Vali", "2026-12-05", 100.0, 100.0, "A"), ("Vali", "2026-12-12", 450.0, 450.0, "A")])
+        self.assertEqual(r[("vali", "salesdoc")]["left"], 100.0)
+
+    def test_agent_yuk_boyicha_bolinadi(self):
+        self.excel("dokon", "Dokon", "2026-12-05", 1000, "Aziz")
+        self.excel("dokon", "Dokon", "2026-12-06", 500, "Store")
+        yuk = [("Dokon", "2026-12-05", 1000.0, 700.0, "Aziz"), ("Dokon", "2026-12-06", 500.0, 500.0, "Store")]
+        r = self.hisob(yuk)[("dokon", "salesdoc")]
+        self.assertEqual((r["agent"], r["left"]), ("Aziz", 1200.0))
+        self.assertEqual([(p["agent"], p["base"], p["left"], p["total"]) for p in r["parts"]], [("Aziz", 1000.0, 700.0, 300.0), ("Store", 500.0, 500.0, 0.0)])
+        self.db.x("INSERT INTO dq_meta(ckey, agent) VALUES('dokon','Karim')")       # qo'lda qo'yilgan agent qoladi
+        r = self.hisob(yuk)[("dokon", "salesdoc")]
+        self.assertEqual((r["agent"], r.get("parts")), ("Karim", None))
+
     def test_shu_oyda_tolangan(self):
         self.db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES('ali','qolda','uzs','2026-12-20',300,'','a','')")
         self.db.x("INSERT INTO dq_pay(ckey, source, currency, date, amount, note, by, at) VALUES('ali','qolda','uzs','2026-11-30',999,'','a','')")

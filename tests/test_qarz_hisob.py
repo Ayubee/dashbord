@@ -1,6 +1,7 @@
 """Qarzning sof hisobi."""
 import unittest
 
+from qarzdorlik import hisob
 from qarzdorlik.hisob import boshlangich_nusxa, kech_kalitlar, kechsiz_summa, qolda_hisob, summa_oqi, tolov_xatosi, uchirildi
 from umumiy.salesdoc import _sd_num
 
@@ -62,6 +63,12 @@ class Sonlar(unittest.TestCase):
         for v, n in (("1\u00a0234.5", 1234.5), ("1234,56", 1234.56), ("1,234,567", 1234567.0), ("1 234 567.89", 1234567.89),
                      ("-1\u202f000", -1000.0), (None, 0.0), ("yo'q", 0.0), (12.5, 12.5)):
             self.assertEqual(_sd_num(v), n, v)
+
+    def test_agentlarga_yigindi_saqlanadi(self):
+        r = hisob.agentlarga({"A": 700.0, "B": 500.0}, {"A": 800.0, "B": 500.0}, {"A": 1000.0, "B": 600.0, "C": 90.0}, 1300.0, 1690.0, "A")
+        self.assertEqual(r, {"A": (1000.0, 800.0, 700.0), "B": (600.0, 500.0, 500.0), "C": (90.0, 0.0, 0.0)})
+        self.assertEqual(sum(hisob.ulush(100.0, {"A": 1, "B": 1, "C": 1}, "A").values()), 100.0)
+        self.assertEqual(hisob.ulush(50.0, {}, "A"), {"A": 50.0})
 
 
 if __name__ == "__main__":

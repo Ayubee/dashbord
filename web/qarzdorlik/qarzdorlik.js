@@ -93,9 +93,16 @@ document.addEventListener("click", e => { if (!$("dqFmPop").hidden && !$("dqFm")
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("dqFmPop").hidden) dqFmClose(); });
 const dqAg = c => c.agent || "— (ko'rsatilmagan)";
 const dqWho = c => dqBy === "agent" ? dqAg(c) : c.javobgar;
+// «Agent» ko'rinishida yuklari bir necha agentda bo'lgan mijoz har agentda o'z ulushi bilan turadi (c.parts — serverdan)
+let dqClK = null, dqClV = [];
+function dqCl(){
+  if (!DQ || dqBy !== "agent") return (DQ && DQ.clients) || [];
+  if (dqClK !== DQ.clients){ dqClK = DQ.clients; dqClV = DQ.clients.flatMap(c => c.parts ? c.parts.map(p => ({...c, ...p, parts: null, _o: c})) : [c]); }
+  return dqClV;
+}
 function dqJavFill(){
   const ag = dqBy === "agent";
-  fillSel("dqJav", ag ? "Hamma agentlar" : "Hamma javobgarlar", DQ ? [...new Set(DQ.clients.map(dqWho))].sort((a, b) => a.localeCompare(b)) : []);
+  fillSel("dqJav", ag ? "Hamma agentlar" : "Hamma javobgarlar", DQ ? [...new Set(dqCl().map(dqWho))].sort((a, b) => a.localeCompare(b)) : []);
   $("dqJav").title = ag ? "Agent bo'yicha" : "Javobgar bo'yicha";
   $$("#dqBy [data-by]").forEach(b => b.classList.toggle("on", b.dataset.by === dqBy)); $("dqByS").checked = ag;
 }
@@ -321,8 +328,8 @@ const dqKAmt = (k, c) => k === "vd" ? dqVdAmt(c) : k === "tom" ? dqExp(c, addDay
 function dqPart(c){
   const k = dqCard, v = dqKAmt(k, c), all = k === "late" && dqVdLate(c) && dqVdSub !== "old";
   if (Math.abs(v - c.left) < 0.02) return c;
-  if (k === "vd" || k === "tom") return {...c, _o: c, full: c.left, left: v, loads: (c.loads || []).filter(k === "vd" ? dqVdP(c).f : dqExp(c, addDays(dqRef(), 1)).f)};
-  return {...c, _o: c, full: c.left, left: v, loads: (c.loads || []).filter(l => all || (k === "late" ? ldLate(l) : k === "nod" ? !l[1] : l[1] && !ldLate(l)))};
+  if (k === "vd" || k === "tom") return {...c, _o: c._o || c, full: c.left, left: v, loads: (c.loads || []).filter(k === "vd" ? dqVdP(c).f : dqExp(c, addDays(dqRef(), 1)).f)};
+  return {...c, _o: c._o || c, full: c.left, left: v, loads: (c.loads || []).filter(l => all || (k === "late" ? ldLate(l) : k === "nod" ? !l[1] : l[1] && !ldLate(l)))};
 }
 // «Kutilayotgan summa» — day kuni kutiladigan pul: 1) va'da / «Beriladigan sana» shu kun bo'lsa — mijozning hamma qarzi
 // (va'dasi boshqa kunga bo'lsa — o'sha kuni); 2) va'dasi yo'q — to'lov muddati shu kun bo'lgan yuklar;
@@ -365,7 +372,7 @@ const DQ_CARDS = [
   // bugun — «Kirim summa», o'tgan sana tanlansa — «Kirim summa · 14.12 kuni»
   ["paid", () => dqPer() === "Bugun" ? "Kirim summa" : `Kirim summa · ${dqPer()}`, "green", c => dqKirimOn() ? c.kirim > 0.005 : c.paid > 0.005],
   // bugun yoki tepada tanlangan kuni qarzini uchirganlar
-  ["closed", () => "Qarzini uchirayotganlar", "green", c => c.paid > 0.005],
+  ["closed", () => "Qarzini uchirayotganlar", "green", c => (c._o || c).paid > 0.005],
   ["tom", () => dqOn ? `${ddmm(addDays(dqOn, 1)).slice(0, 5)} da kutilayotgan` : "Ertaga kutilayotgan", "yel", c => dqKAmt("tom", c) > 0.005],
 ];
 const DQ_CARD_TIP = {all: "Hamma qolgan qarz", late: `Holati «Unadigan»: ${DQ_LATE} kundan oshgan yuklar qoldig'i; va'dasi / «Beriladigan sana»si o'tib ketgan mijozning hamma qarzi`,
@@ -384,7 +391,7 @@ function dqRows(withCard = true){
   const md = $("dqMud").value, jami = new Map(), jk = c => dqMk(c) + "|" + c.currency;
   if (dqSumOn()) DQ.clients.forEach(c => jami.set(jk(c), (jami.get(jk(c)) || 0) + c.left));
   const sOk = c => { if (!dqSumOn()) return true; const v = jami.get(jk(c)); return v >= dqSumMin && (!dqSumMax || v <= dqSumMax); };
-  return DQ.clients.filter(c => dqMudOk(c, md) && sOk(c) && (!jv || dqWho(c) === jv) && (!hl || (c.holat || "— (ko'rsatilmagan)") === hl)
+  return dqCl().filter(c => dqMudOk(c, md) && sOk(c) && (!jv || dqWho(c) === jv) && (!hl || (c.holat || "— (ko'rsatilmagan)") === hl)
     && (!sr || (SRC_N[c.source] || c.source) === sr) && (!cu || c.currency === cu) && vdMatch(c, vf) && qm(c.client, c.javobgar, c.agent, c.tel, c.comment));
 }
 // yashiriladigan ustunlar (Mijoz va Qoldi doim ko'rinadi); shu qurilmada saqlanadi
@@ -736,11 +743,11 @@ let dqPrG = new Map();
 // bitta javobgar/agentning hamma mijozlarini boshqasiga o'tkazish (faqat admin)
 let dqMv = null;
 function dqMvOpen(k){
-  const ag = dqBy === "agent", n = new Set(DQ.clients.filter(c => dqWho(c) === k).map(c => c.ckey)).size;
+  const ag = dqBy === "agent", l = dqCl().filter(c => dqWho(c) === k), bol = new Set(ag ? dqCl().filter(c => dqWho(c) !== k).map(c => c.ckey) : []), cks = [...new Set(l.map(c => c.ckey))].filter(x => !bol.has(x)), n = cks.length, qoldi = new Set(l.map(c => c.ckey)).size - n;
   const nm = k.startsWith("—") ? (ag ? "Agent ko'rsatilmaganlar" : "Javobgar belgilanmaganlar") : k;
-  dqMv = {by: dqBy, from: k};
+  dqMv = {by: dqBy, from: k, ...(ag ? {ckeys: cks} : {})};
   $("dqMvTitle").textContent = `«${nm}» mijozlarini o'tkazish`;
-  $("dqMvSub").textContent = `${n} ta mijoz (filtrdan qat'i nazar, hammasi) boshqa ${ag ? "agentga" : "javobgarga"} o'tadi. Qarz summalari o'zgarmaydi.`;
+  $("dqMvSub").textContent = `${n} ta mijoz (filtrdan qat'i nazar, hammasi) boshqa ${ag ? "agentga" : "javobgarga"} o'tadi. Qarz summalari o'zgarmaydi.${qoldi ? ` Yuklari bir necha agentda bo'lgan ${qoldi} ta mijoz o'tmaydi — ularni mijoz oynasida o'zgartiring.` : ""}`;
   $("dqMvL").textContent = ag ? "Yangi agent" : "Yangi javobgar";
   $("dqMvTo").value = ""; $("dqMvTo").setAttribute("list", ag ? "dqAgList" : "dqJavList");
   showErr("dqMvErr", ""); openModal("mDqMv"); setTimeout(() => $("dqMvTo").focus(), 50);

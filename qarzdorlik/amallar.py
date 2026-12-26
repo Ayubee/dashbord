@@ -46,6 +46,9 @@ def dq_reassign(b, by):
     else:
         cur = lambda ck: {dq_agent_of(meta.get(ck), a) for a in ags[ck]}
     cks = [ck for ck in names if any((not v) if none else _jkey(v) == _jkey(src) for v in cur(ck))]
+    if kind == "agent" and isinstance(b.get("ckeys"), list):       # sahifada shu agentda turganlari (agent — yukdagi agent bo'yicha)
+        tan = {str(x) for x in b["ckeys"]}
+        cks = [ck for ck in names if ck in tan]
     if not cks:
         return 404, {"error": "Bu guruhda mijoz topilmadi"}
     if not none and _jkey(src) == _jkey(dst):

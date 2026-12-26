@@ -20,7 +20,7 @@ class Tartib(unittest.TestCase):
         1 / 7 / 15 kunlik tugmalari foydalanuvchi xohishi bilan yo'q."""
         with open(JS, encoding="utf-8") as f:
             s = f.read()
-        self.assertIn('["closed", () => "Qarzini uchirayotganlar", "green", c => c.paid > 0.005]', s)
+        self.assertIn('["closed", () => "Qarzini uchirayotganlar", "green", c => (c._o || c).paid > 0.005]', s)
         self.assertIn("fmt(T[x].paid, x)", s)
         self.assertNotIn("fmt(T[x].total, x)", s)
         self.assertNotIn("dqDays", s)

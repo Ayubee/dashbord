@@ -69,6 +69,33 @@ def uchirildi(boshlangich, davr_boshi, qoldi):
     return round(max(davr_boshi - qoldi, 0.0), 2), round(max(boshlangich - qoldi, 0.0), 2)
 
 
+def ulush(summa, vazn, asosiy):
+    """summa ni vaznlarga mutanosib bo'ladi: {kalit: qismi}, yig'indisi aynan summa. Vazn bo'lmasa — hammasi asosiyga."""
+    v = {k: x for k, x in vazn.items() if x > TIYIN}
+    jami = sum(v.values())
+    if not v or summa <= TIYIN:
+        return {asosiy: round(summa, 2)}
+    out = {k: round(summa * x / jami, 2) for k, x in v.items()}
+    katta = max(out, key=out.get)
+    out[katta] = round(out[katta] + summa - sum(out.values()), 2)
+    return out
+
+
+def agentlarga(qoldi, davr_boshi, boshi, start, base, asosiy):
+    """Bitta mijoz qarzini yuk agentlariga bo'ladi. qoldi — {agent: ochiq yuklari qoldig'i} (aniq); davr_boshi va boshi —
+    {agent: davr boshidagi va boshlang'ich qarzi} — uchirilgani shularga qarab bo'linadi. start, base — mijozning jami.
+    Natija: {agent: (base, start, left)} — har ustun yig'indisi mijoznikiga teng."""
+    left = sum(qoldi.values())
+    kam = lambda m, *ol: {a: x - sum(o.get(a, 0.0) for o in ol) for a, x in m.items()}
+    bugun = ulush(max(start - left, 0.0), kam(davr_boshi, qoldi), asosiy)
+    oldin = ulush(max(base - max(start, left), 0.0), kam(boshi, qoldi, bugun), asosiy)
+    out = {}
+    for a in {*qoldi, *bugun, *oldin}:
+        s = qoldi.get(a, 0.0) + bugun.get(a, 0.0)
+        out[a] = (round(s + oldin.get(a, 0.0), 2), round(s, 2), round(qoldi.get(a, 0.0), 2))
+    return {a: x for a, x in out.items() if x[0] > TIYIN}
+
+
 def tolov_xatosi(summa, qoldiq, sana, bugun, boshlangan):
     """Kiritilayotgan to'lovni tekshirish. (xato matni yoki None, ortiqcha summa)."""
     if not summa:
