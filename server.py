@@ -318,6 +318,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+            if not isinstance(body, dict):
+                raise ValueError
         except Exception:
             return self.send(400, {"error": "Noto'g'ri so'rov"})
         username = str(body.get("username") or "").strip()
