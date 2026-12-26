@@ -15,6 +15,7 @@ class SdDebtWorker(threading.Thread):
     daemon = True
 
     def run(self):
+        dq_bg_refresh(pay_davr())     # server yoqilishi bilan: birinchi ochilgan sahifa manbalarni kutib qolmasin
         time.sleep(20)
         while True:
             try:
