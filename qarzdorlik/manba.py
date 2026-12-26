@@ -589,7 +589,7 @@ def orders_all(f):
 
 
 def sd_orders_refresh():
-    """Asosiy SalesDoc'dagi hamma buyurtmalar (og'ir so'rov — kuniga bir marta)."""
+    """Asosiy SalesDoc'dagi hamma buyurtmalar (og'ir so'rov — soatiga bir marta)."""
     rows = _sd_debt_rows(1, timeout=300)
     yoqolgan_belgila({str(r["id"]) for r in rows})
     orders_save("salesdoc", [(dq_fkey(r.get("client")), _sd_cur(r.get("currency")), _sd_date(r.get("date"))[:10],
@@ -663,7 +663,8 @@ def _firm_snap(f, day):
             for r in db.q("SELECT fkey, currency, odate, debt FROM sd_firm_snap WHERE firm=? AND date=?", (f, day))}
 
 
-SD_ORDERS_STATE = {"try_at": 0, "day": ""}
+SD_ORDERS_YANGI = 3600     # hamma buyurtmalar ro'yxati soatda bir: bugun chiqib bugun to'langan yoki bekor qilingan yuk ham hisobga tushsin
+SD_ORDERS_STATE = {"try_at": 0, "ok_at": 0}
 
 
 def _orders_new_fmt(v, n=6):
@@ -682,11 +683,11 @@ def firm_tick():
     st = SD_ORDERS_STATE
     if sd_cfg()["username"] and time.time() - st["try_at"] > 1800 and \
             ("orders:salesdoc" not in info or not _orders_new_fmt(info["orders:salesdoc"], 7)
-             or (st["day"] != day and (now.hour, now.minute) >= SD_DEBT_SNAP_AT)):
+             or (time.time() - st["ok_at"] > SD_ORDERS_YANGI and (now.hour, now.minute) >= SD_DEBT_SNAP_AT)):
         st["try_at"] = time.time()
         try:
             n = sd_orders_refresh()
-            st["day"] = day
+            st["ok_at"] = time.time()
             print(f"[qarzdorlik] SalesDoc hamma buyurtmalar ro'yxati: {n} ta", flush=True)
         except SalesDocError as e:
             print(f"[qarzdorlik] SalesDoc buyurtmalar ro'yxati: {e}", flush=True)
