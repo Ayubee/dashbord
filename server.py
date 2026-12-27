@@ -495,7 +495,8 @@ def main():
     url = f"http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}"
     print(f"Dashboard: {url}   (to'xtatish: Ctrl+C)")
     if "--no-browser" not in sys.argv and not CLOUD:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        # ofisdagi nusxa terminalni saytga ulab turadi; odamlar ishlaydigan joy — jonli sayt
+        threading.Timer(1.0, lambda: webbrowser.open((not DEMO and CFG.get("cloud_url")) or url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
